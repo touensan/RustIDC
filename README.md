@@ -12,6 +12,35 @@
 
 **[通过 RustIDC 专属入口注册雨云](https://www.rainyun.com/awa_?s=rustidc)**　邀请码 **`awa`**。这是推广链接，适用产品和折扣以雨云活动及结算页面为准。
 
+## 雨云服务器从选配到管理
+
+以雨云香港二区的 **2 核 4 GB** 云服务器为例，客户选择 Debian 12、40 GB 云 SSD 和独立 IPv4，给服务器取名 `web-hk-01`。加入购物车后，仍可修改配置、调整数量，再确认金额。
+
+<details>
+<summary>展开查看电脑端完整选配长图，含地域、线路、套餐、系统镜像和账单预览</summary>
+
+![雨云云服务器选配和账单预览](docs/screenshots/rain-config-desktop.png)
+
+</details>
+
+| 购物车核对配置和价格 | 开通后查看服务器列表 |
+| --- | --- |
+| ![购物车中的香港二区云服务器](docs/screenshots/rain-cart-desktop.png) | ![用户的云服务器列表](docs/screenshots/rain-list-desktop.png) |
+
+**开通后，客户在哪里管理？** 登录用户控制台，打开「我的产品 → 云服务器」，在[服务器列表](docs/screenshots/rain-list-desktop.png)找到 `web-hk-01`，点击「管理」。
+
+![用户管理已开通的云服务器，查看公网 IP、系统镜像、到期时间和电源控制](docs/screenshots/rain-server-desktop.png)
+
+客户可以查看运行状态、公网 IP、系统镜像和到期时间，也可按权限查看连接信息、开关机、重启、同步状态、续费或提交工单。具体操作取决于上游接口和站长开放的权限。
+
+### 手机端操作
+
+| [选择套餐](docs/screenshots/rain-config-mobile.png) | 确认购物车 | 我的云服务器 | 管理实例 |
+| --- | --- | --- | --- |
+| [![手机选配，点击查看完整长图](docs/screenshots/rain-plans-mobile.png)](docs/screenshots/rain-config-mobile.png) | ![手机购物车](docs/screenshots/rain-cart-mobile.png) | ![手机实例列表](docs/screenshots/rain-list-mobile.png) | ![手机实例管理](docs/screenshots/rain-server-mobile.png) |
+
+> 选配页面使用已同步的雨云商品和配置选项。价格仅作示例，购物车、购买结果和服务器均为模拟数据，未发生实际交易。
+
 ## 第一次搭建
 
 1. 在宝塔准备一个空的 MySQL 数据库和一个未建站的域名。
