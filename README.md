@@ -1,0 +1,74 @@
+<p align="center"><img src="console/src/branding/logo.svg" width="72" alt="RustIDC"></p>
+
+# RustIDC
+
+用 Rust 和 Vue 搭建自己的云服务网站。一个安装包包含官网、帮助中心、用户控制台、运营后台和 API 服务。
+
+**[宝塔安装图文教程](docs/baota.md) · [下载 Linux x86_64 安装包](https://github.com/touensan/RustIDC/releases/latest/download/rustidc-linux-x86_64.zip) · [查看界面](#界面预览) · [MIT 许可](LICENSE)**
+
+## 雨云对接 · 新人首月五折
+
+[![雨云新人优惠，邀请码 awa，点击进入专属注册页](docs/assets/rainyun-offer.png)](https://www.rainyun.com/awa_?s=rustidc)
+
+**[通过 RustIDC 专属入口注册雨云](https://www.rainyun.com/awa_?s=rustidc)**　邀请码 **`awa`**。这是推广链接，适用产品和折扣以雨云活动及结算页面为准。
+
+## 第一次搭建
+
+1. 在宝塔准备一个空的 MySQL 数据库和一个未建站的域名。
+2. 安装 [Rust 站点管理器](https://github.com/touensan/baiyun-bt-rustsite)，上传 [网站发布包](https://github.com/touensan/RustIDC/releases/latest/download/rustidc-linux-x86_64.zip)。按[配图说明](docs/baota.md)填写六个变量，启动后配置 HTTPS。
+3. 打开 `/console/#/admin` 登录。在「系统 → 站点设置」更改名称、上传图标，查看日间与夜间预览。保存后自动生效，无需改文件、编译或重启。
+
+![站点设置](docs/screenshots/brand-desktop.png)
+
+## 功能与边界
+
+| 模块 | 可以做什么 |
+| --- | --- |
+| 官网与控制台 | 产品介绍、选购、购物车、订单、钱包、工单、实例管理和交易市场 |
+| 运营后台 | 管理客户、商品定价与上架、实例操作、收款、邮件服务、验证码及操作审计 |
+| 多语言 | 控制台提供简体中文、繁体中文、英语、日语、韩语、法语、德语、意大利语、俄语、越南语十套语言入口。公开站点和教程以中文为主，部分内容仍可能显示原文 |
+| 雨云 | 云服务器、物理机、游戏云、对象存储目录与报价。履约需按产品和授权核对，不默认开通付费采购 |
+| 魔方财务 | 可连接兼容的魔方上游。另附下游 PHP 模块，支持已绑定实例的查询、同步、开关机和重启。未覆盖自动采购和全版本兼容 |
+| 自定义插件 | 在后台管理内置插件。开发者可按 [SupplyPlugin 接口](backend/src/plugins/mod.rs) 扩展供应商并重新编译，参考[雨云实现](backend/src/plugins/rainyun) |
+| 开放 API | 部署后访问 `/docs/api/`，按账户授权使用钱包、实例和控制接口。勿将密钥放在浏览器前端 |
+
+### 魔方下游接入
+
+将 [rustidc 模块](integrations/mofang/rustidc) 安装至兼容的魔方服务器模块目录。使用 PHP 8.1+ 和 cURL。为对应的 RustIDC 账户创建最小权限 API 密钥。把配置放在下游服务器的网站目录之外，默认位置为 `/etc/rustidc-mofang.json`，仅允许运行模块的服务用户读取。
+
+```json
+{
+  "origin": "https://idc.example.com",
+  "token": "替换为该账户的 API 密钥",
+  "bindings": {
+    "11": { "user": 42, "instance": "替换为 RustIDC 实例编号" }
+  }
+}
+```
+
+示例中 11 是下游主机编号，42 是对应的下游客户编号。先验证归属和状态，再按需开放电源操作。模块通过了[接口契约测试](tests/mofang.php)，接入实际魔方版本前请先在测试环境验证。
+
+## 界面预览
+
+以下截图使用示例数据，不包含生产账户。点击图片查看原图。
+
+| 官网 | 用户控制台 | 运营后台 |
+| --- | --- | --- |
+| [![桌面官网](docs/screenshots/home-desktop.png)](docs/screenshots/home-desktop.png) | [![桌面控制台](docs/screenshots/console-desktop.png)](docs/screenshots/console-desktop.png) | [![桌面后台](docs/screenshots/admin-desktop.png)](docs/screenshots/admin-desktop.png) |
+| [![手机官网](docs/screenshots/home-mobile.png)](docs/screenshots/home-mobile.png) | [![手机控制台](docs/screenshots/console-mobile.png)](docs/screenshots/console-mobile.png) | [![手机后台](docs/screenshots/admin-mobile.png)](docs/screenshots/admin-mobile.png) |
+
+## 从源码构建
+
+普通站长可直接用[宝塔安装包](docs/baota.md)。开发者请使用 Linux x86_64、Rust stable、Node.js 22、Python 3 和可用的 C 工具链。保留完整目录结构，后端会嵌入默认图标。以下命令在仓库根目录执行。
+
+```sh
+(cd console && npm ci && npm run build)
+(cd backend && cargo test --locked --release && cargo build --locked --release)
+python3 deploy/package.py backend/target/release/rustidc console/dist rustidc-linux-x86_64.zip
+```
+
+选择与部署主机兼容的 Rust 目标。发布版采用 x86_64 Linux musl。运行时从程序工作目录读取 public，监听本机回环地址，端口由管理器提供。请使用[运行参数表](docs/baota.md#4-展开运行参数添加六个变量)设置公开地址和数据库。不要启用内部测试特性或提交实际配置。
+
+## 许可
+
+[MIT](LICENSE) 允许商用和闭源修改，分发时保留版权与许可声明。第三方资源见 [NOTICE](NOTICE.md)。

@@ -1,0 +1,73 @@
+.apiRef{
+  --api-fg:#192a43;--api-muted:#556a84;--api-link:var(--mint-link);--api-surface:#fff;--api-line:#dce6f1;
+  --api-wash:#f5f8fc;--api-active:var(--mint-wash);
+  color:var(--api-fg);font-size:14px;line-height:1.75;min-width:0;display:grid;grid-template-columns:minmax(0,1fr);gap:20px;overflow-wrap:anywhere;container-type:inline-size;
+}
+[theme-mode="dark"] .apiRef{
+  --api-fg:#e9f1fb;--api-muted:#b1c2d7;--api-surface:#202c3b;
+  --api-line:#35465d;--api-wash:#192638;--api-active:var(--mint-wash);
+}
+.apiRef :is(h3,h4,pre,p,dl,dd){margin:0}
+.apiRef :is(h3,h4){font-weight:620;line-height:1.4;color:var(--api-fg);font-size:16px}
+.apiRef p{color:var(--api-muted);line-height:1.9;font-size:14px}
+.apiRef code{font:13px/1.8 ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace}
+.apiIntro,.apiOperation,.apiList,.apiRules{border:1px solid var(--api-line);background:var(--api-surface);border-radius:13px;overflow:hidden}
+.apiIntro,.apiRules,.apiBody{padding:21px 24px}
+.apiAddress,.apiPath,.apiMeta,.apiHead,.apiSample>div,.apiOps a,.apiCopy,.apiCodes span{display:flex;align-items:center;gap:12px}
+.apiAddress{flex-wrap:wrap;margin-bottom:10px}
+.apiAddress strong{font-size:15px}
+.apiAddress code{color:var(--api-link);font-size:14px}
+.apiRef .apiCopy{appearance:none;gap:5px;padding:3px 6px;font-family:inherit;font-size:12px;border:0;border-radius:6px;color:var(--api-link);background:none;cursor:pointer;line-height:19px}
+.apiCopy svg{width:15px;height:15px}
+.apiRef .apiCopy:hover{background:#36cabb24}
+.apiMeta{flex-wrap:wrap;gap:8px;margin-top:13px}
+.apiMeta span,.apiHead>span{display:inline-flex;font-size:12px;line-height:22px;border-radius:5px;padding:1px 9px;background:var(--api-wash);color:var(--api-muted)}
+.apiGrid{display:grid;grid-template-columns:minmax(259px,28%) minmax(0,1fr);gap:20px;align-items:start}
+.apiHead{justify-content:space-between;padding:15px 20px;min-height:56px;border-bottom:1px solid var(--api-line)}
+.apiOps{padding:8px;position:relative}
+.apiOps a{min-height:47px;font-size:14px;padding:9px 10px;gap:10px;line-height:1.6;border-radius:7px;cursor:pointer;color:var(--api-fg);text-decoration:none;font-weight:510}
+.apiOps a:hover{background:var(--api-wash)}
+.apiOps a[aria-current="true"]{font-weight:620;background:var(--api-active);color:var(--api-link)}
+.apiOps .access{margin-left:auto;color:var(--api-muted);font-size:12px;font-weight:400}
+.apiOps svg{color:var(--api-muted)}
+.apiRef .verb{padding:2px 6px;font:700 12px/1.6 ui-monospace,Consolas,monospace;letter-spacing:.02em;border-radius:5px;flex:none;width:48px;text-align:center}
+.verb.get{background:#def6f0;color:#08735e}
+.verb.post{background:#fff0d9;color:#9e4e00}
+.apiOperation[hidden]{display:none}
+.apiOperation:target{scroll-margin:20px}
+.apiOperation+.apiOperation:not([hidden]){margin-top:0}
+.apiPath{margin-bottom:10px;gap:10px}
+.apiPath code{font-weight:600;font-size:16px}
+.apiRef .apiSample{color:#e0eaff;background:#172439;border-radius:10px;margin:17px 0 11px;overflow:hidden}
+.apiSample>div{justify-content:space-between;padding:8px 14px;background:#21324b;font-size:13px;color:#c1d5ed}
+.apiSample>div b{font-weight:500}
+.apiSample .apiCopy{color:#c6ddf7}
+.apiSample pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:14px 18px;font-size:13px;text-align:left;tab-size:2;background:none;color:inherit}
+.apiBody h4{margin:19px 0 8px;font-size:14px}
+.apiBody dl{display:grid;padding:3px 14px;margin-bottom:14px;border:1px solid var(--api-line);border-radius:8px}
+.apiBody dl div{display:grid;grid-template-columns:152px 1fr;gap:9px;padding:8px 0;font-size:13px}
+.apiBody dl div+div{border-top:1px solid var(--api-line)}
+.apiBody dt{color:var(--api-link)}
+.apiBody dt small{font-size:12px;color:var(--api-muted)}
+.apiBody .apiNote{border-radius:8px;padding:10px 12px;font-size:13px;background:var(--api-wash)}
+.apiRules h3{margin:0 0 9px}
+.apiRules p+h3{margin-top:22px}
+.apiCodes{margin-top:12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(182px,1fr));gap:10px;font-size:13px}
+.apiCodes b{color:var(--api-link)}
+@container (max-width:825px){
+  .apiGrid{grid-template-columns:minmax(0,1fr);gap:12px}
+  .apiOps{display:flex;gap:6px;overflow:auto;scrollbar-width:thin}
+  .apiOps a{white-space:nowrap;flex:none;min-height:40px;font-size:13px;gap:7px}
+  .apiOps a :is(.access,svg){display:none}
+  .apiHead{padding:11px 16px;min-height:44px}
+  .apiIntro,.apiRules,.apiBody{padding:16px}
+  .apiAddress{gap:5px}
+  .apiAddress strong{width:100%}
+  .apiAddress code{font-size:12px;flex:1}
+  .apiMeta{gap:5px}
+  .apiRef p{font-size:13px}
+  .apiSample pre{padding:12px}
+  .apiSample pre code{font-size:12px}
+  .apiPath code{font-size:14px}
+  .apiBody dl div{grid-template-columns:1fr;gap:4px}
+}

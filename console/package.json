@@ -1,0 +1,20 @@
+{
+  "name": "rustidc-console",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite"
+  },
+  "dependencies": {
+    "echarts": "6.1.0",
+    "tdesign-vue-next": "1.20.2",
+    "tdesign-icons-vue-next": "0.4.4",
+    "vue": "3.5.39"
+  },
+  "devDependencies": {
+    "vite": "8.1.5",
+    "@vitejs/plugin-vue": "6.0.8"
+  },
+  "license": "MIT"
+}

@@ -1,0 +1,646 @@
+.shopHead, .steps, .steps span, .shopSection, .productHeading, .buyActions,
+.picks, .inlineInfo, .quantity, .lineOps, .orderMeta, .buyName, .finalPrice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.shopHead { margin: 0 0 var(--g); height: 32px; }
+.shopHead h1 { font-size: 17px; }
+.shopHead .ico { width: 24px; }
+.steps { margin-left: 32px; gap: 24px; color: var(--mute); }
+.steps span { gap: 6px; white-space: nowrap; }
+.steps b {
+  display: grid;
+  place-items: center;
+  width: 19px;
+  height: 19px;
+  font: 500 12px Arial;
+  border: 1px solid var(--stroke);
+  border-radius: 50%;
+}
+.steps .current { color: var(--accent); font-weight: 600; }
+.steps .current b { background: var(--td-brand-color); color: var(--action-text); border-color: transparent; }
+.steps .done b { color: var(--accent); border-color: currentColor; }
+.steps svg.t-icon { font-size: 13px; }
+.shopColumns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(302px, 26%, 350px);
+  align-items: start;
+  gap: var(--g);
+}
+.shopBody { min-width: 0; }
+.shopColumns .panel { padding: clamp(16px, 1.4vw, 21px); }
+.shopSection { justify-content: space-between; margin-bottom: 15px; }
+.shopSection > span:not(.status) { font-size: 12px; color: var(--mute); }
+.buyRow {
+  display: grid;
+  grid-template-columns: 80px minmax(0,1fr);
+  gap: 12px;
+}
+.buyRow + .buyRow { margin-top: 15px; }
+.buyRow > label { color: var(--sub); line-height: 31px; }
+.picks, .inlineInfo, .buyName { flex-wrap: wrap; min-height: 31px; }
+.picks { gap: 8px; }
+.picks small, .shopSummary small, .planGrid small { font-size: 12px; color: var(--mute); font-weight: 400; }
+.picks em { font-size: 12px; font-style: normal; color: var(--accent); }
+.picks + p { margin-top: 6px; font-size: 12px; }
+.picks button, .planGrid button {
+  border-radius: 8px;
+  border: 1px solid var(--stroke);
+  min-height: 31px;
+  padding: 4px 14px;
+  white-space: normal;
+  text-align: left;
+}
+.picks button .t-icon { font-size: 15px; }
+.picks button:hover, .planGrid button:hover { border-color: var(--accent); }
+.picks button[aria-pressed=true], .planGrid button[aria-pressed=true] {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 5%, var(--surface));
+  box-shadow: inset 0 0 0 .35px var(--accent);
+  font-weight: 500;
+}
+.planGrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(284px,100%),1fr)); gap:10px; }
+.planGrid button {
+  min-width:0;
+  padding:13px 15px;
+  border-radius:10px;
+  flex-direction:column;
+  align-items:stretch;
+  justify-content:flex-start;
+  gap:8px;
+  color:var(--ink);
+  line-height:19px;
+  font-weight:400;
+}
+.planGrid button[aria-pressed=true] { font-weight:400; }
+.planHeader, .planName { display:flex; align-items:center; gap:5px; }
+.planHeader { flex-wrap:wrap; justify-content:space-between; gap:4px 10px; }
+.planName { min-width:0; flex:1 1 7em; font-weight:600; font-size:14px; }
+.planName svg.t-icon { font-size:16px; }
+.planGrid strong { font-size:16px; font-weight:600; line-height:21px; }
+.planGrid strong small { white-space:nowrap; }
+.planSpecs { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:3px 8px; color:var(--ink); }
+.planSpecs span:only-child { grid-column:1 / -1; }
+.planNote { color:var(--sub); font-size:12px; }
+.planStock { margin-top:auto; }
+.picks button { min-width:0; max-width:100%; overflow-wrap:anywhere; }
+.shopColumns > *, .shop dl, .shop dl > div, .shop dl dd, .lineDescription { min-width:0; }
+.shop .shopSummary dt { flex-shrink:1; max-width:50%; }
+.shop .shopSummary dd { overflow-wrap:anywhere; }
+.shop .summaryBody.panel { display:contents; }
+.shop .cartRows + .shopSummary { margin-top:0; }
+.cartRows + .shopSummary dd { flex:none; }
+.configActions [role=alert] { color:var(--td-error-color); }
+.buyName .t-input__wrap { max-width: 330px; }
+.inlineInfo { gap: 16px; }
+.quantity { gap: 0; border: 1px solid var(--stroke); width: fit-content; border-radius: 7px; overflow: hidden; }
+.quantity input {
+  background: transparent;
+  color: var(--ink);
+  text-align: center;
+  width: 38px;
+  height: 28px;
+  appearance: textfield;
+  font: inherit;
+  border: solid var(--edge);
+  border-width: 0 1px;
+}
+.quantity input::-webkit-inner-spin-button { appearance: none; }
+.quantity button { width: 28px; height: 28px; }
+.quantity button:hover { background: var(--soft); }
+.quantity svg.t-icon { font-size: 14px; }
+.quantity button:disabled { color: var(--stroke); cursor: default; }
+.shopColumns .shopSummary {
+  position: sticky;
+  top: calc(var(--top) + var(--g));
+  margin: 0;
+  box-shadow: var(--panel-shadow);
+}
+.shopSummary .shopSection { margin-bottom: 10px; }
+.shopSummary .productHeading { margin-block: 14px; }
+.productHeading { gap: 10px; overflow-wrap: anywhere; }
+.productHeading .productMark { height: 25px; width: 25px; }
+.productHeading b { font-size: 14px; font-weight: 600; min-width: 0; }
+.productHeading > span { white-space: nowrap; color: var(--sub); }
+.productHeading strong, .shopSummary .productHeading > span { margin-left: auto; font-size: 14px; }
+.shop dl, .shop dd { margin: 0; }
+.shop dl { display: grid; gap: 8px; }
+.shop dl > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.shop dl dt { color: var(--sub); flex-shrink: 0; }
+.shop dl dd { text-align: right; }
+.shop dl.pricing, .finalPrice {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--edge);
+}
+.finalPrice { justify-content: space-between; margin-bottom: 16px; }
+.finalPrice strong { font: 600 24px/1.2 'Segoe UI', Arial, sans-serif; color: var(--accent); }
+.buyActions .t-button { flex: 1; }
+.shopSummary .t-button.t-button { height: 34px; padding-inline: 8px; }
+.shopSummary p { margin-bottom: 10px; }
+.shopSummary p[role=alert] { color: var(--td-error-color); }
+.shopSummary small { display: block; margin-top: 9px; text-align: center; }
+.cartLine {
+  display: grid;
+  grid-template-columns: 18px 30px minmax(0,1fr) 96px minmax(88px,auto);
+  gap: 14px;
+  align-items: center;
+  border-top: 1px solid var(--edge);
+  padding-block: 18px;
+}
+.cartLine:last-child { padding-bottom: 3px; }
+.cartLine > .productMark { width: 30px; height: 30px; }
+.cartLine > .productMark, .cartLine > .t-checkbox { align-self: flex-start; margin-top: 3px; }
+.lineDescription p { font-size: 12px; margin-top: 3px; overflow-wrap: anywhere; }
+.lineOps { gap: 18px; color: var(--sub); margin-top: 10px; }
+.shopSummary .lineOps { justify-content: space-between; }
+.linePrice { text-align: right; font-weight: 600; font-size: 15px; }
+.linePrice del { display: block; font-size: 12px; color: var(--mute); font-weight: 400; }
+.orderMeta { color: var(--mute); gap: 8px 26px; flex-wrap: wrap; font-size: 12px; }
+.orderMeta b { font-weight: 400; color: var(--ink); margin-left: 7px; }
+.orderMeta svg.t-icon { vertical-align: middle; font-size: 14px; margin-left: 4px; }
+.orderLine { border-top: 1px solid var(--edge); margin-top: 16px; padding-top: 16px; }
+.shop .orderSpecs { margin: 14px 0 0 35px; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 9px 24px; }
+.shop .orderSpecs > div { justify-content: flex-start; }
+.shop .orderSpecs dt { min-width: 62px; color: var(--mute); }
+.shop .orderSpecs dd { text-align: left; }
+.orderBack { margin-top: 10px; width: 100%; }
+.delivered .settingLine { justify-content: flex-start; }
+.delivered .settingLine > div:first-child { min-width: 0; }
+.emptyCart { padding-block: 72px; display: grid; justify-items: center; gap: 12px; text-align: center; }
+@media (min-width: 901px) and (max-height: 740px) {
+  .shopColumns .shopSummary { padding: 15px; }
+  .shopSummary dl { gap: 5px; }
+  .shopSummary .productHeading { margin-block: 10px; }
+  .shop dl.pricing, .finalPrice { margin-top: 10px; padding-top: 10px; }
+}
+@media (max-width: 1080px) {
+  .buyRow { grid-template-columns: 64px minmax(0,1fr); gap: 8px; }
+  .cartLine { gap: 10px; grid-template-columns: 18px minmax(0,1fr) 96px auto; }
+  .cartLine > .productMark { display: none; }
+  .picks button { padding: 4px 10px; }
+}
+@media (max-width: 900px) {
+  .shopColumns { grid-template-columns: minmax(0,1fr); }
+  .shopColumns .shopSummary { position: static; }
+  .shopSummary dl { grid-template-columns: repeat(2, minmax(0,1fr)); column-gap: 22px; }
+  .steps { gap: 14px; margin-left: 8px; }
+}
+@media (max-width: 680px) {
+  .shopHead { flex-wrap: wrap; height: auto; gap: 6px; }
+  .shopHead h1 { font-size: 16px; }
+  .steps { order: 2; justify-content: space-between; width: 100%; margin: 4px 0; gap: 4px; font-size: 12px; }
+  .steps b { width: 17px; height: 17px; }
+  .shopColumns .panel { padding: 14px; }
+  .buyRow, .shop .orderSpecs, .shopSummary dl { grid-template-columns: minmax(0,1fr); }
+  .buyRow > label { font-weight: 500; line-height: 20px; }
+  .shop .orderSpecs { margin-left: 0; }
+  .picks { gap: 7px; }
+  .picks button { min-height: 38px; padding: 6px 11px; }
+  .planGrid { grid-template-columns: minmax(0,1fr); gap: 8px; }
+  .planGrid button { padding:11px 12px; gap:6px; }
+  .planNote { line-height:18px; text-wrap:pretty; }
+  .shopHead .ico { width:32px; height:36px; }
+  .shopHead h1 { flex:1; }
+  .shopHead .grow { display:none; }
+  .shopHead > .link, .lineOps button { min-height:36px; }
+  .buyName .t-input__wrap { max-width:none; }
+  .inlineInfo > input, .shop .t-input { min-height:38px; }
+  .shop input { font-size:16px; }
+  .shop .quantity button, .shop .quantity input { width:36px; height:36px; }
+  .cartLine .lineOps { margin-top:2px; }
+  .cartLine .linePrice { min-width:0; overflow-wrap:anywhere; }
+  .orderMeta > span { min-width:0; overflow-wrap:anywhere; }
+  .orderLine .productHeading { flex-wrap:wrap; }
+  .orderLine .productHeading b { flex:1 1 9em; }
+  .shop .orderSpecs dt { min-width:35px; }
+  .emptyCart .row { flex-wrap:wrap; }
+  .emptyCart .row { justify-content: center; }
+  .cartLine { grid-template-columns: 16px minmax(0,1fr) auto; gap: 14px 9px; }
+  .cartRows:not(.basketRows) .lineDescription { grid-column: span 2; }
+  .cartRows:not(.basketRows) .cartLine > :nth-last-child(2) { grid-column: 2; }
+  .productHeading { gap: 7px; }
+  .delivered .settingLine > .status { display: none; }
+  .inlineInfo { gap: 9px; }
+}
+
+.linePrice small { display: block; font-size: 12px; color: var(--mute); font-weight: 400; white-space: nowrap; }
+@media (max-width: 900px) {
+  /* Flatten the sidebar into the main grid. The sticky row reserves its own height,
+     including when a quote fails or the browser adds a bottom safe area. */
+  .shop .shopColumns .dockSummary { display:contents; }
+  .shop .dockSummary .summaryBody { display:block; }
+  .shop .configActions {
+    position:sticky;
+    bottom:0;
+    z-index:16;
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    flex-wrap:wrap;
+    gap:4px 8px;
+    margin-inline:calc(-1 * var(--g));
+    padding:9px var(--g) calc(9px + env(safe-area-inset-bottom));
+    background:var(--surface);
+    border-top:1px solid var(--edge);
+    box-shadow:0 -4px 16px #22262b0d;
+  }
+  .configActions .finalPrice {
+    flex-direction:column;
+    align-items:flex-start;
+    gap:0;
+    border:0;
+    padding:0;
+    margin:0;
+    font-size:12px;
+    line-height:17px;
+    color:var(--sub);
+  }
+  .configActions .finalPrice strong { font-size:19px; }
+  .configActions .buyActions { gap:7px; margin-left:auto; }
+  .configActions .buyActions .t-button { flex:auto; height:40px; padding-inline:12px; }
+  .shop .configActions :is(p,small) { flex-basis:100%; margin:0; text-align:left; font-size:12px; line-height:17px; order:2; }
+  .buyRow, .cartLine, .shop input { scroll-margin-block:94px 135px; }
+  .shop .shopSummary dt { max-width:60%; }
+  .cartRows + .shopSummary dl { grid-template-columns: minmax(0,1fr); }
+}
+@media (max-width: 389px) {
+  .configActions .buyActions .t-button { padding-inline:8px; }
+  .configActions .buyActions .t-button svg { display:none; }
+  .configActions .finalPrice strong { font-size:17px; }
+  .shopColumns .panel { padding:12px; }
+  .planGrid small { font-size:12px; }
+}
+
+/* Ink for selections, a small blue indicator for interactive controls. */
+.shop, .browseFilters, .serverPlans { --pick:var(--ink); --rail:var(--choice-accent); --amount:#ad4b16; }
+[theme-mode=dark] :is(.shop,.browseFilters,.serverPlans) { --amount:#ffaf74; }
+.shop .picks button[aria-pressed=true], .browseFilters .picks button[aria-pressed=true], .shop .planGrid button[aria-pressed=true] {
+  border-color:var(--pick);
+  background:var(--soft);
+  box-shadow:none;
+}
+.shop .picks button[aria-pressed=true],.browseFilters .picks button[aria-pressed=true],.planName .t-icon {color:var(--pick)}
+.shop .planGrid strong,.shop .finalPrice strong,.shop .linePrice,.serverPlans .sectionHead b {color:var(--amount);font-variant-numeric:tabular-nums}
+.shop .picks button, .browseFilters .picks button { min-height:34px;padding:6px 12px; }
+.regionPicks, .familyTabs {gap:7px}
+.shop .regionPicks button {display:inline-flex;align-items:center;}
+.specTools,.pickMeta,.pickPages {display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap}
+.specTools {margin:20px 0 11px;min-height:32px}
+.specTools h3, .pickPages small {margin-right:auto;}
+.specTools small,.specTools label,.pickPages {font-size:12px;color:var(--sub);font-weight:400}
+.specTools input[type=search] {border:1px solid var(--stroke);border-radius:7px;background:var(--surface);color:inherit;padding:6px 10px;width:180px;max-width:100%}
+.specTools input[type=checkbox]{vertical-align:-2px;accent-color:var(--pick)}
+.pickMeta {justify-content:space-between;margin-top:auto}
+.pickPages {margin:10px 0 0;justify-content:flex-end;min-height:24px}
+.pickPages:empty{display:none}
+.pickPages button {padding:6px 10px;border:1px solid var(--stroke);border-radius:7px;background:var(--surface)}
+.pickPages button:disabled{opacity:.42}
+.pickPages svg {vertical-align:middle}
+.optionLine {margin:20px 0 13px}
+.shop .listHero {background:color-mix(in srgb,var(--pick) 5%,var(--surface));padding:10px 12px;border-radius:10px}
+.shop .listHero b {min-width:0;overflow-wrap:anywhere;line-height:1.55}
+.shop .listHero>span {white-space:nowrap}
+.shop .planGrid button {display:flex;overflow-wrap:anywhere;white-space:normal;}
+.planGrid .planSpecs {color:var(--sub);font-variant-numeric:tabular-nums;font-size:12px}
+.planGrid .planSpecs span:nth-child(odd):last-child{grid-column:1/-1}
+.browseFilters .specTools {margin:12px 0 0;justify-content:space-between}
+.serverPlans h2,.serverPlans p,.serverPlans .plan-spec {min-width:0;overflow-wrap:anywhere}
+.serverPlans .plan-spec span:only-child{grid-column:1/-1;white-space:normal}
+@media(max-width:640px) {
+  .shop .regionPicks {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+  .shop .regionPicks button {font-size:12px;padding:6px 4px;justify-content:center;min-height:38px;line-height:1.35}
+  .shop .regionPicks .countryFlag{width:18px;height:12px;margin-right:4px}
+  .shop .picks.familyTabs button,.browseFilters .familyTabs button {padding:6px 10px;font-size:12px}
+  .shop .specTools input[type=search] {flex:1 0 100%;width:100%;height:34px}
+  .pickPages small {flex-basis:100%}
+  .shop .cartLine > svg {display:none}
+  .shop .planGrid{grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:374px){.shop .regionPicks {grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+
+.shop .shopSummary dl dt {flex:0 0 auto;min-width:3em;white-space:nowrap}
+.shop .shopSummary .summaryBody dd {flex:1}
+.mobileFamily {display:none}
+@media(min-width:681px) and (max-width:1000px){.cartLine>svg{display:none}}
+@media(max-width:680px){
+  .shop .mobileFamily {display:block;min-width:0}
+  .shop .familyTabs {display:none}
+  .shop .choosePlan .buyRow:has(.mobileFamily){grid-template-columns:70px minmax(0,1fr);align-items:center}
+  .shop .choosePlan .buyRow{gap:7px}
+  .shop .choosePlan .shopSection {margin-bottom:10px}
+  .shop .choosePlan .buyRow+.buyRow {margin-top:12px}
+  .shop .choosePlan .picks:not(.regionPicks) button{padding:7px 10px;min-height:36px}
+  .shop .shopSummary .summaryBody dl dt {max-width:42%}
+}
+
+
+.shop .picks.chargePicks button { min-width:min(124px,100%); text-align:center; }
+.picks + .chargeHint {display:flex;align-items:flex-start;gap:7px;margin-top:8px;color:var(--sub);line-height:19px}
+.chargeHint svg.t-icon {flex:none;margin-top:2px;font-size:15px}
+@media(min-width:681px){
+  .shop .familyTabs{display:flex;align-items:center;gap:4px 20px;flex-wrap:wrap;border-bottom:1px solid var(--edge)}
+  .shop .familyTabs button{position:relative;min-height:36px;padding:0 1px 5px;color:var(--sub);font-weight:550}
+  .shop .familyTabs button:is(:hover,[aria-pressed=true]){color:var(--rail)}
+  .shop .familyTabs button[aria-pressed=true]::after{content:'';position:absolute;inset:auto 0 -1px;height:3px;border-radius:2px;background:currentColor}
+}
+.routes{width:min(100%,600px);container:lineSelector / inline-size}
+.onlyRoute{display:flex;align-items:center;gap:10px;min-height:32px}
+.lineIcon.t-icon{color:var(--rail);font-size:18px;flex:none}
+.routeLabel{display:flex;flex:1;align-items:center;gap:4px 8px;flex-wrap:wrap;font-size:14px;min-width:0}
+.routeName,.networkTags{display:flex;align-items:center;gap:4px 8px;flex-wrap:wrap}
+.routeName b{font-weight:600}
+.networkTags{gap:4px}
+.routeName{gap:3px 10px}
+.routeTag{color:var(--rail);background:color-mix(in srgb,var(--rail) 7%,var(--surface));font-size:12px;padding:1px 6px;border-radius:4px;font-weight:500;white-space:nowrap}
+.routePrice{background:color-mix(in srgb,var(--amount) 7%,var(--surface));color:var(--amount);border-radius:5px;font-size:13px;font-weight:600;white-space:nowrap;padding:2px 7px;font-variant-numeric:tabular-nums}
+@container lineSelector (max-width:510px){
+  .routes .lineIcon{display:none}
+  .routeLabel{display:grid;gap:5px}
+  .routeName{gap:2px 7px}
+  .routePrice{font-size:12px;padding:2px 5px}
+  .routeTag{padding-inline:4px}
+}
+@container lineSelector (max-width:335px){
+  .routeName{gap:2px 6px}
+}
+.shop .picks.regionPicks button[aria-pressed=true],.shop .picks.presetPicks button[aria-pressed=true]{background:var(--surface);color:var(--rail);border-color:var(--rail)}
+.shop .presetPicks small{color:var(--sub);display:block;font-size:13px;margin-top:3px}
+.shop .presetPicks button{font-weight:550}
+.shop .choosePlan .picks button:focus-visible,.shop .offerGrid button:focus-visible{outline-offset:-3px}
+.shop .offerSpecs svg.t-icon{color:var(--sub)}
+.shop .offerSpecs :nth-child(1) svg.t-icon{color:var(--rail)}
+.shop .offerSpecs :nth-child(2) svg.t-icon{color:light-dark(#7261a9,#bba8fa)}
+.shop .offerSpecs{color:var(--sub);font-size:13px}
+.shop .specTools {border-top:1px solid var(--edge);padding-top:17px;margin-top:20px;margin-bottom:14px}
+.shop .specTools h3 {font-size:15px;font-weight:600}
+.shop .specTools small {margin-left:5px}
+.shop .specTools label {color:var(--sub);cursor:pointer}
+@media(max-width:680px){
+  .shop .specTools{padding-top:14px;margin-top:16px;margin-bottom:12px}
+}
+.offerGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(284px,100%),1fr));gap:14px}
+.pageRows > .offerGrid{min-height:inherit;align-content:inherit}
+.offerCard{container:offer / inline-size;position:relative;display:flex;flex-direction:column;min-width:0;
+  background:var(--surface);border:1px solid var(--stroke);border-radius:11px;box-shadow:0 2px 5px #182f2808;line-height:1.55;overflow-wrap:anywhere}
+.offerCard.active{border-color:var(--rail);box-shadow:0 2px 7px #1821330d}
+.offerCard:has(.models.open){z-index:16}
+.offerGrid .planHeader{padding:13px 14px 0}
+.offerGrid .planName{justify-content:flex-start;font-size:15px;line-height:22px;text-align:left;white-space:normal}
+.offerCard.active .planName{color:var(--rail)}
+.offerCard:not(.active) .planName svg{visibility:hidden}
+.offerCard:has(.chooseOffer:enabled:hover){border-color:var(--rail)}
+.shell .offerCard .chooseOffer:enabled:not(.t-is-disabled):active{scale:none}
+.offerCard .chooseOffer::after{content:'';position:absolute;inset:0;border-radius:11px}
+.shop .offerGrid .chooseOffer:focus-visible{outline:none}
+.chooseOffer:focus-visible::after{outline:1px solid var(--focus-soft);outline-offset:2px}
+.offerCard .models{margin:9px 13px 0;z-index:1}
+.modelSwitch{font:500 13px/20px var(--label-font);color:var(--rail);flex:none}
+.cpuMark{font-size:15px;flex:none;color:var(--mute)}
+.models .choiceTrigger .modelTitle{font-weight:500;font-size:13px}
+.models .choiceTrigger .modelTitle>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.modelName{min-width:0;flex:1;font-weight:550;line-height:1.5}
+.modelInfo{display:flex;flex-wrap:wrap;align-items:center;gap:2px 10px;font-size:13px;color:var(--sub);margin-top:4px;font-weight:500}
+.modelInfo .modelStock{font-family:var(--label-font);color:var(--ink)}
+.modelTitle{display:flex;align-items:baseline;gap:2px 8px;flex-wrap:wrap;justify-content:space-between}
+.modelTitle b{font-size:12px;color:var(--amount);white-space:nowrap;font-weight:600}
+.modelInfo{justify-content:space-between}
+.modelInfo span{white-space:normal}
+.offerGrid .planName > span {text-wrap:balance}
+@container offer (max-width:320px) {
+  .offerGrid .planHeader{padding:12px 10px 0;gap:4px 6px}
+  .offerGrid .planName{font-size:14px;gap:4px}
+  .offerGrid .stockBadge:not(.stock-ready){padding-inline:5px}
+}
+.shop .offerGrid .planName svg { flex:none;color:var(--rail); }
+
+.offerRoute,.offerSpecs > span,.quoteTime { display:flex; align-items:center; gap:6px; }
+.offerRoute { gap:6px; padding:6px 14px 0; color:var(--sub); font-size:12px; }
+.offerSpecs { gap:7px 10px; font-size:12px; font-variant-numeric:tabular-nums; }
+.offerSpecs .longSpec { grid-column:1/-1; }
+.offerSpecs svg.t-icon,.offerRoute svg.t-icon,.quoteTime svg.t-icon { flex:none; font-size:15px; color:var(--mute); }
+.offerGrid .offerSpecs,.offerGrid .planNote { margin:11px 14px; }
+.offerGrid .offerRoute{margin-top:9px;padding-block:0;min-height:33px;font-size:13px}
+.offerGrid .offerSpecs + .planNote { margin-top:0; }
+.offerGrid .pickMeta{padding:10px 14px;border-top:1px solid var(--edge);gap:4px 8px;min-height:54px}
+.offerGrid .cardPrice{display:grid;gap:2px}
+.offerGrid .cardPrice strong{color:var(--amount);font-size:18px;line-height:22px;font-weight:600;font-variant-numeric:tabular-nums}
+.offerGrid .pickMeta small{font-size:12px;color:var(--sub);font-weight:400}
+.offerGrid .previewOffer{position:relative;display:inline-flex;align-items:center;gap:3px;color:var(--rail);font-size:13px;min-height:36px;font-weight:550;touch-action:manipulation;border-radius:6px;padding:0 4px;margin-right:-4px}
+@media(max-width:680px){.offerGrid{grid-template-columns:minmax(0,1fr);gap:10px}}
+.shop .offerGrid .previewOffer:is(:hover,:focus-visible){background:color-mix(in srgb,var(--pick) 8%,transparent)}
+.shop .offerGrid .previewOffer svg{font-size:15px}
+@media(min-width:901px){.shop .configActions:first-child .finalPrice:first-child{padding-top:0;margin-top:0;border:0}}
+
+/* Cart items share a single, ruled list; selection lives in the checkbox. */
+.basket .shopHead>.link {color:var(--rail)}
+.basketRows {container-type:inline-size;background:var(--surface);padding:0 22px}
+.basketRows .shopSection {margin:0;padding:14px 0;border-bottom:1px solid var(--edge)}
+.basketRows .cartLine {
+  grid-template-columns:18px minmax(0,1fr) auto;
+  grid-template-areas:"check title price" ". facts facts" ". validity validity" ". actions quantity";
+  align-items:start;
+  gap:12px;
+  padding:22px 0;
+  border:0;
+  overflow-wrap:anywhere;
+}
+@container(max-width:679px){
+  .basketRows .cartLine:not(:has(.quoteTime)){grid-template-areas:"check title price" ". facts facts" ". actions quantity"}
+}
+.basketRows .cartLine + .cartLine {border-top:1px solid var(--edge)}
+.basketRows .cartLine>.t-checkbox {grid-area:check;margin-top:4px}
+.basketRows .lineDescription {grid-area:title}
+.basketRows h3 {font-size:16px;line-height:24px;letter-spacing:-.01em}
+.basketRows .countryFlag {width:19px;height:13px;margin-right:8px;vertical-align:-1px}
+.basketRows .lineDescription p,.basketRows .linePrice small {font-size:13px;color:var(--sub);margin-top:3px;line-height:19px}
+.basketRows .linePrice {grid-area:price;font-size:18px;line-height:24px;font-variant-numeric:tabular-nums}
+.basketRows .linePrice small {white-space:normal}
+.shop .lineFacts {grid-area:facts;gap:6px;margin:2px 0;font-size:13px}
+.shop .lineFacts>div {display:grid;grid-template-columns:4.2em minmax(0,1fr);gap:10px;line-height:1.55}
+.shop .lineFacts dd {text-align:left;color:var(--ink)}
+.lineFacts dd svg {width:16px;height:16px;vertical-align:-3px;margin-right:5px}
+.lineFacts dd span {display:inline-block;font-size:12px;margin-left:10px;color:var(--amount)}
+.basketRows .quoteTime {grid-area:validity;color:var(--sub);font-size:12px;line-height:18px}
+.basketRows .quoteTime.soon,.basketRows .quoteTime.soon svg {color:var(--td-error-color)}
+.basketRows .lineOps {grid-area:actions;gap:18px;margin:0;align-self:center;flex-wrap:wrap}
+.basketRows .lineOps button {display:inline-flex;align-items:center;gap:5px;padding:0;min-height:36px}
+.basketRows .lineOps .line-edit {color:var(--rail);font-weight:550}
+.basketRows .line-edit svg {width:15px;height:15px}
+.basketRows .lineOps button:focus-visible {outline:1px solid var(--focus-soft);outline-offset:3px}
+.basketRows .lineOps button:last-child:hover {color:var(--td-error-color)}
+.basketRows .lineOps button:hover {text-decoration:underline;text-underline-offset:4px}
+.basketRows :is(.quantity,.lineCount) {grid-area:quantity;place-self:center end}
+.basketRows .paging {margin:0 0 16px}
+.loginCart {display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:16px 0;border-block:1px solid var(--edge);margin-bottom:var(--g)}
+.loginCart div {margin-right:auto}
+.loginCart p {color:var(--sub);margin-top:5px}
+@container(max-width:500px){
+  .basketRows .cartLine {gap:12px 9px;padding:18px 0;grid-template-columns:17px minmax(0,1fr) minmax(auto,40%)}
+  .basketRows .lineDescription p,.basketRows .linePrice small {font-size:12px}
+  .basketRows h3 {font-size:15px}
+  .basketRows .linePrice {font-size:17px}
+  .lineFacts dd span {display:block;margin-left:0;margin-top:2px}
+  .basketRows .lineOps {gap:13px}
+}
+@container(max-width:310px){
+  .basketRows .cartLine {grid-template-areas:"check title price" "facts facts facts" "validity validity validity" "actions actions quantity"}
+  .basketRows .cartLine:not(:has(.quoteTime)){grid-template-areas:"check title price" "facts facts facts" "actions actions quantity"}
+  .basketRows .countryFlag {display:none}
+  .basketRows .lineOps {gap:10px}
+}
+@container(min-width:680px){
+  .basketRows .cartLine {
+    grid-template-columns:18px minmax(0,1fr) minmax(265px,1.35fr) minmax(105px,auto);
+    grid-template-areas:"check title facts price" ". validity facts quantity" ". actions facts .";
+    grid-template-rows:auto auto 1fr;
+    column-gap:16px;
+  }
+  .basketRows .linePrice {max-width:180px}
+  .basketRows .lineOps {align-self:end}
+}
+@media(min-width:901px){
+  .basket .shopColumns {grid-template-columns:1fr;gap:0;background:var(--surface);border:1px solid var(--edge);border-radius:10px}
+  .basketRows {border-radius:10px}
+  .basket .shopColumns .shopSummary {top:auto;bottom:0;box-shadow:none;border:0;border-top:1px solid var(--edge);border-radius:0 0 10px 10px;padding:14px 22px}
+  .basket .configActions {display:flex;justify-content:flex-end;align-items:center;gap:10px 24px;flex-wrap:wrap}
+  .basket .configActions .finalPrice {margin:0;padding:0}
+  .basket .configActions :is(small,p) {order:-1;margin:0 auto 0 0;text-align:left}
+  .basket .buyActions .t-button {min-width:148px;height:40px}
+}
+@media(max-width:900px){
+  .basket:has(.basketRows) {display:flex;flex-direction:column;min-height:calc(100dvh - var(--top));margin:calc(-1 * var(--g)) calc(-1 * var(--g)) 0;background:var(--surface);padding:0 max(16px,var(--g))}
+  .basket:has(.basketRows) .shopHead {margin:0;min-height:56px;border-bottom:1px solid var(--edge)}
+  .basket .shopHead .ico {justify-content:flex-start;width:24px}
+  .basket .shopColumns {flex:auto;grid-template-rows:1fr auto;gap:0}
+  .basketRows {padding:0}
+  .basket .configActions {margin-inline:calc(-1 * max(16px,var(--g)));padding:12px max(16px,var(--g)) calc(12px + env(safe-area-inset-bottom));box-shadow:none}
+  .basket .buyActions .t-button {padding-inline:19px}
+}
+@media (max-width:680px) {
+  .shop .regionPicks,.shop .picks.chargePicks {
+    display:grid;
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    align-items:stretch;
+  }
+  .shop .picks.chargePicks button { min-width:0; }
+  .chargePicks button:only-child { grid-column:1/-1; }
+  .shop .offerGrid { gap:12px; }
+}
+.offerCard.sold{box-shadow:none;border-color:var(--edge);background:var(--soft)}
+.offerCard.sold :is(.cardPrice strong,.offerSpecs,.planName){color:var(--sub)}
+.offerCard .chooseOffer:disabled{opacity:1;cursor:not-allowed}
+.shop .offerGrid .unavailableText { font-weight:500; color:var(--sub); }
+.shop .configActions.noSelection { gap:6px; color:var(--sub); }
+.basketRows .basketInvalid .linePrice { color:var(--mute); }
+@media (prefers-reduced-motion:no-preference) {
+  .shop .offerGrid .planHeader { transition:background-color .2s ease-out; }
+  .shop .offerGrid .planName { transition:color .18s; }
+  .shop .offerGrid .planName[aria-pressed=true] svg { animation:pick-check .29s cubic-bezier(.15,.83,.29,1.35); }
+}
+@keyframes pick-check { from {opacity:0;transform:scale(.5) rotate(-18deg)} }
+.regionList{min-width:0}
+.regionFold{display:grid;grid-template-rows:0fr;overflow-anchor:none}
+.regionFold.expanded{grid-template-rows:1fr}
+.regionFold>div{min-height:0;overflow:hidden;margin:0 -4px;padding:0 4px}
+.regionFold .regionPicks{padding:7px 0 3px}
+.shop .moreAreas{display:flex;align-items:center;justify-content:center;gap:6px;min-height:38px;width:100%;margin-top:5px;border:0;border-radius:8px;font-size:12px;color:var(--sub);background:var(--soft);font-weight:500;overflow-anchor:none}
+.moreAreas[aria-expanded=true] svg{transform:rotate(180deg)}
+.shop .choosePlan .picks button{box-shadow:var(--control-depth);touch-action:manipulation}
+.shop .choosePlan .picks button[aria-pressed=true]{box-shadow:var(--picked-depth)}
+.serverPlans .lineSummary{font-size:13px;color:var(--sub);margin-bottom:14px;overflow-wrap:anywhere;line-height:1.55}
+.serverPlans .row h2{line-height:1.5;overflow-wrap:anywhere}
+.serverPlans p small{display:inline-block;margin-left:4px;padding:1px 6px;border-radius:5px;background:var(--soft);color:var(--sub)}
+@media(prefers-reduced-motion:no-preference){
+ .regionFold{transition:grid-template-rows .22s cubic-bezier(.22,.72,.26,1)}
+ .moreAreas svg{transition:transform .19s ease-out}
+ .shop .choosePlan .picks button:enabled,.shop .moreAreas{
+  transition:transform .125s ease-out,box-shadow .12s,border-color .12s,background-color .12s;color-scheme:inherit
+ }
+ .shop .choosePlan .picks button:enabled:active,.shop .moreAreas:active{
+  scale:1;transform:translateY(1px) scale(.989);box-shadow:inset 0 2px 5px #0e262825;transition-duration:.045s
+ }
+ .shop .choosePlan .picks button:enabled:hover:not(:active){transform:none;scale:1}
+}
+
+/* Shared surfaces for configuration, cart, invoice and payment. */
+.shop {
+  --rim: color-mix(in srgb, var(--ink) 13%, var(--surface));
+  --glint: inset 0 1px 0 rgb(255 255 255 / 54%);
+  --sheet-depth: var(--glint), var(--panel-shadow), 0 9px 22px -17px rgb(23 35 58 / 22%);
+  --control-depth: var(--glint), 0 1px 1px rgb(20 30 48 / 5%), 0 3px 6px -4px rgb(20 30 48 / 15%);
+  --picked-depth: 0 0 0 1px color-mix(in srgb, var(--rail) 15%, transparent), var(--selection-shadow);
+  --control-face: linear-gradient(180deg,var(--surface) 40%,color-mix(in srgb,var(--soft) 55%,var(--surface)));
+}
+[theme-mode=dark] .shop {
+  --glint:inset 0 1px 0 #ffffff09;
+  --control-depth:var(--glint),0 1px 3px #0003;
+}
+.shop .shopColumns .shopBody > .panel, .shop:not(.basket) .shopColumns > .shopSummary,
+.shop.basket:not(:has(.basketRows)) .panel {
+  border-radius:12px;
+  border-color:color-mix(in srgb,var(--edge) 62%,var(--rim));
+  box-shadow:var(--sheet-depth);
+}
+.shop .offerCard:not(.sold) {
+  border-color:var(--rim);
+  box-shadow:var(--control-depth);
+  border-radius:12px;
+}
+.shop .offerGrid .offerCard.active:not(.sold) {
+  border-color:var(--rail);
+  box-shadow:var(--picked-depth);
+}
+.shop .offerCard .pickMeta {
+  background:linear-gradient(to bottom,color-mix(in srgb,var(--soft) 38%,var(--surface)),var(--surface));
+  border-radius:0 0 11px 11px;
+  box-shadow:var(--glint);
+}
+.shop .choosePlan .picks button,.shop .termRow button:not([aria-pressed=true]),
+.shop :is(.sizeStepper,.ipStepper,.quantity,.addDisk),.shop .choiceMenu:not(.models) .choiceTrigger,
+.shop .chargePicks button.modeChoice {
+  background:var(--control-face);
+  box-shadow:var(--control-depth);
+}
+.shop :is(.addressRates,.volume,.cashier .channels) {
+  border-color:var(--rim);
+  box-shadow:var(--control-depth);
+}
+.shop .termRow button[aria-pressed=true] {
+  background:linear-gradient(180deg,color-mix(in srgb,var(--ink) 92%,var(--surface)),var(--ink));
+  box-shadow:inset 0 1px 0 #ffffff1f,var(--selection-shadow);
+}
+.shop .chargePicks button.modeChoice[aria-pressed=true] { box-shadow:var(--picked-depth) }
+.shop .choosePlan :is(.regionPicks,.presetPicks) button[aria-pressed=true] { box-shadow:var(--picked-depth) }
+.shop .specTools input[type=search], .shop .buyName .t-input:not(.t-is-focused) {
+  background:var(--surface);
+  box-shadow:inset 0 1px 2px rgb(22 29 38 / 5%);
+}
+.shop .buyActions .t-button:not(.t-is-disabled){box-shadow:inset 0 1px 0 #ffffff1a,0 1px 2px #1424411f}
+.shop .cartLine .linePrice,.shop .finalPrice strong,.shop .offerGrid .cardPrice strong {
+  font-variant-numeric:tabular-nums;
+  letter-spacing:-.02em;
+}
+.shop .orderLine + .orderLine {border-top:1px solid var(--edge);margin-top:18px;padding-top:18px}
+@media (min-width:901px) {
+  .basket .shopColumns:has(.basketRows) {border-color:var(--rim);border-radius:12px;box-shadow:var(--sheet-depth)}
+  .basket .shopColumns .shopSummary {background:var(--control-face);box-shadow:var(--glint)}
+  .shop .purchaseSettings {border-radius:12px 12px 0 0;background:linear-gradient(180deg,var(--surface),color-mix(in srgb,var(--soft) 45%,var(--surface)))}
+  .shop .buyActions .t-button {height:38px;border-radius:8px}
+}
+@media(hover:hover) {
+  .shop .offerCard:not(.sold,.active):has(.chooseOffer:hover) {box-shadow:var(--selection-shadow);border-color:color-mix(in srgb,var(--rail) 62%,var(--stroke))}
+  .shop .choosePlan .picks button:enabled:hover,.shop .addDisk:enabled:hover {box-shadow:var(--selection-shadow)}
+}
+@media(prefers-reduced-motion:no-preference) {
+  .shop .offerCard,.shop .boosts button,.shop .termRow button{transition:box-shadow .16s ease,border-color .16s ease}
+}

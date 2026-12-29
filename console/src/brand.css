@@ -1,0 +1,20 @@
+/* Shared accents. The bright mint is for graphics and dark surfaces.
+   Solid buttons use a deeper shade so white labels stay legible. */
+:root {
+  --mint:#39c5bb;
+  --mint-solid:#007c70;
+  --mint-hover:#006c61;
+  --mint-active:#005d54;
+  --mint-link:#007568;
+  --mint-line:#07998a;
+  --mint-wash:#e8faf6;
+  --mint-focus:#6ebeb4;
+  --mint-map:0,145,128;
+}
+:root[theme-mode="dark"] {
+  --mint-link:#5be3cf;
+  --mint-line:var(--mint);
+  --mint-wash:#0e2b29;
+  --mint-focus:#39877d;
+  --mint-map:76,225,199;
+}

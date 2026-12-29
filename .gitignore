@@ -1,0 +1,12 @@
+.env*
+*.key
+*.pem
+*.url
+*.log
+*.zip
+*.password
+node_modules/
+target/
+dist/
+__pycache__/
+.DS_Store

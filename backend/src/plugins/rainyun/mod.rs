@@ -1,0 +1,1168 @@
+//! Product catalog, quote and fixed-path traffic pack adapter.
+use crate::*;
+mod purchase;
+mod entry;
+pub use entry::refresh_entries;
+pub mod traffic;
+pub use purchase::Rainyun;
+pub(crate) use purchase::pack_fee;
+use std::collections::{BTreeMap, HashSet};
+use std::sync::OnceLock;
+pub const MERCHANT: &str = "rainyun";
+const CATALOG: &str = "rain.catalog";
+static SYNC: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+fn unavailable() -> anyhow::Error {
+    fail(503, "RAIN", "商品信息暂不可用，请稍后重试")
+}
+pub(crate) async fn get(path: &str, params: &V) -> Result<V> {
+    let key = secret("rainyun.key").ok_or_else(|| bad("该商品暂不可用"))?;
+    fetch(path,params,Some(&key)).await
+}
+async fn fetch(path:&str, params:&V, key:Option<&str>)->Result<V> {
+    let client = CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .https_only(true)
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(12))
+            .build()
+            .expect("https")
+    });
+    let mut req=client.get(format!("https://api.v2.rainyun.com/product/{path}"));
+    if let Some(key)=key {
+        let mut header=reqwest::header::HeaderValue::from_str(key).map_err(|_|unavailable())?;
+        header.set_sensitive(true);
+        req=req.header("X-Api-Key",header);
+    }
+    if !params.is_null() {
+        req = req.query(params)
+    }
+    let mut r = req.send().await.map_err(|_| unavailable())?;
+    let mut body = Vec::new();
+    while let Some(bytes) = r.chunk().await.map_err(|_| unavailable())? {
+        if body.len() + bytes.len() > 8 * 1024 * 1024 {
+            return Err(unavailable());
+        }
+        body.extend_from_slice(&bytes)
+    }
+    let mut response: V = serde_json::from_slice(&body).map_err(|_| unavailable())?;
+    if response["code"] != 200 || response["data"].is_null() {
+        return Err(if path.ends_with("/price") {
+            fail(
+                422,
+                "QUOTE_INVALID",
+                "该配置暂不可用，请检查套餐、库存和网络",
+            )
+        } else {
+            unavailable()
+        });
+    }
+    Ok(response["data"].take())
+}
+fn cents(v: &V) -> i64 {
+    (v.as_f64().unwrap_or_default() * 100.).round() as i64
+}
+fn area(code: &str) -> &str {
+    match code {
+        "cn-nb1" => "浙江宁波",
+        "cn-wz1" => "浙江温州",
+        "cn-sx1" => "浙江绍兴",
+        "cn-cq1" => "重庆",
+        "cn-sq1" => "江苏宿迁",
+        "cn-zj1" => "江苏镇江",
+        "cn-xy1" => "湖北襄阳",
+        "cn-sy1" => "湖北十堰",
+        "cn-sz1" => "广东深圳",
+        "cn-hk1" => "中国香港",
+        "jp-tk1" => "日本东京",
+        "de-ff1" => "德国法兰克福",
+        "kr-st1" => "韩国",
+        "us-la2" => "美国洛杉矶",
+        _ => code,
+    }
+}
+fn line(code: &str) -> &str {
+    match code {
+        "bgp" => "三线 BGP",
+        "single" => "单线",
+        "opt" => "优化三网",
+        "global" => "国际大带宽",
+        "iij" => "IIJ 大带宽",
+        "sb" => "软银",
+        "3c" => "极速三网",
+        "2c" => "极速双线",
+        "4837" => "联通 4837",
+        "9929" => "精品 9929",
+        "" => "默认线路",
+        _ => code,
+    }
+}
+fn group(region: &str, l: &str) -> String {
+    match (region, l) {
+        ("cn-hk1", "opt") => "香港二区".into(),
+        ("cn-hk1", "3c") => "香港三区".into(),
+        ("cn-hk1", "iij") => "香港四区".into(),
+        ("cn-hk1", "global") => "香港五区".into(),
+        (_, "") => area(region).into(),
+        _ => format!("{} · {}", area(region), line(l)),
+    }
+}
+fn choice(id: &str, label: &str) -> V {
+    json!({"id":id,"label":label})
+}
+fn select(key: &str, label: &str, values: Vec<V>) -> V {
+    json!({"key":key,"label":label,"kind":"select","default":values[0]["id"],"values":values})
+}
+fn range(key: &str, label: &str, min: i64, max: i64, step: i64, unit: &str) -> V {
+    json!({"key":key,"label":label,"kind":"range","min":min,"max":max,"step":step,"unit":unit,"default":min.to_string(),"values":[]})
+}
+fn list(v: &V) -> &[V] {
+    v.as_array().map(Vec::as_slice).unwrap_or_default()
+}
+fn ips(k: &str, p: &V) -> Vec<V> {
+    let reg = st(p, "region");
+    let l = st(p, "line");
+    let nat = match k {
+        "rcs" => matches!(reg, "cn-sq1" | "cn-cq1"),
+        "rgs" => {
+            st(p, "subtype") != "kvm" || matches!(reg, "cn-zj1" | "cn-sq1" | "cn-cq1" | "cn-wz1")
+        }
+        _ => false,
+    };
+    let line_flag = match (reg, l) {
+        ("cn-nb1", "bgp") => "nb_bgpip",
+        ("cn-sy1", "bgp") => "sy_bgpip",
+        ("cn-sz1", "bgp") => "sz_txip",
+        ("cn-sx1", "bgp") => "sx_bgpip",
+        ("cn-wz1", "bgp") => "wz_bgpddosip",
+        ("kr-st1", _) => "native",
+        _ => "",
+    };
+    let mut v = vec![];
+    if nat {
+        v.push(choice("nat", "共享公网 · NAT"))
+    }
+    if k == "rgs" && st(p, "subtype") != "kvm" {
+        return v;
+    }
+    for flag in std::iter::once(line_flag).chain(list(&p["ip_selling"]).iter().filter_map(V::as_str))
+    {
+        if flag == "ipv6"
+            || !p["ip_prices"][flag].as_f64().is_some_and(|x| (0.0..=10_000_000.0).contains(&x))
+        {
+            continue;
+        }
+        let key = if flag.is_empty() { "ipv4" } else { flag };
+        if v.iter().any(|o| o["id"] == key) {
+            continue;
+        }
+        let label = match flag {
+            "" => "独立 IPv4",
+            "native" => "原生 IPv4",
+            "home_ip" => "住宅 IP",
+            "nb_cmip" | "wz_cmip" => "移动 IP",
+            "nb_cuip" => "联通 IP",
+            "nb_cntcpip" => "电信 IP",
+            "zj_cnip" => "多线 IP",
+            "zj_dxip" => "电信 IP",
+            "sz_txip" => "腾讯 BGP",
+            "nb_ddosip" => "电信高防 IP",
+            "nb_cmddosip" => "移动高防 IP",
+            "nb_ddosip200" => "200G 高防 IP",
+            "nb_ddosip300" => "300G 高防 IP",
+            "nb_ddosip400" => "400G 高防 IP",
+            f if f.contains("ddos") => "高防 IP",
+            f if f.contains("bgp") => "BGP 独立 IP",
+            f => f,
+        };
+        v.push(choice(key, label))
+    }
+    if v.is_empty() {
+        v.push(choice("ipv4", "独立 IPv4"))
+    }
+    // A line-specific address can be a paid upgrade. Keep NAT first on ties.
+    v.sort_by_key(|opt| match st(opt,"id") {
+        "nat" => (0,0),
+        "ipv4" => (cents(&p["ip_prices"][""]),1),
+        flag => (cents(&p["ip_prices"][flag]),2),
+    });
+    v
+}
+fn game(p: &V, opts: &mut Vec<V>) -> String {
+    let c = &p["config"][0];
+    for (key, label, unit) in [
+        ("cpu", "处理器", "核"),
+        ("memory", "内存", "GB"),
+        ("net_in", "入站带宽", "Mbps"),
+        ("net_out", "出站带宽", "Mbps"),
+        ("base_disk", "系统盘", "GB"),
+        ("data_disk", "数据盘", "GB"),
+        ("allocation", "端口", "个"),
+        ("database", "数据库", "个"),
+        ("backup", "备份", "份"),
+    ] {
+        if c[key].is_null() {
+            continue;
+        }
+        let min = num(c, &format!("{key}_min")).max(num(c, key));
+        let max = list(&p["config"])
+            .iter()
+            .map(|r| num(r, &format!("{key}_max")).max(num(r, key)))
+            .max()
+            .unwrap_or(min)
+            .max(min);
+        let mut option = range(key, label, min, max, 1, unit);
+        if key == "cpu" {
+            // Only project resource values. Never expose tier prices in the public selector.
+            let presets: Vec<_> = list(&p["config"])
+                .iter()
+                .map(|r| {
+                    let cpu = num(r, "cpu").max(min);
+                    let memory = num(r, "memory").max(num(c, "memory_min"));
+                    let bandwidth = num(r, "net_out").max(num(c, "net_out_min"));
+                    json!({"cpu":cpu,"memory":memory,"net_out":bandwidth})
+                })
+                .collect();
+            option["presets"] = json!(presets);
+        }
+        opts.push(option)
+    }
+    let label = match st(p, "subtype") {
+        "kvm" => "独立 VPS",
+        "mcsm" => "MCSM 面板",
+        _ => "容器面板",
+    };
+    format!(
+        "{} · {} · {} GB 起 · {} Mbps 起",
+        label,
+        if p["charge_type"] == "elastic" {
+            "固定计费"
+        } else {
+            "动态计费"
+        },
+        c["memory"],
+        c["net_out"]
+    )
+}
+fn plans(k: &str, p: &V, images: &V) -> Result<V> {
+    let r = st(p, "region");
+    let l = st(p, "line");
+    let mut opts = vec![];
+    let mut price = cents(&p["price"]);
+    let category = match k {
+        "rcs"
+            if num(p, "gpu_memory_size") > 0
+                || !st(p, "dgpu_dev_type").is_empty()
+                || p["webbar_config"].is_object() =>
+        {
+            "显卡云电脑"
+        }
+        "rcs" => "云服务器",
+        "rgs" => "游戏云",
+        "rbm" => "裸金属服务器",
+        _ => "对象存储",
+    };
+    let spec = match k {
+        "rgs" => {
+            price = cents(&p["config"][0]["base_price"]);
+            game(p, &mut opts)
+        }
+        "ros" => format!(
+            "{} GB 存储 · {} Mbps · {}",
+            p["storage_size"],
+            p["bandwidth"],
+            st(p, "cluster_type")
+        ),
+        _ => {
+            let disk = if k == "rcs" {
+                let disks = disk_choices(p);
+                let base = disks.first().map(|d| num(d, "base")).unwrap_or_default();
+                if !disks.is_empty() {
+                    let types = disks.iter().map(|d| choice(st(d,"id"),st(d,"label"))).collect();
+                    opts.push(select("disk_type", "系统盘类型", types));
+                    opts.push(range("add_disk_size", "系统盘扩容", 0, max_extra(&disks), 10, "GB"))
+                }
+                base
+            } else {
+                num(p, "storage")
+            };
+            let mem = num(p, "memory") as f64 / if k == "rcs" { 1024. } else { 1. };
+            let mut s = format!("{} 核 · {mem} GB 内存", p["cpu"]);
+            if disk > 0 {
+                s += &format!(" · {disk} GB 硬盘")
+            }
+            s += &format!(" · {} Mbps", p["net_out"]);
+            if num(p, "traffic_base_gb") > 0 {
+                s += &format!(" · {} GB 流量", p["traffic_base_gb"])
+            }
+            if num(p, "gpu_memory_size") > 0 {
+                s += &format!(
+                    " · {} {} MB 显存",
+                    st(p, "dgpu_dev_type"),
+                    p["gpu_memory_size"]
+                )
+            }
+            s
+        }
+    };
+    if k != "ros" {
+        let ip = ips(k, p);
+        let f = st(&ip[0], "id");
+        if f != "nat" {
+            price += cents(&p["ip_prices"][if f == "ipv4" { "" } else { f }])
+        }
+        opts.push(select("ip", "公网 IP", ip));
+        let mut os = vec![];
+        for i in list(images).iter().filter(|i| {
+            i["region"] == r
+                && i["is_available"] == true
+                && i["is_eol"] != true
+                && (k == "rbm" || i["subtype"] == p["subtype"])
+                && (st(i, "machine").is_empty() || i["machine"] == p["machine"])
+        }) {
+            os.push(choice(&i["id"].to_string(), st(i, "chinese_name")))
+        }
+        os.sort_by_key(|i| !st(i, "label").contains("Debian 12"));
+        if !os.is_empty() {
+            opts.insert(0, select("os", "系统镜像", os))
+        }
+    }
+    let mut item = json!({"pid":format!("ry.{k}.{}",p["id"]),"remote":p["id"],"family":k,"category":category,"group":group(r,l),"region":area(r),"zone":r,"line":line(l),"machine":p["machine"],"charge":p["charge_type"],"stock":p["available_stock"],"name":p["chinese"],"spec":spec,"options":opts,"guide":price});
+    if item["name"] == "" {
+        item["name"] = p["plan_name"].clone()
+    }
+    Ok(item)
+}
+fn extra(k: &str, id: &str, name: &str, spec: &str, price: i64) -> V {
+    let (cat, g) = match k {
+        "ssl" => ("SSL 证书", "证书服务"),
+        "domain" => ("域名注册", "域名后缀"),
+        "drop" => ("雨点", "云应用"),
+        "rca" => ("云应用", "按量计费"),
+        _ => ("AI 模型", "按量计费"),
+    };
+    json!({"pid":format!("ry.{k}.{id}"),"family":k,"category":cat,"group":g,"region":"全球","name":name,"spec":spec,"guide":price,"options":[],"metered":matches!(k,"rca"|"ai")||price==0})
+}
+fn flags(p: &V, key: &str, label: &str) -> Option<V> {
+    let v: Vec<_> = list(&p[key])
+        .iter()
+        .filter_map(V::as_str)
+        .map(|s| {
+            choice(
+                s,
+                match s {
+                    "dns" => "DNS 解析",
+                    "file" => "文件验证",
+                    _ => s,
+                },
+            )
+        })
+        .collect();
+    if v.is_empty() {
+        None
+    } else {
+        Some(select(key, label, v))
+    }
+}
+async fn load() -> Result<(Vec<V>, usize)> {
+    let mut all = vec![];
+    let mut history = 0;
+    for k in ["rcs", "rgs", "rbm", "ros"] {
+        let path = format!("{k}/{}", if k == "rbm" { "models" } else { "plans" });
+        let img = format!("{k}/os-templates");
+        let (planset, images) = tokio::try_join!(get(&path, &V::Null), async {
+            if k == "ros" {
+                Ok(V::Null)
+            } else {
+                get(&img, &V::Null).await
+            }
+        })?;
+        if list(&planset).is_empty() || k != "ros" && list(&images).is_empty() {
+            return Err(unavailable());
+        }
+        for p in list(&planset) {
+            if p["is_selling"] != true {
+                history += 1;
+                continue;
+            }
+            all.push(plans(k, p, &images)?)
+        }
+    }
+    let (domains, ssl, drops) = tokio::try_join!(
+        get("domain/recommend-list", &V::Null),
+        get("sslcenter/product", &V::Null),
+        get("rca/raindrop/plans", &V::Null)
+    )?;
+    let (apps, models) = tokio::try_join!(get("rca/region", &V::Null), get("ai/models", &V::Null))?;
+    let suffix = domains.as_object().ok_or_else(unavailable)?;
+    if suffix.is_empty()
+        || [&ssl, &drops, &apps, &models["models"]]
+            .iter()
+            .any(|a| list(a).is_empty())
+    {
+        return Err(unavailable());
+    }
+    for (name, p) in suffix {
+        let mut i = extra(
+            "domain",
+            &hash(name)[..15],
+            name,
+            &format!("首年注册 · 续费参考 ¥{} / 年", p["renew_price"]),
+            cents(&p["first_year_price"]),
+        );
+        i["options"] = json!([{"key":"domain","label":"域名前缀","kind":"domain","default":"","values":[],"unit":name}]);
+        all.push(i)
+    }
+    for p in list(&ssl) {
+        if p["isOnSale"] != true {
+            history += 1;
+            continue;
+        }
+        let mut i = extra(
+            "ssl",
+            &p["id"].to_string(),
+            st(p, "name"),
+            if p["wildcard"] == true {
+                "通配符证书"
+            } else if p["multiDomain"] == true {
+                "多域名证书 · 基础价格"
+            } else {
+                "单域名证书"
+            },
+            cents(&p["priceMap"]["12"]),
+        );
+        i["options"] = json!([
+            flags(p, "algorithms", "加密算法"),
+            flags(p, "verifyMethods", "验证方式")
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>());
+        all.push(i)
+    }
+    for p in list(&drops) {
+        if p["is_selling"] != true {
+            history += 1;
+            continue;
+        }
+        all.push(extra(
+            "drop",
+            &p["id"].to_string(),
+            st(p, "chinese"),
+            &format!("{} 雨点 · 一次性购买", p["amount"]),
+            cents(&p["price"]),
+        ))
+    }
+    for p in list(&apps) {
+        let info = &p["price_info"];
+        let mut i = extra(
+            "rca",
+            &p["id"].to_string(),
+            st(p, "chinese_name"),
+            &format!(
+                "CPU ¥{} / 核时 · 内存 ¥{} / GB 时 · 磁盘 ¥{} / GB 时",
+                info["cpu"], info["memory"], info["disk"]
+            ),
+            0,
+        );
+        i["zone"] = p["name"].clone();
+        i["region"] = json!(area(st(p, "name")));
+        i["group"] = i["region"].clone();
+        all.push(i);
+    }
+    for m in list(&models["models"]) {
+        let name = st(m, "model_name");
+        let mut i = extra(
+            "ai",
+            &hash(name)[..15],
+            name,
+            &st(m, "description").chars().take(105).collect::<String>(),
+            0,
+        );
+        if let Some(v) = list(&models["vendors"])
+            .iter()
+            .find(|v| v["id"] == m["vendor_id"])
+        {
+            i["group"] = v["name"].clone()
+        }
+        all.push(i)
+    }
+    let mut ids = HashSet::new();
+    for p in &all {
+        if !ids.insert(field(p, "pid", 32)?) || st(p, "name").is_empty() || num(p, "guide") < 0 {
+            return Err(unavailable());
+        }
+    }
+    Ok((all, history))
+}
+fn product(i: &V, old: Option<&V>, publish: bool) -> V {
+    let (code, label, months) = match st(i, "family") {
+        "domain" | "ssl" => ("annually", "年付", 12),
+        "drop" => ("once", "一次性", 0),
+        _ if i["metered"] == true => ("usage", "按量", 0),
+        _ => ("monthly", "月付", 1),
+    };
+    let mut o = json!({"id":id("P"),"pid":i["pid"],"merchant":MERCHANT,"supplier":MERCHANT,"version":0,"mode":"retail","value":0,"renewMode":"retail","renewValue":0,"options":[],"description":"","active":publish,"stale":false,"unavailable":false,"cost":i["guide"],"periods":[{"code":code,"label":label,"months":months,"price":i["guide"]}]});
+    for key in [
+        "name",
+        "spec",
+        "category",
+        "group",
+        "region",
+        "family",
+        "stock",
+        "line",
+        "charge",
+        "machine",
+        "zone",
+        "remote",
+        "metered",
+        "selectionHash",
+    ] {
+        o[key] = i[key].clone()
+    }
+    if let Some(prev) = old {
+        for key in [
+            "id",
+            "version",
+            "name",
+            "category",
+            "group",
+            "region",
+            "description",
+            "presentation",
+            "cpuLabel",
+            "networkTags",
+            "active",
+            "stale",
+            "mode",
+            "value",
+            "renewMode",
+            "renewValue",
+        ] {
+            o[key] = prev[key].clone()
+        }
+        if prev["mode"] != "retail" && o["cost"] != prev["cost"] {
+            o["stale"] = json!(true);
+            o["active"] = json!(false)
+        }
+    }
+    o
+}
+pub async fn summary(s: &App) -> Result<V> {
+    let mut c = setting(&s.db, CATALOG).await?;
+    if c.is_null() {
+        c = json!({})
+    }
+    c["configured"] = json!(secret("rainyun.key").is_some());
+    Ok(c)
+}
+pub async fn test() -> Result<V> {
+    let p = get(
+        "ros/price",
+        &json!({"scene":"create","duration":1,"plan_id":1}),
+    )
+    .await?;
+    if !p["detail"]["agent_price"].is_number() {
+        return Err(unavailable());
+    }
+    Ok(json!({"message":"雨云接口已连接，代理询价正常"}))
+}
+pub async fn sync(s: &App, uid: &str, init: bool) -> Result<V> {
+    allow(s, MERCHANT).await?;
+    let _guard = SYNC.try_lock().map_err(|_| bad("正在同步，请稍后刷新"))?;
+    test().await?;
+    let (mut items, history) = load().await?;
+    let (specs,entries)=load_facts().await?;
+    let mut t = s.db.begin().await?;
+    let _ = scalar::<_, String>("SELECT body FROM config_store WHERE item=? FOR UPDATE")
+        .bind(CATALOG)
+        .fetch_optional(&mut *t)
+        .await?;
+    let mut prev = BTreeMap::new();
+    for raw in
+        scalar::<_, String>("SELECT body FROM offers WHERE pid LIKE 'ry.%' ORDER BY id FOR UPDATE")
+            .fetch_all(&mut *t)
+            .await?
+    {
+        let o = parse(raw)?;
+        prev.insert(st(&o, "pid").to_owned(), o);
+    }
+    let mut changed = 0;
+    for i in &mut items {
+        let pid = st(i, "pid").to_owned();
+        let old = prev.remove(&pid);
+        let opt = i
+            .as_object_mut()
+            .unwrap()
+            .remove("options")
+            .unwrap_or(json!([]));
+        i["selectionHash"] = json!(hash(opt.to_string()));
+        if old.is_none()
+            || old
+                .as_ref()
+                .is_some_and(|o| o["selectionHash"] != i["selectionHash"])
+        {
+            save(&mut t, &pid, &opt).await?
+        }
+        if init || old.is_some() {
+            let mut o = product(i, old.as_ref(), init);
+            if Some(&o) != old.as_ref() {
+                market::store_offer(&mut t, &mut o, old.is_none()).await?;
+                changed += 1
+            }
+        }
+    }
+    for (_, mut o) in prev {
+        if o["unavailable"] != true {
+            o["active"] = json!(false);
+            o["unavailable"] = json!(true);
+            o["stale"] = json!(true);
+            market::store_offer(&mut t, &mut o, false).await?;
+            changed += 1
+        }
+    }
+    let count = items.len();
+    let c = json!({"items":items,"lastSync":now(),"total":count,"history":history});
+    save(&mut t, CATALOG, &c).await?;
+    save(&mut t,"rain.facts",&specs).await?;
+    save(&mut t,entry::KEY,&entries).await?;
+    audit(
+        &mut t,
+        uid,
+        "同步供应商",
+        "雨云",
+        &format!("供应商目录 {count} 项，更新 {changed} 项"),
+    )
+    .await?;
+    t.commit().await?;
+    Ok(json!({"total":count,"changed":changed,"history":history}))
+}
+pub fn classify(o: &mut V, v: &V) -> Result<()> {
+    for k in ["category", "group"] {
+        if v.get(k).is_some() {
+            o[k] = json!(field(v, k, 40)?)
+        }
+    }
+    Ok(())
+}
+pub async fn assign(s: &App, uid: &str, v: &V) -> Result<V> {
+    let rows = vals(&v["items"])?;
+    if rows.iter().any(|r| r["version"].is_null()) {
+        allow(s, MERCHANT).await?;
+    }
+    if !(1..=200).contains(&rows.len()) {
+        return Err(bad("每次可选择 1 至 200 项"));
+    }
+    let mut t = s.db.begin().await?;
+    let c = scalar::<_, String>("SELECT body FROM config_store WHERE item=? LOCK IN SHARE MODE")
+        .bind(CATALOG)
+        .fetch_optional(&mut *t)
+        .await?
+        .map(parse)
+        .transpose()?
+        .unwrap_or(V::Null);
+    let mut seen = HashSet::new();
+    for row in rows {
+        let pid = field(row, "pid", 32)?;
+        if !seen.insert(pid) {
+            return Err(conflict());
+        }
+        let old = scalar::<_, String>("SELECT body FROM offers WHERE pid=? FOR UPDATE")
+            .bind(pid)
+            .fetch_optional(&mut *t)
+            .await?
+            .map(parse)
+            .transpose()?;
+        let mut o = if let Some(mut o) = old {
+            if (o["merchant"] != MERCHANT && o["merchant"] != s.merchant)
+                || o["version"] != row["version"]
+            {
+                return Err(conflict());
+            }
+            o["version"] = row["version"].clone();
+            o
+        } else {
+            if row["version"].is_number() {
+                return Err(conflict());
+            }
+            let i = list(&c["items"])
+                .iter()
+                .find(|i| i["pid"] == pid)
+                .ok_or_else(missing)?;
+            product(i, None, false)
+        };
+        let before = o.clone();
+        classify(&mut o, v)?;
+        if o["version"] == 0 || before != o {
+            let insert = o["version"] == 0;
+            market::store_offer(&mut t, &mut o, insert).await?
+        }
+    }
+    audit(
+        &mut t,
+        uid,
+        "商品分类与导入",
+        "供应商",
+        &format!("选择 {} 项", rows.len()),
+    )
+    .await?;
+    t.commit().await?;
+    Ok(json!({"count":rows.len()}))
+}
+fn periods(o: &V) -> V {
+    if !matches!(st(o, "family"), "rcs" | "rgs" | "ros" | "rbm") {
+        return o["periods"].clone();
+    }
+    json!([{"code":"monthly","label":"1 个月","months":1},{"code":"quarterly","label":"3 个月","months":3},{"code":"halfyear","label":"6 个月","months":6},{"code":"annually","label":"1 年","months":12}])
+}
+// Prices in fen per GB per month. No optional backup on data volumes.
+fn data_disk_rates(p: &V) -> Vec<V> {
+    let factor = if p["is_vds"] == true { 2 } else { 1 };
+    list(&p["disk_selling"]).iter().filter_map(|v| {
+        let id = v.as_str()?;
+        let (name, cap) = match id {
+            "ssd" => ("本地 SSD", 250),
+            "cloud-ssd" => ("云 SSD", 200),
+            "cloud-hdd" => ("高效云盘", 1000),
+            "hdd" => ("本地 HDD", 1000),
+            "chdd" => ("机械盘", 250),
+            _ => return None,
+        };
+        let price = cents(&p["disk_price"][id]);
+        if price <= 0 { return None }
+        Some(json!({"id":id,"name":name,"min":10,"max":cap*factor,"step":5,"fen":price}))
+    }).collect()
+}
+// Only media with an included capacity can be used as the system disk.
+fn disk_choices(p: &V) -> Vec<V> {
+    let backup = if p["no_backup"] == false { 10 } else { 0 };
+    data_disk_rates(p).into_iter().filter_map(|rate| {
+        let id = st(&rate,"id");
+        let name = st(&rate,"name");
+        let base = num(&p["disk_size"], id);
+        let max = num(&rate,"max");
+        if base <= 0 || base > max { return None }
+        Some(json!({"id":id, "name":name, "label":format!("{base} GB {name}"),
+            "base":base, "max":max, "fen":num(&rate,"fen")+backup, "backupFen":backup}))
+    }).collect()
+}
+// Four slots including system slot 0. EDisk creation requires a provisioned instance.
+pub fn planned_disks(input: &V, rates: &V, quantity: i64) -> Result<(String,i64)> {
+    let invalid = || bad("请检查数据盘的类型、容量和数量");
+    let disks = input.as_array().ok_or_else(invalid)?;
+    if disks.is_empty() || disks.len() > 3 { return Err(invalid()) }
+    let mut names = Vec::new();
+    let mut total = 0i64;
+    for disk in disks {
+        if disk.as_object().map(|d| d.len()) != Some(2) { return Err(invalid()) }
+        let rate = list(rates).iter().find(|r| r["id"] == disk["kind"]).ok_or_else(invalid)?;
+        let gb = disk["gb"].as_i64().ok_or_else(invalid)?;
+        let (min,max,step) = (num(rate,"min"),num(rate,"max"),num(rate,"step"));
+        let price = num(rate,"fen");
+        if min <= 0 || gb < min || gb > max || step <= 0 || (gb-min)%step != 0 || price <= 0 {
+            return Err(invalid());
+        }
+        let fee = gb.checked_mul(price).ok_or_else(invalid)?;
+        total = total.checked_add(fee).ok_or_else(invalid)?;
+        names.push(format!("{} {gb} GB", st(rate,"name")));
+    }
+    Ok((names.join("、"),total.checked_mul(quantity).ok_or_else(invalid)?))
+}
+fn max_extra(disks: &[V]) -> i64 {
+    disks.iter().map(|d| num(d,"max")-num(d,"base")).max().unwrap_or_default()
+}
+fn ip_rates(k: &str, p: &V) -> Vec<V> {
+    ips(k,p).into_iter().map(|mut opt| {
+        let id = st(&opt,"id");
+        let value = &p["ip_prices"][if id == "ipv4" { "" } else { id }];
+        if id=="nat" { opt["fen"]=json!(0); }
+        else if value.is_number() && value.as_f64().is_some_and(|x| x>=0.) {
+            opt["fen"]=json!(cents(value));
+        }
+        opt
+    }).collect()
+}
+// Reconcile the original, hash-checked selection with current public limits.
+// Never introduce a new option ID to a published offer without a catalogue sync.
+fn constrain_disks(opt: &mut V, facts: &V) -> Result<()> {
+    let Some(rows) = opt.as_array_mut() else { return Err(conflict()) };
+    let Some(disk) = rows.iter_mut().find(|r| r["key"]=="disk_type") else { return Ok(()) };
+    let choices: Vec<_> = list(&facts["diskRates"]).iter()
+        .filter(|d|list(&disk["values"]).iter().any(|v| v["id"]==d["id"]))
+        .cloned().collect();
+    if choices.is_empty() { return Err(bad("此套餐的系统盘暂不可选，请刷新或更换套餐")) }
+    let extra = max_extra(&choices);
+    *disk = select("disk_type","系统盘类型",choices);
+    if let Some(size) = rows.iter_mut().find(|r| r["key"]=="add_disk_size") {
+        *size = range("add_disk_size","系统盘容量",0,extra,10,"GB");
+    }
+    Ok(())
+}
+pub async fn options(s: &App, o: &V) -> Result<(V,V)> {
+    let mut opt = setting(&s.db, st(o, "pid")).await?;
+    if o["selectionHash"] != hash(opt.to_string()) {
+        return Err(conflict());
+    }
+    if matches!(st(o,"family"),"rcs"|"rbm"|"rgs") {
+        let entries=setting(&s.db,entry::KEY).await?;
+        entry::apply_ip(&mut opt,&entries[st(o,"pid")])?;
+    }
+    if o["family"]=="rcs" {
+        let mut facts=setting(&s.db,"rain.facts").await?;
+        constrain_disks(&mut opt, &facts[st(o,"pid")])?;
+        let mut rates = facts[st(o,"pid")]["dataDiskRates"].take();
+        // Existing catalog snapshots may still have the old 5 GB minimum.
+        if let Some(media) = rates.as_array_mut() {
+            for r in media { r["min"] = json!(num(r, "min").max(10)); }
+        }
+        return Ok((opt, if rates.is_array() { rates } else { json!([]) }));
+    }
+    Ok((opt,json!([])))
+}
+async fn selection(s: &App, o: &V) -> Result<V> {
+    if o["merchant"] != MERCHANT || o["active"] != true || o["stale"] != false {
+        return Err(missing());
+    }
+    let (opt, rates) = options(s, &o).await?;
+    let mut ps = periods(&o);
+    for p in ps.as_array_mut().ok_or_else(missing)? {
+        p.as_object_mut().unwrap().remove("price");
+    }
+    Ok(json!({"options":opt,"periods":ps,"version":o["version"],"dataDiskRates":rates,"ipLimit":ip_limit(&o)}))
+}
+fn validate(opts: &V, v: &V) -> Result<()> {
+    let invalid = || bad("请按商品规格选择有效配置");
+    let map = v.as_object().ok_or_else(invalid)?;
+    if vals(opts)?.len() != map.len() {
+        return Err(invalid());
+    }
+    for opt in vals(opts)? {
+        let val = map
+            .get(st(opt, "key"))
+            .and_then(V::as_str)
+            .ok_or_else(invalid)?;
+        match st(opt, "kind") {
+            "domain" => {
+                if !(1..=63).contains(&val.len())
+                    || val.starts_with('-')
+                    || val.ends_with('-')
+                    || !val.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                {
+                    return Err(bad("请输入域名前缀，可使用英文、数字和短横线"));
+                }
+            }
+            "range" => {
+                let n = val.parse::<i64>().map_err(|_| invalid())?;
+                let min = num(opt, "min");
+                if !(min..=num(opt, "max")).contains(&n) || (n - min) % num(opt, "step").max(1) != 0
+                {
+                    return Err(invalid());
+                }
+            }
+            "select" => {
+                let item=list(&opt["values"]).iter().find(|e| e["id"]==val).ok_or_else(invalid)?;
+                if opt["key"]=="disk_type" && item["base"].is_number() {
+                    let extra=st(v,"add_disk_size").parse::<i64>().map_err(|_|invalid())?;
+                    if extra>num(item,"max")-num(item,"base") {
+                        return Err(bad("系统盘容量超出所选硬盘上限"));
+                    }
+                }
+            }
+            _ => return Err(invalid()),
+        }
+    }
+    Ok(())
+}
+// Per-instance IPv4 limits by product and zone, from RegionIPLimit in
+// the supplied selector. Unlisted regions use the same one-address default.
+pub fn ip_limit(o:&V)->i64 {
+    match (st(o,"family"),st(o,"zone")) {
+        ("rcs","cn-sy1"|"cn-hk1"|"kr-st1"|"jp-tk1"|"cn-nb1"|"us-la1"|"us-la2"|"cn-xy1"|"cn-sz1")
+        | ("rgs","cn-nb1"|"cn-sy1"|"cn-xy1"|"cn-sz1")
+        | ("rbm","cn-sy1"|"cn-wz1"|"cn-sx1") => 3,
+        ("rcs","cn-sq1"|"de-ff1"|"cn-cq1"|"cn-wz1"|"cn-sx1")
+        | ("rgs","cn-sq1"|"cn-wz1"|"cn-sx1") | ("rbm","cn-cq1") => 2,
+        ("rbm","cn-xy1") => 20,
+        ("rbm","cn-sz1"|"de-ff1") => 5,
+        ("rbm","cn-hk1"|"kr-st1"|"jp-tk1"|"cn-nb1"|"us-la2") => 32,
+        _=>1
+    }
+}
+pub fn ip_count(o:&V,v:&V)->Result<i64>{
+    let dedicated=!matches!(st(&v["options"],"ip"),""|"nat");
+    let n=match v.get("ipCount"){
+        None=>i64::from(dedicated),
+        Some(x)=>x.as_i64().ok_or_else(||bad("请填写有效的 IP 数量"))?,
+    };
+    if dedicated && !(1..=ip_limit(o)).contains(&n) || !dedicated && n!=0 {
+        return Err(bad("独立 IP 数量超出本地域可选范围"));
+    }
+    Ok(n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn address_limits() {
+        let o=json!({"family":"rcs","zone":"cn-cq1"});
+        assert_eq!(ip_count(&o,&json!({"options":{"ip":"nat"}})).unwrap(),0);
+        assert_eq!(ip_count(&o,&json!({"options":{"ip":"ipv4"}})).unwrap(),1);
+        assert_eq!(ip_count(&o,&json!({"ipCount":2,"options":{"ip":"ipv4"}})).unwrap(),2);
+        for n in [json!(-1),json!(0),json!(1.5),json!("2"),json!(3)] {
+            assert!(ip_count(&o,&json!({"ipCount":n,"options":{"ip":"ipv4"}})).is_err());
+        }
+        assert!(ip_count(&o,&json!({"ipCount":1,"options":{"ip":"nat"}})).is_err());
+        assert_eq!(ip_limit(&json!({"family":"rcs","zone":"other"})),1);
+    }
+    #[test]
+    fn no_unknown_options() {
+        let opts = json!([
+            range("disk", "磁盘", 0, 200, 10, "GB"),
+            select("ip", "公网", vec![choice("a", "A")])
+        ]);
+        assert!(validate(&opts, &json!({"disk":"20","ip":"a"})).is_ok());
+        for v in [
+            json!({"disk":"15","ip":"a"}),
+            json!({"disk":"20","ip":"b"}),
+            json!({"disk":"10","ip":"a","price":"1"}),
+        ] {
+            assert!(validate(&opts, &v).is_err())
+        }
+    }
+    #[test]
+    fn preserves_classification() {
+        let p = extra("drop", "1", "微雨", "雨点", 800);
+        let mut old = product(&p, None, false);
+        classify(&mut old, &json!({"category":"应用","group":"常用"})).unwrap();
+        let new = product(&p, Some(&old), true);
+        assert_eq!(new["group"], "常用");
+        assert_eq!(new["active"], false);
+    }
+    #[test]
+    fn preview_rates_and_disk_limits() {
+        let mut p=json!({"region":"us-la2","ip_prices":{"":5,"home_ip":25,"us_ddosip":25},
+            "ip_selling":["","home_ip","us_ddosip"],"disk_price":{"ssd":0.4,"cloud-hdd":0.1,"hdd":0.1},
+            "disk_size":{"ssd":30,"cloud-hdd":100},"disk_selling":["hdd","ssd","cloud-hdd"],"no_backup":false});
+        let rates=ip_rates("rcs",&p);
+        assert_eq!(rates.iter().map(|r| num(r,"fen")).collect::<Vec<_>>(),[500,2500,2500]);
+        let disks=disk_choices(&p);
+        assert_eq!(disks.len(),2);
+        let media=json!(data_disk_rates(&p));
+        let plan=json!([{"kind":"ssd","gb":50},{"kind":"hdd","gb":100}]);
+        assert_eq!(planned_disks(&plan,&media,2).unwrap(),("本地 SSD 50 GB、本地 HDD 100 GB".to_string(),6000));
+        for invalid in [json!({"kind":"ssd","gb":0}),json!({"kind":"ssd","gb":6}),
+            json!({"kind":"hdd","gb":1005}),json!({"kind":"cloud-ssd","gb":10}),
+            json!({"kind":"ssd","gb":10,"fen":1})] {
+            assert!(planned_disks(&json!([invalid]),&media,1).is_err());
+        }
+        assert!(planned_disks(&json!(vec![&plan[0];6]),&media,1).is_err());
+        assert!(planned_disks(&plan,&json!([]),1).is_err());
+        assert_eq!(disks[0]["fen"],50);
+        let mut opt=json!([select("disk_type","系统盘",vec![choice("hdd","0 GB HDD"),choice("ssd","SSD"),choice("cloud-hdd","云盘")]),
+            range("add_disk_size","系统盘扩容",0,500,10,"GB")]);
+        constrain_disks(&mut opt,&json!({"diskRates":disks})).unwrap();
+        assert_eq!(opt[0]["default"],"ssd");
+        for (t,n,ok) in [("ssd","220",true),("ssd","230",false),("hdd","0",false),
+            ("cloud-hdd","900",true),("cloud-hdd","910",false),("ssd","1",false)] {
+            assert_eq!(validate(&opt,&json!({"disk_type":t,"add_disk_size":n})).is_ok(),ok);
+        }
+        p["no_backup"]=json!(true);
+        p["is_vds"]=json!(true);
+        let d=disk_choices(&p);
+        assert_eq!(d[0]["fen"],40);
+        assert_eq!(d[0]["max"],500);
+    }
+    #[test]
+    fn region_network() {
+        assert_eq!(group("cn-hk1", "opt"), "香港二区");
+        let p = json!({"region":"cn-sq1","ip_prices":{"":150}});
+        assert_eq!(ips("rcs", &p)[0]["id"], "nat");
+        assert_ne!(ips("rbm", &p)[0]["id"], "nat")
+    }
+}
+
+pub async fn profiles(s: &App) -> Result<V> {
+    let current = setting(&s.db, "supplier.profiles").await?;
+    Ok(if current.is_null() {
+        json!({})
+    } else {
+        current
+    })
+}
+pub async fn allow(s: &App, key: &str) -> Result<()> {
+    if profiles(s).await?[key]["paused"] == true {
+        return Err(bad("此供应商暂停同步和导入，请先在供应商管理中恢复"));
+    }
+    Ok(())
+}
+pub async fn update(s: &App, uid: &str, v: &V) -> Result<V> {
+    let key = field(v, "key", 16)?;
+    if !matches!(key, "primary" | "rainyun") {
+        return Err(missing());
+    }
+    let name = field(v, "name", 40)?;
+    let note = st(v, "note").trim();
+    if note.chars().count() > 120 {
+        return Err(bad("备注最多 120 个字"));
+    }
+    let paused = v["paused"].as_bool().ok_or_else(conflict)?;
+    let mut t = s.db.begin().await?;
+    let mut data = scalar::<_, String>(
+        "SELECT body FROM config_store WHERE item='supplier.profiles' FOR UPDATE",
+    )
+    .fetch_optional(&mut *t)
+    .await?
+    .map(parse)
+    .transpose()?
+    .unwrap_or(json!({}));
+    if num(&data[key], "version") != num(v, "version") {
+        return Err(conflict());
+    }
+    data[key] = json!({"name":name,"note":note,"paused":paused,"version":num(v,"version")+1});
+    save(&mut t, "supplier.profiles", &data).await?;
+    audit(
+        &mut t,
+        uid,
+        "修改供应商",
+        key,
+        if paused {
+            "暂停同步和导入"
+        } else {
+            "允许同步和导入"
+        },
+    )
+    .await?;
+    t.commit().await?;
+    Ok(json!({"message":"供应商设置已更新"}))
+}
+
+// Separate descriptive data from commissioned prices and the order's offer version.
+pub(crate) fn packs(plan:&V)->Vec<V>{
+    if st(plan,"charge_type")!="package_traffic"{return vec![]}
+    let mut list=Vec::new();
+    if let Some(prices)=plan["traffic_price"].as_object(){
+        for (size,price) in prices{
+            let gb=size.parse::<i64>().unwrap_or_default();
+            let fen=cents(price);
+            if (1..=1_000_000).contains(&gb) && (1..=100_000_000).contains(&fen){
+                list.push(json!({"gb":gb,"fen":fen}));
+            }
+        }
+    }
+    list.sort_by_key(|x|num(x,"gb"));
+    list
+}
+pub(crate) async fn public_plans(k:&str)->Result<V>{
+    let route=match k{"rcs"=>"rcs/plans","rbm"=>"rbm/models","ros"=>"ros/plans","rgs"=>"rgs/plans",_=>return Err(missing())};
+    let data=fetch(route,&V::Null,None).await?;
+    if list(&data).is_empty(){return Err(unavailable())}
+    Ok(data)
+}
+async fn load_facts()->Result<(V,V)>{
+    let (rcs,rbm,ros,rgs)=tokio::try_join!(public_plans("rcs"),public_plans("rbm"),public_plans("ros"),public_plans("rgs"))?;
+    let mut out=json!({});
+    let mut entries=entry::Snapshot::default();
+    for (k,plans) in [("rcs",rcs),("rbm",rbm),("ros",ros),("rgs",rgs)]{
+        for p in list(&plans){
+            if p["is_selling"]!=true || num(p,"id")<=0{continue}
+            let mut data=json!({"in":p["net_in"],"out":p["net_out"],"traffic":p["traffic_base_gb"],"packs":packs(p)});
+            if k!="ros" { data["ipRates"]=json!(ip_rates(k,p)); }
+            match k {
+                "rbm"=> data["model"]=p["plan_name"].clone(),
+                "rcs"=>{data["dedicated"]=p["is_vds"].clone();data["disks"]=p["disk_size"].clone();data["media"]=p["disk_selling"].clone();
+                    data["backup"]=json!(p["no_backup"]==false);
+                    data["diskRates"]=json!(disk_choices(p));
+                    data["dataDiskRates"]=json!(data_disk_rates(p));}
+                "ros"=>data=json!({"storage":p["storage_size"],"cluster":p["cluster_type"],"out":p["bandwidth"],
+                    "extraStorage":cents(&p["extra_storage_price"]),"extraTransfer":cents(&p["extra_transfer_price"])}),
+                _=> {
+                    data["platform"]=p["subtype"].clone();
+                    for key in ["base_disk","data_disk"] {
+                        let rate=cents(&p[format!("{key}_price")]);
+                        let config=&p["config"][0];
+                        if rate>0 && num(config,&format!("{key}_max"))>0 {
+                            data[key]=json!({"fen":rate,"base":num(config,key).max(num(config,&format!("{key}_min")))});
+                        }
+                    }
+                }
+            }
+            let pid=format!("ry.{k}.{}",p["id"]);
+            entries.add(&pid,k,p,&data)?;
+            out[pid]=data;
+        }
+    }
+    Ok((out,entries.finish().await?))
+}
+pub async fn refresh_facts(s:&App)->Result<()>{
+    let (data,entries)=load_facts().await?;
+    let count=data.as_object().context("missing specs")?.len();
+    anyhow::ensure!(count>0,"empty catalog");
+    let mut t=s.db.begin().await?;
+    save(&mut t,"rain.facts",&data).await?;
+    save(&mut t,entry::KEY,&entries).await?;
+    t.commit().await?;
+    println!("refreshed {count} public specification sheets");
+    Ok(())
+}
+
+// Only commands whose wire format is defined for this product. Never retry a write.
+pub async fn control(s:&App,o:&V,act:&str,password:&str)->Result<()>{
+    let (kind,id,plan)=traffic::binding(o)?;
+    allow(s,MERCHANT).await?;
+    let _slot=s.remote_slots.try_acquire().map_err(|_|upstream())?;
+    let info=get(&format!("{kind}/{id}/"),&V::Null).await?;
+    let data=&info["Data"];
+    if data["ID"].as_i64().or_else(||data["id"].as_i64())!=Some(id)
+        || data["PlanID"].as_i64().or_else(||data["plan_id"].as_i64()).or_else(||data["Plan"]["id"].as_i64())!=Some(plan){return Err(conflict());}
+    if act=="ssh"{
+        return bind_fresh_key(&kind,id,password).await;
+    }
+    let path=match (kind.as_str(),act){
+        ("rcs","start"|"stop"|"reboot")=>act,
+        ("rcs","reset")=>"reset-password",
+        ("rbm","start")=>"poweron",
+        ("rbm","stop")=>"poweroff",
+        _=>return Err(bad("此产品未开放该操作"))
+    };
+    let mut token=reqwest::header::HeaderValue::from_str(&secret("rainyun.key").ok_or_else(upstream)?)?;
+    token.set_sensitive(true);
+    let mut req=reqwest::Client::builder().https_only(true).redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(10)).build()?.post(format!("https://api.v2.rainyun.com/product/{kind}/{id}/{path}"))
+        .header("X-Api-Key",token);
+    if path=="reset-password"{req=req.json(&json!({"password":password}));}
+    if path=="poweroff"{req=req.json(&json!({"stop_mode":"soft"}));}
+    let reply:V=req.send().await.map_err(|_|upstream())?.error_for_status().map_err(|_|upstream())?.json().await.map_err(|_|upstream())?;
+    if reply["code"]!=200{return Err(bad("未获上游确认，请检查实例状态和接口权限，勿重复提交"));}
+    Ok(())
+}
+
+// Never accept an existing key ID from the caller. Only a fresh import with
+// a matching unique alias and public material may be bound to this instance.
+async fn bind_fresh_key(kind:&str,remote:i64,public:&str)->Result<()>{
+    let alias=id("by-");
+    let mut token=reqwest::header::HeaderValue::from_str(&secret("rainyun.key").ok_or_else(upstream)?)?;
+    token.set_sensitive(true);
+    let client=reqwest::Client::builder().https_only(true).redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(10)).build()?;
+    let base="https://api.v2.rainyun.com/user/key_pairs";
+    let reply:V=client.post(base).header("X-Api-Key",token.clone()).json(&json!({"alias":alias,"product_type":kind,"public_key":public.trim()}))
+        .send().await.map_err(|_|upstream())?.error_for_status().map_err(|_|upstream())?.json().await.map_err(|_|upstream())?;
+    if reply["code"]!=200{return Err(bad("导入公钥未获确认，请检查供应商密钥列表"));}
+    let list:V=client.get(base).header("X-Api-Key",token.clone()).query(&[("product_type",kind),("options",r#"{"page":1,"perPage":100}"#)])
+        .send().await.map_err(|_|upstream())?.error_for_status().map_err(|_|upstream())?.json().await.map_err(|_|upstream())?;
+    let data=&list["data"];
+    let rows=data["Data"].as_array().or_else(||data["list"].as_array()).or_else(||data.as_array()).ok_or_else(upstream)?;
+    let key=rows.iter().find(|r|{
+        let text=r["public_key"].as_str().or_else(||r["PublicKey"].as_str()).unwrap_or_default();
+        (r["alias"]==alias||r["Alias"]==alias)
+            && text.split_whitespace().take(2).eq(public.split_whitespace().take(2))
+            && r["products"].as_array().or_else(||r["Products"].as_array()).is_some_and(|x|x.is_empty())
+    }).ok_or_else(||bad("未能验证新增公钥为空绑定，请到供应商控制台核对"))?;
+    let key_id=key["id"].as_u64().or_else(||key["ID"].as_u64()).filter(|n|*n>0).ok_or_else(upstream)?;
+    let result:V=client.put(format!("{base}/{key_id}/bind")).header("X-Api-Key",token)
+        .json(&json!({"products":[{"type":kind,"id":remote}]})).send().await.map_err(|_|upstream())?.error_for_status().map_err(|_|upstream())?.json().await.map_err(|_|upstream())?;
+    if result["code"]!=200{return Err(bad("公钥绑定未获确认，原密钥未撤销"));}
+    Ok(())
+}

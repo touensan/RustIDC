@@ -1,0 +1,12 @@
+CREATE TABLE IF NOT EXISTS qq_accounts (
+ uid VARCHAR(40) PRIMARY KEY,
+ subject_hash CHAR(64) NOT NULL UNIQUE,
+ linked BIGINT NOT NULL
+) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS qq_flows (
+ proof CHAR(64) PRIMARY KEY,
+ owner_id VARCHAR(40) NOT NULL,
+ subject_hash CHAR(64) NOT NULL,
+ expires BIGINT NOT NULL,
+ KEY(expires)
+) ENGINE=InnoDB;

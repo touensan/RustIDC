@@ -1,0 +1,98 @@
+/* Longer labels need room without shrinking the console's type scale. */
+html:not([lang="zh-CN"]) .top .brand {width:auto;flex:none;white-space:nowrap}
+html:not([lang="zh-CN"]) .brand b {letter-spacing:.1px}
+html:not([lang="zh-CN"]) .top .globalSearch span {text-overflow:ellipsis;overflow:hidden;white-space:nowrap;min-width:0}
+html:not([lang="zh-CN"]) .globalSearch kbd {flex:none}
+html:not([lang="zh-CN"]) .serverPlans .sectionHead {flex-wrap:wrap;row-gap:8px}
+html:not([lang="zh-CN"]) .serverPlans h2 {overflow-wrap:anywhere;line-height:1.45}
+html:not([lang="zh-CN"]) .shop .specTools {flex-wrap:wrap;row-gap:8px}
+html:not([lang="zh-CN"]) .shop .planName {overflow-wrap:anywhere}
+html:not([lang="zh-CN"]) .shop .buyRow>label {line-height:1.5;padding-top:5px;overflow-wrap:anywhere}
+html:not([lang="zh-CN"]) .shop .steps {gap:12px;margin-left:12px}
+html:not([lang="zh-CN"]) .shopHead {flex-wrap:wrap;min-height:32px;height:auto}
+html:not([lang="zh-CN"]) .shop .steps span {white-space:normal;line-height:1.3}
+html:not([lang="zh-CN"]) .shop .steps b {flex-shrink:0}
+html:not([lang="zh-CN"]) .shop .pickMeta {flex-wrap:wrap;gap:6px}
+html:not([lang="zh-CN"]) .buyActions .t-button {padding-inline:7px;min-width:0}
+html:not([lang="zh-CN"]) .buyActions .t-button__text {white-space:normal;line-height:1.2}
+html:not([lang="zh-CN"]) .paging .pageBar {flex-wrap:wrap}
+html:not([lang="zh-CN"]) .paging .pageSize {width:auto;min-width:104px}
+html:not([lang="zh-CN"]) .paging .pageSize button {white-space:nowrap}
+html:not([lang="zh-CN"]) .pageJump {width:auto}
+html:not([lang="zh-CN"]) .shop .familyTabs {row-gap:6px}
+html:not([lang^="zh"]) .shop :is(.sizeLabel,.dataDisks h3,.optionName) {white-space:normal;min-width:0;overflow-wrap:anywhere;line-height:1.45}
+@media(min-width:681px) {
+  html:not([lang^="zh"]) .shop .shopBody .choosePlan .buyRow {grid-template-columns:min(148px,27%) minmax(0,1fr)}
+}
+@media(min-width:992px){
+  html:not([lang^="zh"]) .shell.t-layout:not(.mini,.shopping) {--rail:210px}
+}
+@media(max-width:1370px) {
+  html:not([lang="zh-CN"]) .top {gap:10px}
+  html:not([lang="zh-CN"]) .top .brand span {display:none}
+}
+@media(max-width:1180px) {
+  html:not([lang="zh-CN"]) .top .globalSearch {width:28px;justify-content:center;padding:0;background:none;border:0}
+  html:not([lang="zh-CN"]) .top .globalSearch :is(span,kbd),html:not([lang="zh-CN"]) .top .user>span:not(.t-avatar){display:none}
+}
+@media(max-width:680px) {
+  html:not([lang="zh-CN"]) .shop .steps {gap:7px;margin:6px 0}
+  html:not([lang="zh-CN"]) .shop .steps span {flex:1}
+  html:not([lang="zh-CN"]) .shop .choosePlan .buyRow:has(.mobileFamily){grid-template-columns:1fr}
+  html:not([lang="zh-CN"]) .top.t-layout__header {gap:6px}
+  html:not([lang="zh-CN"]) .top .guest-nav {max-width:clamp(70px,22vw,90px);white-space:normal;line-height:1.2}
+  html:not([lang="zh-CN"]) .top .brand b{font-size:15px}
+  html:not([lang="zh-CN"]) .shop .buyActions .t-button {padding-inline:6px}
+  html:not([lang="zh-CN"]) .shop .buyActions .t-button svg {display:none}
+}
+@media(max-width:440px) {
+  html:not([lang="zh-CN"]) .top .brand b {display:none}
+  .shell .top.t-layout__header {gap:5px}
+}
+
+.top .compactAction{display:none}
+@media (pointer:coarse) {
+  html,body {touch-action:pan-x pan-y}
+  :is(input,textarea,select,[contenteditable=true]),.t-input .t-input__inner,.t-textarea .t-textarea__inner,.t-select .t-input__inner {font-size:16px!important}
+}
+@media(max-width:760px){
+  :is(.shell,.auth,.services,.personal,.shop,.ops) :is(.t-button,.link,.status,.t-button__text,.pageHead h1,.sectionHead h2){overflow-wrap:anywhere;white-space:normal;line-height:1.45;min-width:0}
+  :is(.shell,.auth,.services,.personal,.shop,.ops) .t-button{height:auto;min-height:38px;padding-block:6px}
+  .shell :is(.pageHead,.sectionHead,.walletActions,.desk-bar){flex-wrap:wrap;height:auto;row-gap:9px}
+  .shell :is(.pageHead,.sectionHead) > *{max-width:100%}
+  .shell .overview :is(h2,h3,.link,.ledger,.amountValue,.productGrid button){overflow-wrap:anywhere;white-space:normal;height:auto;line-height:1.45;min-width:0}
+  .shell .overview .accountSummary .panel{height:auto;min-width:0}
+  .shell .walletActions{gap:7px}
+  .shell .services :is(.desk-form,.desk-bar,.desk-form label,.t-select,.t-input__wrap){min-width:0;max-width:100%}
+  .shell .top.t-layout__header .compactAction{display:block;font-size:19px}
+  .shell .top.t-layout__header :is(.support,.guest-nav):has(.compactAction){min-width:31px;justify-content:center;padding-inline:2px}
+  .shell .top :is(.support,.guest-nav):has(.compactAction) span{display:none}
+  .shell .top button.guest-login{height:auto;min-height:32px;max-width:25vw;padding:4px 8px;line-height:1.2;overflow-wrap:anywhere;white-space:normal}
+}
+@media(max-width:380px){
+  .shell .top.t-layout__header .brand b{display:none}
+  .shell .top.t-layout__header{gap:3px;padding-inline:5px}
+}
+
+.overview .todoList button,.overview .todoList span,.shell .overview :is(.allResources,.updated,.newsItems time,.shortcuts button){white-space:normal;overflow-wrap:anywhere;line-height:1.45;min-width:0;max-width:100%}
+.overview .todoList{align-items:start;gap:6px;margin-inline:0}
+.overview .accountSummary{grid-template-columns:repeat(2,minmax(0,1fr))}
+.overview .accountSummary :is(h2,.walletActions,.ledger,.link){min-width:0;max-width:100%;height:auto;white-space:normal;overflow-wrap:anywhere}
+.overview .accountSummary .walletActions{flex-wrap:wrap}
+.overview .accountSummary h2{line-height:1.45}
+html:not([lang^="zh"]) .overview .todoList{row-gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(126px,48%),1fr))}
+html:not([lang^="zh"]) .overview .accountSummary .panel{justify-content:flex-start;gap:9px}
+html:not([lang^="zh"]) .overview .accountSummary :is(.walletActions,.spending>.link){margin-top:auto}
+@media(max-width:760px){
+  html:not([lang^="zh"]) .overview .todoList{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .shell .todoList button{font-size:13px;gap:3px}
+  .shell .overview .walletActions .t-button{font-size:14px;min-height:34px}
+  .shell .overview .sectionHead{margin-bottom:12px}
+  .shell .accountSummary .panel h2{min-height:2.9em;align-items:flex-start}
+  .shell .orderTile .orderActions,.shell .orderTile .orderState,.shell .orderSlip button{white-space:normal;overflow-wrap:anywhere}
+  html:not([lang^="zh"]) .shell .orderTile{grid-template-areas:"name amount" "number number" "actions actions" "slip slip"}
+  html:not([lang^="zh"]) .shell .orderTile .orderActions{max-width:none;justify-content:flex-end}
+  .shell .orderTile .orderName>div {min-width:0}
+  .shell .t-input,.shell .desk-form .t-input{min-height:38px}
+  .shell .desk-form .t-radio-group{max-width:100%;display:flex;flex-wrap:wrap;height:auto;gap:6px}
+}
