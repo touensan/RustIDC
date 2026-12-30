@@ -10,13 +10,15 @@
 
 **已有服务器？** 装好宝塔面板后，直接[检查宝塔环境](#先准备好宝塔环境)。
 
-**还没有服务器，我们首推 [雨云云服务器](https://www.rainyun.com/awa_?s=rustidc)。** 购买时如果能选预装宝塔，开机后直接进面板，接着就能按图安装。注册时填邀请码 **`awa`**。
+**如果还没买服务器，我们极力推荐[雨云](https://www.rainyun.com/awa_?s=rustidc)。**
 
-[![注册雨云，邀请码 awa](docs/assets/rainyun-offer.png)](https://www.rainyun.com/awa_?s=rustidc)
+[![雨云新人优惠，邀请码 awa](docs/assets/rainyun-offer.png)](https://www.rainyun.com/awa_?s=rustidc)
+
+[前往雨云注册](https://www.rainyun.com/awa_?s=rustidc)（推广链接），邀请码 **`awa`**。注册未满 3 个月并绑定微信的用户可按[活动规则](https://www.rainyun.com/docs/platform/reward/agent)领取首月五折券，适用产品和实际折扣以结算页为准。 通过推广链接注册，我们可能获得返佣。
+
+购买时如果能选预装宝塔，开机后直接进面板，接着就能按图安装。
 
 第一次搭小型网站，可以从 **2 核、4 GB 内存、60 GB SSD** 起步，选 Linux x86_64 和普通独立公网 IPv4。直接用成品包，不必为编译另买机器。[跟着图文选服务器、进宝塔](docs/baota.md#先准备一台服务器)
-
-注册未满 3 个月并绑定微信的用户可按[雨云活动规则](https://www.rainyun.com/docs/platform/reward/agent)领取新人首月五折券。适用产品和实际折扣以结算页为准。上方为推广链接，我们可能获得返佣。
 
 ## 先准备好宝塔环境
 
