@@ -1,93 +1,142 @@
-# 用宝塔 Rust 站点管理器安装 RustIDC
+# 用宝塔搭建 RustIDC
 
-如果你用宝塔搭过博客，这次同样只需要准备域名、建一个数据库、上传文件和填写几项设置。预编译版已经包含官网、控制台、运营后台和服务程序，全程无需打开终端或修改源码。
+## 先看服务器能不能装
 
-**适用环境**　宝塔 Linux 面板主账号，x86_64（也叫 AMD64），systemd、Nginx、同机 MySQL（3306）。先在宝塔「软件商店」确认 Nginx、MySQL 已启动。ARM 服务器请勿使用这个安装包。
+- **服务器**选 Linux x86_64（AMD64），使用 systemd。宝塔 Linux 面板 **13.x** 主账号，菜单按 13.0.0 编写。当前安装包不支持 ARM 或 Windows 服务器。
+- **软件商店**启动 Nginx（验证版本 1.24.0）和同机 MySQL。新站建议 **MySQL 8.4**，也支持 8.0 和 5.7.43 及之后的 5.7 版本。使用默认端口 3306、InnoDB，插件自动创建 utf8mb4 数据库。不要对公网开放 3306。
+- **网站**准备一个已解析到本机、尚未建站的域名，放行网站的 80 和 443 端口。网站文件和数据库所在磁盘各建议留 21 GiB 以上可用空间，并保留超过 10% 的空间和 inode。
+- **运行发布包**不需要安装 Rust、Cargo、Node.js、PHP 或 Redis。只有从源码构建才用到 Rust 1.98.1 和 Node.js 22.23.3（本次构建版本）。
 
-## 1. 下载两个 ZIP，分别保留原文件
+打开「宝塔 → 软件商店 → 已安装」。没有 Nginx 或 MySQL，就先在软件商店搜索并安装。**看到两个服务都在运行就够了，先不要点「添加站点」或「添加数据库」。**
 
-| 下载文件 | 上传到哪里 |
-| --- | --- |
-| [rustsite.zip · 站点管理插件](https://github.com/touensan/baiyun-bt-rustsite/releases/download/v2.6.0/rustsite.zip) | 宝塔的软件商店。已装 2.6.0 可跳过 |
-| [rustidc-linux-x86_64.zip · RustIDC 网站](https://github.com/touensan/RustIDC/releases/latest/download/rustidc-linux-x86_64.zip) | 插件的「添加站点」窗口 |
+![在宝塔软件商店检查 Nginx 和 MySQL](screenshots/guide-environment.png)
 
-两份文件都不用解压。下载页里的 **Source code** 是给开发者阅读的源码，不能直接启动。可用 [SHA256SUMS](https://github.com/touensan/RustIDC/releases/latest/download/SHA256SUMS) 核对网站包。
+已用 RustIDC v0.1.0 在 **MySQL 5.7.43、8.0.46、8.4.13** 的独立空库验证建表、创建管理员和去掉初始密码配置后重启。其他小版本没有逐一验证。一键安装不支持 MySQL 5.6、5.7.42 及更早版本、9.x、MariaDB、PostgreSQL、SQLite 或远程数据库。已有博客无需改库或换版本，环境不兼容时另选服务器。
 
-## 2. 准备域名和数据库
+在域名服务商的解析页添加 **A 记录**。假设博客在 `www.example.com`，你可以把主机记录填成 `idc`，记录值填服务器公网 IPv4。这样新网站就是 `idc.example.com`，博客保持原样。有 AAAA 记录时也要指向这台服务器。以下网址和邮箱都是例子，请换成自己的。
 
-1. 在域名服务商添加 A 记录，让准备用的域名指向服务器公网 IPv4。以下用 `idc.example.com` 举例，请换成你自己的域名。如果有 AAAA 记录，也要指向这台服务器。放行网站的 80 和 443 端口。
-2. **先别在宝塔「网站」里建同名站点**。插件会自动建站并配置反向代理。已有博客请选一个空闲子域名。
-3. 宝塔左侧点「数据库 → MySQL → 添加数据库」。数据库名可填 `rustidc`，字符集选 `utf8mb4`，访问权限选本地服务器。使用独立空库及专用用户，保留自动生成的强密码。无需导入 SQL。
-4. 将数据库名、用户名和数据库密码存进密码管理器。稍后要填这三项。不要使用 MySQL 管理员账户。
+**选一种安装方法就行。** 你可以[让 Codex 或 Claude Code 全自动安装](#全自动安装)，也可以[在宝塔手动导入一次 ZIP](#手动安装)。两条路安装同一个版本，互相无需重复。
 
-## 3. 安装插件，添加网站
+## 全自动安装
 
-使用宝塔主账号进入「软件商店 → 第三方应用 → 导入插件」，上传 **rustsite.zip**。打开「Rust 站点管理 → 设置」，点「添加站点」。
+[宝塔 API Skill](https://github.com/touensan/baota-api-skill) 会安装 [Rust 站点管理器 2.7.0](https://github.com/touensan/baiyun-bt-rustsite)、检查环境、创建独立数据库、初始化管理员、启动网站、申请免费证书并验证 HTTPS。无需 SSH 登录服务器。若不打算把面板管理权限交给助手，请选手动安装。
 
-![管理器主界面，工具栏中有添加站点入口](https://raw.githubusercontent.com/touensan/baiyun-bt-rustsite/f44d87f5d175b989f0a6a47ca6ef9b91f157c3f7/docs/images/rustsite-2.6-list-light.png)
+### 第一步　把这段话发给 Codex 或 Claude Code
 
-选择「绑定域名」，网站域名只填 `idc.example.com`，这里不加 https。把「程序来源」切到 **上传发布包**，选择 **rustidc-linux-x86_64.zip**，再点「识别程序」。
+在自己信任、能访问宝塔的电脑上操作。需要 Python 3.10 或更新版本。下面这一步只装本地工具并查出口 IP。
 
-![添加站点表单中的上传发布包、识别程序和运行参数](screenshots/create.png)
+```text
+请从 https://github.com/touensan/baota-api-skill
+下载 v1.0.0，检查源码，按当前客户端安装一次。
+Codex 用 python3 install.py codex
+Claude Code 用 python3 install.py claude
+不要覆盖已有 Skill。进入 baota-panel 目录读 SKILL.md，
+运行 python3 bt_api.py public-ip，告诉我白名单该填的 IP。
+只装本地 Skill，等我配置好宝塔再连。
+```
 
-识别以后，核对「运行文件」是 **rustidc**。网站内容保持 **由 Rust 提供页面与接口**。官网和后台都由同一个程序提供，选择静态前端会跳过站名与图标替换。先别点创建，下一步要填数据库。
+### 第二步　开启接口，设置授权 IP
 
-## 4. 展开「运行参数」，添加六个变量
+用主账号进入宝塔左侧 **设置 → 常用设置**，找到「API 接口」，打开开关，点 **API 接口配置**。有些版本显示为「面板 API」。如果本来就开着，直接进入配置，不要重置密钥。
 
-工作目录、端口、启动参数都留空。检查路径应为 `/health/ready`。每点一次「＋ 添加变量」就多一行，左边复制变量名，右边输入自己的值。不要输入引号、等号或多余空格。右侧显示圆点是正常的。
+![在设置里开启 API 接口并打开配置](screenshots/guide-api.png)
 
-![运行参数内的六项变量，值已遮挡](screenshots/variables.png)
+在「IP 白名单」末尾另起一行，填助手刚查到的 **执行机公网 IP**，点「保存」。在电脑上运行助手就填电脑的出口 IP，在远程开发机上运行就填开发机的出口 IP。图中的 `203.0.113.24` 仅为示例。保留原有授权，不填 `*` 或全网地址。
 
-| 左侧变量名 | 右侧填什么 | 首次成功后 |
-| --- | --- | --- |
-| `RUSTIDC_ORIGIN` | 这次要带 https，例如 `https://idc.example.com`，后面不加路径 | 保留 |
-| `RUSTIDC_DB_NAME` | 第 2 步的数据库名 | 保留 |
-| `RUSTIDC_DB_USER` | 数据库用户名，请看宝塔实际显示 | 保留 |
-| `RUSTIDC_DB_PASSWORD` | 数据库密码 | 保留 |
-| `RUSTIDC_ADMIN_EMAIL` | 自己可以收信的邮箱，用来登录后台 | 登录成功后移除 |
-| `RUSTIDC_ADMIN_PASSWORD` | 新设的管理员密码，建议随机生成 16 位以上，与数据库密码分开保存 | 登录成功后移除 |
+![配置面板 API，填写执行机 IP 并保存](screenshots/guide-ip.png)
 
-勾选开机启动。确认包来自本项目后勾选信任程序，点「创建并启动」。首次启动会自动建表并在空用户表中创建管理员。没有通用默认账号。看到「运行概况」正常再进入下一步。
+把「接口密钥」复制到助手提供的**安全输入框**或你控制的私有文件。不要把它发进聊天、截图或 Issue。面板地址只保留 `https://域名:端口`，去掉登录入口路径。没有安全输入框时，按[本机隐藏输入说明](https://github.com/touensan/baota-api-skill#密钥怎么交给工具)操作。远程面板需有受信任的 HTTPS 证书。
 
-## 5. 开启 HTTPS，登录后台
+### 第三步　替换示例后发送安装指令
 
-在「域名管理」核对解析和域名。打开「SSL 证书」，选择已有证书，或申请 Let’s Encrypt 免费证书。申请成功后打开「强制 HTTPS」。
+```text
+我授权在 https://panel.example.com:8888 上用宝塔 API
+全自动安装 Rust 站点管理器和 RustIDC 新站。
+域名 idc.example.com，管理员邮箱 admin@example.com。
+我有权使用该域名，同意新建独立数据库、启动服务、
+申请 Let's Encrypt 免费证书并强制 HTTPS。
+密钥用安全输入或私有文件，不发到聊天中。
+先检查面板，使用 baota-panel 的 deploy.py。
+碰到已有站点或需要升级旧插件就停下，保留原数据。
+完成后验证首页、后台入口和健康检查。
+告诉我后台网址和密码文件位置，不要显示密码。
+```
 
-![域名管理界面，检查绑定域名及证书覆盖](https://raw.githubusercontent.com/touensan/baiyun-bt-rustsite/f44d87f5d175b989f0a6a47ca6ef9b91f157c3f7/docs/images/rustsite-2.6-domains.png)
+管理员密码保存在运行助手的设备上。本人打开提示中的文件，把密码存入密码管理器，确认登录成功后删除临时文件。若已装过旧版管理器，请先备份，核对升级范围。出现同名站点时不要删除旧站。
 
-用自己的域名打开下面三个地址，确认浏览器没有证书警告。
+安装后移除本次临时加入的 IP。若只为这一次安装开启 API，且没有其他服务依赖它，可以关回去。请把接口密钥当作面板管理权限保管。[宝塔官方 API 说明](https://docs.bt.cn/user-guide/config/common/panel-api)
 
-| 页面 | 示例地址 | 检查结果 |
-| --- | --- | --- |
-| 官网 | `https://idc.example.com/` | 显示 RustIDC 首页 |
-| 运营后台 | `https://idc.example.com/console/#/admin` | 使用第 4 步的管理员邮箱、密码和图片验证码登录 |
-| 用户中心 | `https://idc.example.com/console/` | 访客打开时需要登录 |
+## 手动安装
 
-**登录成功后**，回到插件的站点设置，在运行参数中点最后两个 ADMIN 变量右边的「移除」，再保存。只清空值会保留旧值。保存会重启服务，等运行状态恢复后重新打开后台。原账号仍然有效，今后改这两个变量也不会重置已有密码。
+这条路全程用浏览器，**无需开启宝塔 API**。
 
-## 6. 换成自己的站名和图标
+### 第一步　只导入一个 ZIP
 
-在运营后台点「系统 → 站点设置」。输入站名，点「选择图片」，看浅色和深色预览，满意后点「保存更改」。页面会自动刷新。可以随时「恢复默认图标」再保存，无需重新上传网站包。
+下载 **[rustsite.zip · 管理器 2.7.0，内含 RustIDC 0.1.0](https://github.com/touensan/baiyun-bt-rustsite/releases/download/v2.7.0/rustsite.zip)**，保留原文件，不解压。打开宝塔 **软件商店 → 第三方应用 → 导入插件**，选中这个 ZIP。核对名称「Rust 站点管理」、版本 2.7.0 后确认。已经装好这个版本可以跳过。
 
-![RustIDC 站点设置，左侧上传图标，右侧对比两种背景](screenshots/brand-desktop.png)
+![宝塔软件商店第三方应用导入 rustsite.zip](screenshots/guide-import.png)
 
-站名最多 24 个字。图片支持 PNG、JPG、WebP、SVG，最大 4 MB。建议用正方形透明底图标。打开新标签页检查官网、登录页和浏览器图标。
+GitHub 自动生成的 Source code 留给开发者。新装不需要单独下载网站 ZIP。若已使用 2.6.0，先备份配置及数据，保留旧版本，再导入新版。不要卸载原站、删除网站或重建数据库。
 
-## 7. 接入服务并做上线检查
+### 第二步　点「安装 RustIDC」
 
-- 在插件的「运行参数」里按需加入 `RUSTIDC_RAINYUN_KEY`，填写自己的雨云 API 密钥。魔方财务上游使用 `RUSTIDC_MOFANG_ORIGIN`、`RUSTIDC_MOFANG_USER`、`RUSTIDC_MOFANG_KEY`，三项一并填写。地址使用上游 HTTPS 根地址。密钥只放在受保护的设置中。
-- 在后台「供应商管理」核对同步结果，在「商品与定价」确认库存、价格和履约方式后再上架。安装成功不代表上游采购或支付渠道已经开通。
-- 在「邮件服务」配置 SMTP 并测试收信。在「收款与认证」核对渠道和回调，先用测试账户核对订单、到账和退款流程，再对外营业。
-- 升级前备份数据库、记录当前版本和配置，保留旧安装包。用管理器「发布新版本」上传新 ZIP。程序回滚不会撤销数据库变更，数据库恢复需要使用匹配的备份。
+进入「软件商店 → 已安装 → Rust 站点管理 → 设置」。点「添加站点」旁的 **安装 RustIDC**。环境检查通过后，填写下面三项。
 
-## 常见问题
+![管理器上方的安装 RustIDC 按钮](screenshots/plugin-start.png)
 
-| 现象 | 先检查 |
-| --- | --- |
-| 找不到运行文件 | 确认选择了网站发布包，服务器为 Linux x86_64，重新点「识别程序」 |
-| 提示域名已占用 | 换未建站的子域名。不要删除仍在使用的网站 |
-| 启动失败或 502 | 在管理器查看运行日志。核对六个变量、本机 MySQL、数据库建表权限和端口自动分配。切勿公开完整日志中的敏感值 |
-| 页面能看，登录后又回到登录页 | 检查 HTTPS 和浏览器地址是否与 RUSTIDC_ORIGIN 完全一致，包括子域名和非默认端口 |
-| 页面显示占位符 | 将网站内容改回「由 Rust 提供页面与接口」，检查是否有静态托管或旧网页缓存 |
+- **网站域名**只填 `idc.example.com`，去掉 `https://` 和路径。
+- **邮箱**用自己能收信的邮箱，今后用它登录后台。
+- **登录密码**设置至少 12 个字符的独立密码，保存在密码管理器里。
 
-图中管理器列表、域名页来自[插件原仓库](https://github.com/touensan/baiyun-bt-rustsite)。添加站点与变量页使用该插件 2.6 界面和示例数据，后台截图为隔离环境。发布包已经过插件识别与独立空库启动验证，未在真实宝塔面板执行建站、签发证书或交易。
+核对域名，勾选授权，点 **安装并开启 HTTPS**。等待插件建库、建表、创建管理员、启动网站并申请证书。首次配置由插件自动清理，不用手动改运行参数。
+
+![RustIDC 安装表单及自动检查结果](screenshots/form-desktop.png)
+
+[在手机上查看同一张表单](screenshots/form-mobile.png)
+
+## 登录网站
+
+看到「RustIDC 安装完成」或助手返回 HTTPS 验证通过后，打开 **`https://你的域名/console/#/admin`**，使用刚才的邮箱、密码和页面验证码登录。若浏览器提示证书异常，先解决证书问题，不要输入密码。
+
+![安装完成后的官网和后台入口](screenshots/plugin-done.png)
+
+进入「系统 → 站点设置」。输入站名，点「选择图片」，核对日间和夜间预览，点「保存更改」。站名最多 24 个字，图标支持 PNG、JPG、WebP、SVG，最大 4 MB。保存后刷新首页即可看到新名称和图标。
+
+![站点设置与图标预览](screenshots/brand-desktop.png)
+
+## 卡在哪一步
+
+**证书没申请下来。** 网站和数据库已经保留。核对 A / AAAA 记录、云服务器安全组和系统防火墙是否放行 80、443，再点 **重试 HTTPS**。关掉窗口后可在插件站点列表点「继续 HTTPS」。使用助手时说「只为我的域名重试 HTTPS，保留现有站点和数据库」。若已有不匹配的证书，先在「SSL 证书」中检查。
+
+![只重试证书，不重新安装](screenshots/plugin-retry.png)
+
+**找不到安装按钮。** 确认打开的是「Rust 站点管理」插件设置，版本为 2.7.0，刷新面板后再打开。
+
+**提示域名已占用。** 先确认这个域名是否已建站。已有 WordPress 请换空闲子域名，不删旧站。
+
+**面板连接失败。** 核对面板根地址和端口、HTTPS 证书、API 开关、IP 白名单与时间。切换网络后授权 IP 可能变化。没有稳定出口时可以手动安装。
+
+**启动失败或超时。** 先看网站列表、管理器运行概况和宝塔数据库列表。若提示已保留本次数据库，请记下库名并核查，避免重复创建。不要公开完整日志、密钥或数据库密码。若提示「恢复托管」，先修复 Nginx 配置并核对所指站点。
+
+## 准备对外营业
+
+- 需要对接雨云时，在管理器的运行参数里设置 `RUSTIDC_RAINYUN_KEY`。魔方财务上游使用 `RUSTIDC_MOFANG_ORIGIN`、`RUSTIDC_MOFANG_USER` 和 `RUSTIDC_MOFANG_KEY`，地址使用 HTTPS 根地址。
+- 后台「供应商管理」核对同步结果，再在「商品与定价」确认库存、价格和履约方式。安装成功不会自动开启采购、实际收款或下单。
+- 配置 SMTP、收款和认证，自己核对邮件、订单、回调和退款流程后再营业。升级前备份数据库、配置并保留旧包。程序回滚不会撤销数据库变更。
+
+## 已有站点和开发者
+
+已有站点升级用「发布新版」上传匹配的[独立网站包](https://github.com/touensan/RustIDC/releases/download/v0.1.0/rustidc-linux-x86_64.zip)，不要再点「安装 RustIDC」。[网站包校验文件](https://github.com/touensan/RustIDC/releases/download/v0.1.0/SHA256SUMS) · [插件校验文件](https://github.com/touensan/baiyun-bt-rustsite/releases/download/v2.7.0/rustsite.zip.sha256)
+
+<details>
+<summary>开发者手动配置参考。使用上面的安装向导或 Skill 可跳过</summary>
+
+独立程序以自身目录为工作目录，页面和接口都由 Rust 提供。入口 `rustidc`，健康检查 `/health/ready`，端口由管理器分配。
+
+- `RUSTIDC_ORIGIN` 为网站 HTTPS 根地址，例如 `https://idc.example.com`。
+- `RUSTIDC_DB_NAME`、`RUSTIDC_DB_USER`、`RUSTIDC_DB_PASSWORD` 使用同机专用空库、独立用户和密码。数据库名只用字母、数字和下划线，选 utf8mb4_general_ci。
+- `RUSTIDC_ADMIN_EMAIL`、`RUSTIDC_ADMIN_PASSWORD` 仅用于空用户表首启。手工安装成功后移除这两项并重启，保留其他配置。它们不能重置老账号。
+
+</details>
+
+宝塔导航图是操作示意，插件截图使用 2.7.0 界面和示例数据。已在隔离环境验证实际网站包、数据库、Nginx 与临时 HTTPS。宝塔写入和公网证书申请使用模拟接口，没有操作真实网站或交易。

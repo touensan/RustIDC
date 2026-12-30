@@ -2,9 +2,37 @@
 
 # RustIDC
 
-用 Rust 和 Vue 搭建自己的云服务网站。一个安装包包含官网、帮助中心、用户控制台、运营后台和 API 服务。
+搭建自己的云服务网站，包含官网、帮助中心、用户控制台、运营后台和 API。
 
-**[宝塔安装图文教程](docs/baota.md) · [下载 Linux x86_64 安装包](https://github.com/touensan/RustIDC/releases/latest/download/rustidc-linux-x86_64.zip) · [查看界面](#界面预览) · [MIT 许可](LICENSE)**
+## 先准备好宝塔环境
+
+- **服务器**选 Linux x86_64（AMD64），使用 systemd。宝塔 Linux 面板 **13.x** 主账号，菜单按 13.0.0 编写。当前安装包不支持 ARM 或 Windows 服务器。
+- **软件商店**启动 Nginx（验证版本 1.24.0）和同机 MySQL。新站建议 **MySQL 8.4**，也支持 8.0 和 5.7.43 及之后的 5.7 版本。使用默认端口 3306、InnoDB，插件自动创建 utf8mb4 数据库。不要对公网开放 3306。
+- **网站**准备一个已解析到本机、尚未建站的域名，放行网站的 80 和 443 端口。网站文件和数据库所在磁盘各建议留 21 GiB 以上可用空间，并保留超过 10% 的空间和 inode。
+- **运行发布包**不需要安装 Rust、Cargo、Node.js、PHP 或 Redis。只有从源码构建才用到 Rust 1.98.1 和 Node.js 22.23.3（本次构建版本）。
+
+实测空库首启和重启通过的版本是 **MySQL 8.4.13、8.0.46 和 5.7.43**。一键安装不支持 MariaDB、PostgreSQL、SQLite、远程库及其他 MySQL 系列。[查看环境、版本和域名配置图解](docs/baota.md#先看服务器能不能装)
+
+## 第一次搭建
+
+**方法一　让 Codex 或 Claude Code 全自动安装。** 助手所在的电脑需要 Python 3.10+，面板需要可信的 HTTPS 地址。 [按图复制安装提示词](docs/baota.md#全自动安装)，在宝塔开启 API，把助手的出口 IP 加到白名单。通过安全输入提供密钥后，[宝塔 API Skill](https://github.com/touensan/baota-api-skill) 可以把 [Rust 站点管理器](https://github.com/touensan/baiyun-bt-rustsite)、网站、独立数据库、管理员和 HTTPS 一起装好。
+
+**方法二　自己在宝塔里点几下。** 无需开 API，也不用预先建站、建库或填写运行变量。
+
+1. 只下载 **[rustsite.zip（已含 RustIDC）](https://github.com/touensan/baiyun-bt-rustsite/releases/download/v2.7.0/rustsite.zip)**，在「软件商店 → 第三方应用 → 导入插件」上传它。
+2. 打开「Rust 站点管理 → 设置 → 安装 RustIDC」。填 **域名、邮箱、登录密码**，勾选授权，点「安装并开启 HTTPS」。
+3. 点「打开运营后台」，登录后进入「系统 → 站点设置」，换成自己的站名和图标。
+
+[一步一步看图安装](docs/baota.md#手动安装) · [手机安装表单](docs/screenshots/form-mobile.png) · [证书失败怎么重试](docs/baota.md#卡在哪一步) · [查看界面](#界面预览)
+
+![安装表单，只填域名、邮箱和密码](docs/screenshots/form-desktop.png)
+
+<details>
+<summary>查看登录后的站名和图标设置</summary>
+
+![站点设置](docs/screenshots/brand-desktop.png)
+
+</details>
 
 ## 雨云对接 · 新人首月五折
 
@@ -41,25 +69,15 @@
 
 > 选配页面使用已同步的雨云商品和配置选项。价格仅作示例，购物车、购买结果和服务器均为模拟数据，未发生实际交易。
 
-## 第一次搭建
-
-1. 在宝塔准备一个空的 MySQL 数据库和一个未建站的域名。
-2. 安装 [Rust 站点管理器](https://github.com/touensan/baiyun-bt-rustsite)，上传 [网站发布包](https://github.com/touensan/RustIDC/releases/latest/download/rustidc-linux-x86_64.zip)。按[配图说明](docs/baota.md)填写六个变量，启动后配置 HTTPS。
-3. 打开 `/console/#/admin` 登录。在「系统 → 站点设置」更改名称、上传图标，查看日间与夜间预览。保存后自动生效，无需改文件、编译或重启。
-
-![站点设置](docs/screenshots/brand-desktop.png)
-
 ## 功能与边界
 
-| 模块 | 可以做什么 |
-| --- | --- |
-| 官网与控制台 | 产品介绍、选购、购物车、订单、钱包、工单、实例管理和交易市场 |
-| 运营后台 | 管理客户、商品定价与上架、实例操作、收款、邮件服务、验证码及操作审计 |
-| 多语言 | 控制台提供简体中文、繁体中文、英语、日语、韩语、法语、德语、意大利语、俄语、越南语十套语言入口。公开站点和教程以中文为主，部分内容仍可能显示原文 |
-| 雨云 | 云服务器、物理机、游戏云、对象存储目录与报价。履约需按产品和授权核对，不默认开通付费采购 |
-| 魔方财务 | 可连接兼容的魔方上游。另附下游 PHP 模块，支持已绑定实例的查询、同步、开关机和重启。未覆盖自动采购和全版本兼容 |
-| 自定义插件 | 在后台管理内置插件。开发者可按 [SupplyPlugin 接口](backend/src/plugins/mod.rs) 扩展供应商并重新编译，参考[雨云实现](backend/src/plugins/rainyun) |
-| 开放 API | 部署后访问 `/docs/api/`，按账户授权使用钱包、实例和控制接口。勿将密钥放在浏览器前端 |
+- **官网与控制台**　产品介绍、选购、购物车、订单、钱包、工单、实例管理和交易市场
+- **运营后台**　管理客户、商品定价与上架、实例操作、收款、邮件服务、验证码及操作审计
+- **多语言**　控制台提供简体中文、繁体中文、英语、日语、韩语、法语、德语、意大利语、俄语、越南语十套语言入口。公开站点和教程以中文为主，部分内容仍可能显示原文
+- **雨云**　云服务器、物理机、游戏云、对象存储目录与报价。履约需按产品和授权核对，不默认开通付费采购
+- **魔方财务**　可连接兼容的魔方上游。另附下游 PHP 模块，支持已绑定实例的查询、同步、开关机和重启。未覆盖自动采购和全版本兼容
+- **自定义插件**　在后台管理内置插件。开发者可按 [SupplyPlugin 接口](backend/src/plugins/mod.rs) 扩展供应商并重新编译，参考[雨云实现](backend/src/plugins/rainyun)
+- **开放 API**　部署后访问 `/docs/api/`，按账户授权使用钱包、实例和控制接口。勿将密钥放在浏览器前端
 
 ### 魔方下游接入
 
@@ -88,7 +106,7 @@
 
 ## 从源码构建
 
-普通站长可直接用[宝塔安装包](docs/baota.md)。开发者请使用 Linux x86_64、Rust stable、Node.js 22、Python 3 和可用的 C 工具链。保留完整目录结构，后端会嵌入默认图标。以下命令在仓库根目录执行。
+普通站长可直接用[宝塔安装包](docs/baota.md)。开发者请使用 Linux x86_64、Rust 1.98.1、Node.js 22.23.3、Python 3 和可用的 C 工具链。保留完整目录结构，后端会嵌入默认图标。以下命令在仓库根目录执行。
 
 ```sh
 (cd console && npm ci && npm run build)
@@ -96,7 +114,7 @@
 python3 deploy/package.py backend/target/release/rustidc console/dist rustidc-linux-x86_64.zip
 ```
 
-选择与部署主机兼容的 Rust 目标。发布版采用 x86_64 Linux musl。运行时从程序工作目录读取 public，监听本机回环地址，端口由管理器提供。请使用[运行参数表](docs/baota.md#4-展开运行参数添加六个变量)设置公开地址和数据库。不要启用内部测试特性或提交实际配置。
+选择与部署主机兼容的 Rust 目标。发布版采用 x86_64 Linux musl。运行时从程序工作目录读取 public，监听本机回环地址，端口由管理器提供。请使用[运行参数表](docs/baota.md#已有站点和开发者)设置公开地址和数据库。不要启用内部测试特性或提交实际配置。
 
 ## 许可
 
