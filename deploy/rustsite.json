@@ -1,1 +1,23 @@
-{"entry":"rustidc","version":"0.1.0","health":"/health/ready","args":[]}
+{
+  "entry": "rustidc",
+  "version": "0.1.0",
+  "health": "/health/ready",
+  "app": {
+    "schema": 1,
+    "id": "rustidc",
+    "name": "RustIDC",
+    "minManager": "3.0.0",
+    "access": "website",
+    "originEnv": "RUSTIDC_ORIGIN",
+    "mysql": {
+      "name": "RUSTIDC_DB_NAME",
+      "user": "RUSTIDC_DB_USER",
+      "password": "RUSTIDC_DB_PASSWORD"
+    },
+    "fields": [
+      {"env": "RUSTIDC_ADMIN_EMAIL", "label": "管理员邮箱", "type": "email", "firstBoot": true},
+      {"env": "RUSTIDC_ADMIN_PASSWORD", "label": "登录密码", "type": "password", "firstBoot": true}
+    ],
+    "adminPath": "/console/#/admin"
+  }
+}

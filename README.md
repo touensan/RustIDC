@@ -15,13 +15,14 @@
 
 ## 第一次搭建
 
-**方法一　让 Codex 或 Claude Code 全自动安装。** 助手所在的电脑需要 Python 3.10+，面板需要可信的 HTTPS 地址。 [按图复制安装提示词](docs/baota.md#全自动安装)，在宝塔开启 API，把助手的出口 IP 加到白名单。通过安全输入提供密钥后，[宝塔 API Skill](https://github.com/touensan/baota-api-skill) 可以把 [Rust 站点管理器](https://github.com/touensan/baiyun-bt-rustsite)、网站、独立数据库、管理员和 HTTPS 一起装好。
+**方法一　让 Codex 或 Claude Code 全自动安装。** 助手所在的电脑需要 Python 3.10+，面板需要可信的 HTTPS 地址。 [按图复制安装提示词](docs/baota.md#全自动安装)，在宝塔开启 API，把助手的出口 IP 加到白名单。通过安全输入提供密钥后，[宝塔 API Skill](https://github.com/touensan/baota-api-skill) 会复用兼容的 [Rust 站点管理器](https://github.com/touensan/baiyun-bt-rustsite)，首次使用时自动安装。网站包独立下载，建库、创建管理员和配置 HTTPS 全程自动完成。
 
 **方法二　自己在宝塔里点几下。** 无需开 API，也不用预先建站、建库或填写运行变量。
 
-1. 只下载 **[rustsite.zip（已含 RustIDC）](https://github.com/touensan/baiyun-bt-rustsite/releases/download/v2.7.0/rustsite.zip)**，在「软件商店 → 第三方应用 → 导入插件」上传它。
-2. 打开「Rust 站点管理 → 设置 → 安装 RustIDC」。填 **域名、邮箱、登录密码**，勾选授权，点「安装并开启 HTTPS」。
-3. 点「打开运营后台」，登录后进入「系统 → 站点设置」，换成自己的站名和图标。
+1. **管理器只装一次。** 已有 3.0.0 或兼容新版就跳过。首次使用时下载 [rustsite.zip](https://github.com/touensan/baiyun-bt-rustsite/releases/latest/download/rustsite.zip)，在「软件商店 → 第三方应用 → 导入插件」上传它。
+2. 下载 **[RustIDC 0.1.0 快捷安装包](https://github.com/touensan/RustIDC/releases/download/v0.1.0/rustidc-0.1.0-rustsite-linux-x86_64.zip)**。打开「Rust 站点管理 → 设置 → 快捷安装」，直接选择这个网站 ZIP。
+3. 保留「自动创建数据库和账号」，只填 **域名、邮箱、登录密码**。勾选授权，点「安装并开启 HTTPS」。
+4. 点「打开运营后台」，登录后进入「系统 → 站点设置」，换成自己的站名和图标。
 
 [一步一步看图安装](docs/baota.md#手动安装) · [手机安装表单](docs/screenshots/form-mobile.png) · [证书失败怎么重试](docs/baota.md#卡在哪一步) · [查看界面](#界面预览)
 
@@ -111,8 +112,10 @@
 ```sh
 (cd console && npm ci && npm run build)
 (cd backend && cargo test --locked --release && cargo build --locked --release)
-python3 deploy/package.py backend/target/release/rustidc console/dist rustidc-linux-x86_64.zip
+python3 deploy/package.py backend/target/release/rustidc console/dist rustidc-0.1.0-rustsite-linux-x86_64.zip
 ```
+
+本命令使用[安装清单](deploy/rustsite.json)生成独立网站包，不含管理器。升级时同步清单和发布文件名中的应用版本。[快捷安装规范](https://github.com/touensan/baiyun-bt-rustsite/blob/main/QUICKSTART.md)
 
 选择与部署主机兼容的 Rust 目标。发布版采用 x86_64 Linux musl。运行时从程序工作目录读取 public，监听本机回环地址，端口由管理器提供。请使用[运行参数表](docs/baota.md#已有站点和开发者)设置公开地址和数据库。不要启用内部测试特性或提交实际配置。
 

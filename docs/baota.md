@@ -15,11 +15,11 @@
 
 在域名服务商的解析页添加 **A 记录**。假设博客在 `www.example.com`，你可以把主机记录填成 `idc`，记录值填服务器公网 IPv4。这样新网站就是 `idc.example.com`，博客保持原样。有 AAAA 记录时也要指向这台服务器。以下网址和邮箱都是例子，请换成自己的。
 
-**选一种安装方法就行。** 你可以[让 Codex 或 Claude Code 全自动安装](#全自动安装)，也可以[在宝塔手动导入一次 ZIP](#手动安装)。两条路安装同一个版本，互相无需重复。
+**选一种安装方法就行。** 你可以[让 Codex 或 Claude Code 全自动安装](#全自动安装)，也可以[在宝塔里手动安装](#手动安装)。已有兼容的管理器，直接复用。
 
 ## 全自动安装
 
-[宝塔 API Skill](https://github.com/touensan/baota-api-skill) 会安装 [Rust 站点管理器 2.7.0](https://github.com/touensan/baiyun-bt-rustsite)、检查环境、创建独立数据库、初始化管理员、启动网站、申请免费证书并验证 HTTPS。无需 SSH 登录服务器。若不打算把面板管理权限交给助手，请选手动安装。
+[宝塔 API Skill](https://github.com/touensan/baota-api-skill) 会先看有没有 [Rust 站点管理器](https://github.com/touensan/baiyun-bt-rustsite)。没有时安装 3.0.0，已有兼容版本时直接复用。它会单独下载并核对 RustIDC 最新发布的快捷包，检查环境、创建独立数据库、初始化管理员、启动网站、申请免费证书并验证 HTTPS。无需 SSH 登录服务器。若不打算把面板管理权限交给助手，请选手动安装。
 
 ### 第一步　把这段话发给 Codex 或 Claude Code
 
@@ -27,10 +27,10 @@
 
 ```text
 请从 https://github.com/touensan/baota-api-skill
-下载 v1.0.0，检查源码，按当前客户端安装一次。
+下载 v2.0.0，检查源码，按当前客户端安装一次。
 Codex 用 python3 install.py codex
 Claude Code 用 python3 install.py claude
-不要覆盖已有 Skill。进入 baota-panel 目录读 SKILL.md，
+已有同名 Skill 就保留它。进入本次下载的 baota-panel 目录读 SKILL.md，
 运行 python3 bt_api.py public-ip，告诉我白名单该填的 IP。
 只装本地 Skill，等我配置好宝塔再连。
 ```
@@ -56,7 +56,8 @@ Claude Code 用 python3 install.py claude
 我有权使用该域名，同意新建独立数据库、启动服务、
 申请 Let's Encrypt 免费证书并强制 HTTPS。
 密钥用安全输入或私有文件，不发到聊天中。
-先检查面板，使用 baota-panel 的 deploy.py。
+用本次下载的 baota-panel/deploy.py 先检查面板。
+已有兼容管理器就直接复用，独立下载并校验最新 RustIDC 快捷包。
 碰到已有站点或需要升级旧插件就停下，保留原数据。
 完成后验证首页、后台入口和健康检查。
 告诉我后台网址和密码文件位置，不要显示密码。
@@ -70,23 +71,44 @@ Claude Code 用 python3 install.py claude
 
 这条路全程用浏览器，**无需开启宝塔 API**。
 
-### 第一步　只导入一个 ZIP
+### 第一步　管理器只装一次
 
-下载 **[rustsite.zip · 管理器 2.7.0，内含 RustIDC 0.1.0](https://github.com/touensan/baiyun-bt-rustsite/releases/download/v2.7.0/rustsite.zip)**，保留原文件，不解压。打开宝塔 **软件商店 → 第三方应用 → 导入插件**，选中这个 ZIP。核对名称「Rust 站点管理」、版本 2.7.0 后确认。已经装好这个版本可以跳过。
+在「软件商店 → 已安装」搜索「Rust 站点管理」。**已有 3.0.0 或兼容新版，直接去第二步。** 旧版 2.6.0 或 2.7.0 需要先备份配置、站点数据和数据库，保留旧版本，再单独升级。不要卸载原站。
+
+还没有管理器，下载 **[rustsite.zip](https://github.com/touensan/baiyun-bt-rustsite/releases/latest/download/rustsite.zip)**，不要解压。打开宝塔 **软件商店 → 第三方应用 → 导入插件**，选中这个 ZIP。核对名称「Rust 站点管理」后确认。[管理器校验文件](https://github.com/touensan/baiyun-bt-rustsite/releases/latest/download/rustsite.zip.sha256)
 
 ![宝塔软件商店第三方应用导入 rustsite.zip](screenshots/guide-import.png)
 
-GitHub 自动生成的 Source code 留给开发者。新装不需要单独下载网站 ZIP。若已使用 2.6.0，先备份配置及数据，保留旧版本，再导入新版。不要卸载原站、删除网站或重建数据库。
+### 第二步　导入独立网站包
 
-### 第二步　点「安装 RustIDC」
+下载 **[RustIDC 0.1.0 快捷安装包，约 6.67 MB](https://github.com/touensan/RustIDC/releases/download/v0.1.0/rustidc-0.1.0-rustsite-linux-x86_64.zip)**。文件名里有 `rustsite`，请保留 ZIP 格式。网站包不含插件。[网站包校验文件](https://github.com/touensan/RustIDC/releases/download/v0.1.0/rustidc-0.1.0-rustsite-linux-x86_64.zip.sha256)
 
-进入「软件商店 → 已安装 → Rust 站点管理 → 设置」。点「添加站点」旁的 **安装 RustIDC**。环境检查通过后，填写下面三项。
+进入「软件商店 → 已安装 → Rust 站点管理 → 设置」。点 **快捷安装**。
 
-![管理器上方的安装 RustIDC 按钮](screenshots/plugin-start.png)
+![管理器上方的快捷安装和应用市场入口](screenshots/plugin-start.png)
+
+点「选择 ZIP 文件」，上传刚下载的 `rustidc-0.1.0-rustsite-linux-x86_64.zip`。这里不要选 `rustsite.zip`、旧版普通网站包或 GitHub 自动生成的 Source code。
+
+![在管理器里选择 RustIDC 应用 ZIP](screenshots/app-pick.png)
+
+<details>
+<summary>也可以从应用市场找到 RustIDC</summary>
+
+打开「应用市场」，在 RustIDC 下点「下载应用包」。在发布页选择文件名包含 `rustsite` 的 Linux x86_64 ZIP。回到这一页，点「导入安装」选文件。两种入口选一种即可。
+
+![应用市场提供项目与下载链接](screenshots/app-market.png)
+
+</details>
+
+### 第三步　填写域名和管理员信息
+
+看到「安装 RustIDC」，核对应用版本和下载来源。保留 **自动创建数据库和账号**，只填下面三项。
 
 - **网站域名**只填 `idc.example.com`，去掉 `https://` 和路径。
 - **邮箱**用自己能收信的邮箱，今后用它登录后台。
 - **登录密码**设置至少 12 个字符的独立密码，保存在密码管理器里。
+
+已有独立空库的站长也可以选「使用本机已有的空库」，填写库名、专用账号和密码。不要填 root 或 WordPress 正在用的库。
 
 核对域名，勾选授权，点 **安装并开启 HTTPS**。等待插件建库、建表、创建管理员、启动网站并申请证书。首次配置由插件自动清理，不用手动改运行参数。
 
@@ -110,7 +132,7 @@ GitHub 自动生成的 Source code 留给开发者。新装不需要单独下载
 
 ![只重试证书，不重新安装](screenshots/plugin-retry.png)
 
-**找不到安装按钮。** 确认打开的是「Rust 站点管理」插件设置，版本为 2.7.0，刷新面板后再打开。
+**找不到快捷安装。** 确认打开的是「Rust 站点管理」插件设置，版本至少为 3.0.0。刷新面板后再打开。若提示缺少快捷安装声明，确认网站包文件名含 `-rustsite-`，然后重新选择。
 
 **提示域名已占用。** 先确认这个域名是否已建站。已有 WordPress 请换空闲子域名，不删旧站。
 
@@ -126,7 +148,9 @@ GitHub 自动生成的 Source code 留给开发者。新装不需要单独下载
 
 ## 已有站点和开发者
 
-已有站点升级用「发布新版」上传匹配的[独立网站包](https://github.com/touensan/RustIDC/releases/download/v0.1.0/rustidc-linux-x86_64.zip)，不要再点「安装 RustIDC」。[网站包校验文件](https://github.com/touensan/RustIDC/releases/download/v0.1.0/SHA256SUMS) · [插件校验文件](https://github.com/touensan/baiyun-bt-rustsite/releases/download/v2.7.0/rustsite.zip.sha256)
+- **快捷安装的站点**先备份数据库、配置和程序。点「运行概况 → 更新应用」，导入同一应用的更高版本。保留原数据库和账号。管理器识别 2.7.0 创建并标记的 RustIDC 站点。已在运行 0.1.0 的站点无需重装同版本。
+- **手工创建的普通项目**继续用「发布新版」，选择与当前项目兼容的[普通网站包](https://github.com/touensan/RustIDC/releases/download/v0.1.0/rustidc-linux-x86_64.zip)。[普通包校验文件](https://github.com/touensan/RustIDC/releases/download/v0.1.0/SHA256SUMS)
+- **开发者**可参考[本项目清单](../deploy/rustsite.json)和[快捷安装规范](https://github.com/touensan/baiyun-bt-rustsite/blob/main/QUICKSTART.md)。每个应用独立发布，管理器版本不随网站改变。
 
 <details>
 <summary>开发者手动配置参考。使用上面的安装向导或 Skill 可跳过</summary>
@@ -139,4 +163,4 @@ GitHub 自动生成的 Source code 留给开发者。新装不需要单独下载
 
 </details>
 
-宝塔导航图是操作示意，插件截图使用 2.7.0 界面和示例数据。已在隔离环境验证实际网站包、数据库、Nginx 与临时 HTTPS。宝塔写入和公网证书申请使用模拟接口，没有操作真实网站或交易。
+宝塔导航图是操作示意，插件截图使用 3.0.0 界面和示例数据。已在隔离环境验证实际网站包、数据库、Nginx 与临时 HTTPS。宝塔写入和公网证书申请使用模拟接口，没有操作真实网站或交易。
