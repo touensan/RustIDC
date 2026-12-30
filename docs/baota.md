@@ -39,7 +39,7 @@
 
 ## 全自动安装
 
-[宝塔 API Skill](https://github.com/touensan/baota-api-skill) 会先看有没有 [Rust 站点管理器](https://github.com/touensan/baiyun-bt-rustsite)。没有时安装 3.0.0，已有兼容版本时直接复用。它会单独下载并核对 RustIDC 最新发布的快捷包，检查环境、创建独立数据库、初始化管理员、启动网站、申请免费证书并验证 HTTPS。无需 SSH 登录服务器。若不打算把面板管理权限交给助手，请选手动安装。
+[宝塔 API Skill](https://github.com/touensan/baota-api-skill) 会先看有没有 [Rust 站点管理器](https://github.com/touensan/baiyun-bt-rustsite)。没有时安装管理器最新正式版，已有兼容版本时直接复用。它会单独下载并核对 RustIDC 最新发布的快捷包，检查环境、创建独立数据库、初始化管理员、启动网站、申请免费证书并验证 HTTPS。无需 SSH 登录服务器。若不打算把面板管理权限交给助手，请选手动安装。
 
 ### 第一步　把这段话发给 Codex 或 Claude Code
 
@@ -47,7 +47,7 @@
 
 ```text
 请从 https://github.com/touensan/baota-api-skill
-下载 v2.0.0，检查源码，按当前客户端安装一次。
+从 Releases 下载最新正式版，检查源码，按当前客户端安装一次。
 Codex 用 python3 install.py codex
 Claude Code 用 python3 install.py claude
 已有同名 Skill 就保留它。进入本次下载的 baota-panel 目录读 SKILL.md，
