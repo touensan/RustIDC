@@ -2,8 +2,6 @@
 
 # RustIDC
 
-**[夸克网盘离线下载](https://pan.quark.cn/s/4c81976edb90)**　先将[管理器 rustsite.zip](https://pan.quark.cn/s/d9a378e2fe28) 和 `rustidc-0.1.0-rustsite-linux-x86_64.zip` 下载到电脑，无需解压。在宝塔「软件商店 → 第三方应用」导入管理器，再到「Rust 站点管理 → 快捷安装」上传应用包。 文件夹内附版本和 SHA-256 校验值。
-
 搭建自己的云服务网站，包含官网、帮助中心、用户控制台、运营后台和 API。
 
 **会用宝塔面板安装 WordPress，就能照着这份图文教程搭好 RustIDC。**
@@ -41,6 +39,8 @@
 2. 下载 **[RustIDC 0.1.0 快捷安装包](https://github.com/touensan/RustIDC/releases/download/v0.1.0/rustidc-0.1.0-rustsite-linux-x86_64.zip)**。打开「Rust 站点管理 → 设置 → 快捷安装」，直接选择这个网站 ZIP。
 3. 保留「自动创建数据库和账号」，只填 **域名、邮箱、登录密码**。勾选授权，点「安装并开启 HTTPS」。
 4. 点「打开运营后台」，登录后进入「系统 → 站点设置」，换成自己的站名和图标。
+
+如果中国大陆的服务器从 GitHub 下载缓慢或连接不稳定，可在电脑上通过夸克网盘下载[管理器](https://pan.quark.cn/s/d9a378e2fe28)和[文件名含 rustsite 的应用包](https://pan.quark.cn/s/4c81976edb90)，再按上面的步骤手动上传两个 ZIP，无需解压。
 
 [一步一步看图安装](docs/baota.md#手动安装) · [手机安装表单](docs/screenshots/form-mobile.png) · [证书失败怎么重试](docs/baota.md#卡在哪一步) · [查看界面](#界面预览)
 
