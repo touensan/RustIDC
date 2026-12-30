@@ -2,6 +2,8 @@
 
 # RustIDC
 
+**[夸克网盘离线下载](https://pan.quark.cn/s/4c81976edb90)**　先将[管理器 rustsite.zip](https://pan.quark.cn/s/d9a378e2fe28) 和 `rustidc-0.1.0-rustsite-linux-x86_64.zip` 下载到电脑，无需解压。在宝塔「软件商店 → 第三方应用」导入管理器，再到「Rust 站点管理 → 快捷安装」上传应用包。 文件夹内附版本和 SHA-256 校验值。
+
 搭建自己的云服务网站，包含官网、帮助中心、用户控制台、运营后台和 API。
 
 **会用宝塔面板安装 WordPress，就能照着这份图文教程搭好 RustIDC。**
