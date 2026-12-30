@@ -138,3 +138,12 @@ python3 deploy/package.py backend/target/release/rustidc console/dist rustidc-0.
 ## 许可
 
 [MIT](LICENSE) 允许商用和闭源修改，分发时保留版权与许可声明。第三方资源见 [NOTICE](NOTICE.md)。
+
+问题反馈：[wsygxb@qq.com](mailto:wsygxb@qq.com)
+
+<details>
+<summary>微信</summary>
+
+<img src="docs/contact/wechat-feedback.jpg" width="240" alt="微信二维码">
+
+</details>
