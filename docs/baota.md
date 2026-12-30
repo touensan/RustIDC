@@ -1,5 +1,23 @@
 # 用宝塔搭建 RustIDC
 
+## 先准备一台服务器
+
+已经有装好宝塔的服务器，直接[检查现有环境](#先看服务器能不能装)。原来的 WordPress 可以保留，给新站准备一个空闲子域名即可。
+
+**第一次买服务器，我们首推 [雨云](https://www.rainyun.com/awa_?s=rustidc)。** 选云服务器时可以一并检查是否支持预装宝塔，省去自己连终端安装面板的步骤。注册时填邀请码 **`awa`**。
+
+[![在雨云注册，邀请码 awa](assets/rainyun-offer.png)](https://www.rainyun.com/awa_?s=rustidc)
+
+### 从选配置到打开面板
+
+1. 登录雨云，在「云产品」里选 **云服务器（RCS）**。第一次搭访问量不大的站点，建议从 **2 核、4 GB 内存、60 GB SSD** 起步。已有机器只要满足下面的环境和空间要求，可以先试装成品包。
+2. 系统选 **Linux x86_64**，例如 Debian 12。建公开网站选 **普通独立公网 IPv4**，记下这个 IP，稍后解析域名会用到。共享 NAT 无法直接使用本教程需要的 80 和 443 端口。[查看雨云的 IP 说明](https://www.rainyun.com/docs/products/rcs/manual/ip)
+3. 在预装软件里找到 **宝塔面板** 就勾选它。确认系统盘大小、IP、带宽、备份、首期和续费金额后再购买。[查看新人优惠的领取条件](https://www.rainyun.com/docs/platform/reward/agent)。上方为推广入口，我们可能获得返佣，实际优惠以结算页为准。
+4. 等服务器显示「运行中」。预装过宝塔的，点管理页的 **管理面板**，用主账号登录。[雨云官方操作图解](https://www.rainyun.com/docs/products/rcs/buy/start)
+5. 如果新机器没有预装宝塔，按[宝塔官方安装图解](https://docs.bt.cn/getting-started/quick-installation-of-bt-panel)在全新 Linux 系统上安装。已有网站的服务器不要重装系统或重复安装面板。
+
+**能打开宝塔首页后就可以往下看。** 普通站长使用 RustIDC 成品包即可，服务器只需负责运行网站。开发者如果想自己修改源码，可以[在电脑或现有服务器上编译后上传](../README.md#从源码构建)。
+
 ## 先看服务器能不能装
 
 - **服务器**选 Linux x86_64（AMD64），使用 systemd。宝塔 Linux 面板 **13.x** 主账号，菜单按 13.0.0 编写。当前安装包不支持 ARM 或 Windows 服务器。

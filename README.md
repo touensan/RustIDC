@@ -4,6 +4,18 @@
 
 搭建自己的云服务网站，包含官网、帮助中心、用户控制台、运营后台和 API。
 
+## 先准备一台服务器
+
+已经用宝塔装过 WordPress？可以先用现有服务器，[检查宝塔环境](#先准备好宝塔环境)，准备好空闲子域名。安装时选自动建库，原来的博客和数据库都可保留。
+
+**还没有服务器，我们首推 [雨云云服务器](https://www.rainyun.com/awa_?s=rustidc)。** 购买时如果能选预装宝塔，开机后直接进面板，接着就能按图安装。注册时填邀请码 **`awa`**。
+
+[![注册雨云，邀请码 awa](docs/assets/rainyun-offer.png)](https://www.rainyun.com/awa_?s=rustidc)
+
+第一次搭小型网站，可以从 **2 核、4 GB 内存、60 GB SSD** 起步，选 Linux x86_64 和普通独立公网 IPv4。直接用成品包，不必为编译另买机器。[跟着图文选服务器、进宝塔](docs/baota.md#先准备一台服务器)
+
+注册未满 3 个月并绑定微信的用户可按[雨云活动规则](https://www.rainyun.com/docs/platform/reward/agent)领取新人首月五折券。适用产品和实际折扣以结算页为准。上方为推广链接，我们可能获得返佣。
+
 ## 先准备好宝塔环境
 
 - **服务器**选 Linux x86_64（AMD64），使用 systemd。宝塔 Linux 面板 **13.x** 主账号，菜单按 13.0.0 编写。当前安装包不支持 ARM 或 Windows 服务器。
@@ -35,13 +47,9 @@
 
 </details>
 
-## 雨云对接 · 新人首月五折
-
-[![雨云新人优惠，邀请码 awa，点击进入专属注册页](docs/assets/rainyun-offer.png)](https://www.rainyun.com/awa_?s=rustidc)
-
-**[通过 RustIDC 专属入口注册雨云](https://www.rainyun.com/awa_?s=rustidc)**　邀请码 **`awa`**。这是推广链接，适用产品和折扣以雨云活动及结算页面为准。
-
 ## 雨云服务器从选配到管理
+
+下面展示的是**搭好 RustIDC 后，客户在你的网站里买服务器**的流程。为自己搭站请看前面的[准备服务器](#先准备一台服务器)。
 
 以雨云香港二区的 **2 核 4 GB** 云服务器为例，客户选择 Debian 12、40 GB 云 SSD 和独立 IPv4，给服务器取名 `web-hk-01`。加入购物车后，仍可修改配置、调整数量，再确认金额。
 
@@ -107,17 +115,23 @@
 
 ## 从源码构建
 
-普通站长可直接用[宝塔安装包](docs/baota.md)。开发者请使用 Linux x86_64、Rust 1.98.1、Node.js 22.23.3、Python 3 和可用的 C 工具链。保留完整目录结构，后端会嵌入默认图标。以下命令在仓库根目录执行。
+**仅修改源码的开发者需要这一步。** 站长直接下载[成品 ZIP](docs/baota.md#手动安装)。RustIDC 同时包含前端和后端，开发者要先构建网页和服务，再打成一个应用包。不要把整个 GitHub 源码压缩包交给管理器编译。
+
+- **在哪编译**　自己的电脑、现有服务器、其他开发环境都可以。电脑上可以使用匹配服务器的 Linux x86_64 环境。成品包可以从电脑直接上传，宝塔无需连接开发电脑。
+- **需要多少资源**　首次编译可按 **4 核、8 GB 内存、30 GiB 可用磁盘**规划，建议先用 2 个并行任务。这是开发时的估算，实际峰值取决于依赖和并行数。若现有服务器还在跑 MySQL 或博客，先看剩余内存和空间，吃紧时在电脑上编译，或把 `-j 2` 改成 `-j 1`。[如何判断机器是否合适](https://github.com/touensan/baiyun-bt-rustsite/blob/main/BUILD.md#怎样判断机器够不够用)
+- **用哪些工具**　发布版使用 Rust 1.98.1、Node.js 22.23.3、Python 3 和 C 工具链。保留完整目录结构，后端会嵌入默认图标。下面在与服务器兼容的 Linux x86_64 环境中，从仓库根目录执行。
 
 ```sh
 (cd console && npm ci && npm run build)
-(cd backend && cargo test --locked --release && cargo build --locked --release)
+(cd backend && cargo test --locked --release -j 2 && cargo build --locked --release -j 2)
 python3 deploy/package.py backend/target/release/rustidc console/dist rustidc-0.1.0-rustsite-linux-x86_64.zip
 ```
 
 本命令使用[安装清单](deploy/rustsite.json)生成独立网站包，不含管理器。升级时同步清单和发布文件名中的应用版本。[快捷安装规范](https://github.com/touensan/baiyun-bt-rustsite/blob/main/QUICKSTART.md)
 
-选择与部署主机兼容的 Rust 目标。发布版采用 x86_64 Linux musl。运行时从程序工作目录读取 public，监听本机回环地址，端口由管理器提供。请使用[运行参数表](docs/baota.md#已有站点和开发者)设置公开地址和数据库。不要启用内部测试特性或提交实际配置。
+以上示例使用本机默认 Rust 目标。官方成品包采用 x86_64 Linux musl。自己编译时请核对 CPU 架构、系统库和启动结果，Windows 的 `.exe` 或 macOS 原生程序无法直接运行在 Linux 服务器上。
+
+回到宝塔「Rust 站点管理 → 快捷安装」上传生成的 ZIP，已有快捷安装站点用「运行概况 → 更新应用」导入更高版本。程序从工作目录读取 `public`，监听本机回环地址，端口由管理器提供。[手动配置参考](docs/baota.md#已有站点和开发者)。不要启用内部测试特性或提交实际配置。
 
 ## 许可
 
