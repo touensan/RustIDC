@@ -1,4 +1,4 @@
-import { uuid } from '../api'
+import { api, uuid } from '../api'
 import { day } from '../model'
 
 export const extensions = [
@@ -11,6 +11,13 @@ export const extensions = [
 export const types = { news:'站内公告', knowledge:'帮助文章', quick:'快捷回复' }
 export const options = values => values.map(value=>({value,label:value}))
 export const keyFor = row => row.id + '-' + row.version
+export async function privateInbox(){
+  const {items,unread}=await api('/messages')
+  return {unread,items:items.map(m=>({
+    id:m.id,type:'私信',category:m.senderName||'系统通知',subject:m.title,
+    body:m.body,time:m.created,read:!!m.readAt,
+  }))}
+}
 export function messages(db) {
   const d=db.desk
   if(!d) return []

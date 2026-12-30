@@ -1,0 +1,23 @@
+/* InterVariable.woff2 from rsms.me/inter/font-files, SIL OFL 1.1 */
+@font-face {
+  font-family: 'RustIDC Inter';
+  src: url('/assets/font-inter-693b77d4f32e.woff2') format('woff2');
+  font-weight: 400 700;
+  font-display: swap;
+}
+:root:root {
+  --cjk: 'RustIDC Noto SC', 'RustIDC Noto TC', 'RustIDC Noto JP', 'RustIDC Noto KR';
+  --td-font-family: 'RustIDC Inter', var(--cjk), system-ui, sans-serif;
+  --label-font: var(--td-font-family);
+}
+:root:lang(zh-HK), :root:lang(zh-TW), :root:lang(zh-Hant) {
+  --cjk: 'RustIDC Noto TC', 'RustIDC Noto SC', 'RustIDC Noto JP', 'RustIDC Noto KR';
+}
+:root:lang(ja) {
+  --cjk: 'RustIDC Noto JP', 'RustIDC Noto SC', 'RustIDC Noto TC', 'RustIDC Noto KR';
+}
+:root:lang(ko) {
+  --cjk: 'RustIDC Noto KR', 'RustIDC Noto SC', 'RustIDC Noto TC', 'RustIDC Noto JP';
+}
+body { -webkit-font-smoothing: auto; }
+:root[theme-mode="dark"] body { -webkit-font-smoothing: antialiased; }

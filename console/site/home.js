@@ -5,11 +5,11 @@ function initHome(){
   let current=0
   function select(index,focus=false){
     current=(index+tabs.length)%tabs.length
-    tabs.forEach((tab,i)=>{
+    keepPosition(tabs[0],()=>tabs.forEach((tab,i)=>{
       tab.setAttribute('aria-selected',i===current)
       tab.tabIndex=i===current?0:-1
       document.getElementById(tab.getAttribute('aria-controls')).hidden=i!==current
-    })
+    }))
     if(focus)tabs[current].focus({preventScroll:true})
   }
   tabs.forEach((tab,i)=>{

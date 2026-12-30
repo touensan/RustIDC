@@ -26,7 +26,7 @@ fn driver(s: &App, o: &V) -> Result<Driver> {
 
 pub async fn selection(s: &App, id: &str) -> Result<V> {
     let o = market::fetch(s, id).await?;
-    if o["active"] != true || o["stale"] != false { return Err(missing()); }
+    if !commerce_ops::visible(&o, true) { return Err(missing()); }
     match driver(s, &o)? {
         Driver::Mofang => mofang::Mofang::selection(s, &o).await,
         Driver::Rainyun => rainyun::Rainyun::selection(s, &o).await,

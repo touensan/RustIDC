@@ -1,5 +1,5 @@
 <script setup>
-import { ref, watch, nextTick } from 'vue'
+import { ref, watch, onMounted } from 'vue'
 const props=defineProps({items:{type:Array,required:true}})
 const selected=defineModel({type:Number,default:0})
 const nav=ref()
@@ -11,23 +11,32 @@ function move(e){
   selected.value=to
   nav.value.children[to].focus({preventScroll:true})
 }
-watch(selected,async i=>{
-  await nextTick()
+function reveal(i){
   const bar=nav.value, tab=bar?.children[i]
   if(!tab)return
   const offset=tab.getBoundingClientRect().left-bar.getBoundingClientRect().left
-  bar.scrollLeft+=Math.min(0,offset)+Math.max(0,offset+tab.offsetWidth-bar.clientWidth)
-})
+  bar.scrollLeft+=Math.min(0,offset-5)+Math.max(0,offset+tab.offsetWidth+5-bar.offsetWidth)
+}
+onMounted(()=>reveal(selected.value))
+watch(selected,reveal,{flush:'post'})
 </script>
 <template>
-  <div ref="nav" role="group" aria-label="切换分区" class="sectionTabs" @keydown="move">
-    <button v-for="(label,i) in items" :key="label" type="button" :aria-pressed="selected===i" @click="selected=i">{{label}}</button>
+  <div ref="nav" role="tablist" aria-label="切换分区" class="sectionTabs" @keydown="move">
+    <button v-for="(label,i) in items" :key="label" type="button" role="tab" :aria-selected="selected===i" :tabindex="selected===i?0:-1" @click="selected=i">{{label}}</button>
   </div>
 </template>
 <style scoped>
-.sectionTabs{display:flex;position:sticky;top:0;z-index:3;flex:none;min-width:0;max-width:100%;overflow-x:auto;scrollbar-width:thin;background:var(--surface);border-bottom:1px solid var(--edge);margin-bottom:14px}
-.sectionTabs button{flex:1 0 auto;white-space:nowrap;min-height:42px;padding:8px 14px;color:var(--sub);border-bottom:2px solid transparent;font-size:14px}
-.sectionTabs button:hover{background:var(--soft)}
-.sectionTabs button[aria-pressed=true]{color:var(--ink);font-weight:600;background:var(--soft);border-color:var(--mint-line);border-radius:7px 7px 0 0}
+.sectionTabs {
+  display:flex;
+  position:sticky;
+  top:0;
+  z-index:3;
+  flex:none;
+  margin-bottom:14px;
+  scrollbar-width:none;
+}
+.sectionTabs button { flex:1 0 auto; min-height:36px; font-size:14px }
+@media(prefers-reduced-motion:no-preference){.sectionTabs{scroll-behavior:smooth}
+.sectionTabs button{transition-property:background-color,box-shadow,color;transition-duration:200ms;transition-timing-function:cubic-bezier(.22,1,.36,1)}}
 @media(max-width:540px){.sectionTabs button{padding-inline:9px;font-size:13px}}
 </style>

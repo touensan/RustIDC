@@ -4,14 +4,18 @@ pub mod provider;
 pub mod remote;
 pub struct Mofang;
 impl SupplyPlugin for Mofang {
-    async fn selection(_: &App, o: &V) -> Result<V> {
-        let public = market::display(o.clone(), false)?;
+    async fn selection(s: &App, o: &V) -> Result<V> {
+        let public = market::public_display(s,o.clone()).await?;
         Ok(json!({"version":public["version"],"periods":public["periods"],"options":public["options"]}))
     }
     async fn price(s: &App, o: &mut V, _: &V, a: &mut V) -> Result<UnitPrice> {
         let renew = !a["instanceId"].is_null();
         let (cost, setup) = wholesale(s, o, a, renew).await?;
-        Ok(UnitPrice { cost, setup, recurring: market::rate(o, cost, renew)? })
+        let recurring = market::rate(o, cost, renew)?;
+        if recurring < cost && !pricing::verify_runtime_loss_consent(&s.db,"primary",Some(st(o,"id")),cost,recurring).await? {
+            return Err(fail(409,"PRICE_CHANGED","此配置的售价需要商家复核"));
+        }
+        Ok(UnitPrice { cost, setup, recurring })
     }
 }
 pub async fn wholesale(s: &App, o: &V, v: &V, renew: bool) -> Result<(i64, i64)> {

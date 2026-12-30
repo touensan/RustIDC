@@ -1,6 +1,8 @@
 <script setup>
-import {siteName} from '../brand.js'
-
+import {siteName as defaultSiteName} from '../brand.js'
+import UserAvatar from '../UserAvatar.vue'
+import {OperatorFields,useVerification} from './StaffDesk.vue'
+const verification=useVerification()
 import {uuid} from '../api.js'
 import Pager from '../Pager.vue'
 import { computed, onUnmounted, reactive, ref, shallowRef, watch } from 'vue'
@@ -9,7 +11,7 @@ import { api } from '../api.js'
 import { newPasswordError, passwordHint } from '../password'
 import { money, sum, time, historicStatus } from './model'
 
-const props = defineProps({ users:Map, instances:Array, initial: String, preview: Boolean, samples: Array, previewDb:Object, busy: Boolean, updated: Number })
+const props = defineProps({ canCredit:Boolean, users:Map, instances:Array, initial: String, preview: Boolean, samples: Array, previewDb:Object, busy: Boolean, updated: Number })
 const emit = defineEmits(['managed','details','credit','go','denied','changed'])
 const origins = [{value:'current',label:'现站账户'}, {value:'legacy',label:props.preview?'原站':'魔方原站'}]
 const filters = [
@@ -23,10 +25,11 @@ const hiddenDefaults=['phone','points','frozen','created']
 const prefs='customer-table-v1'
 const hidden=ref(hiddenDefaults.slice()),compact=ref(false),settingsOpen=ref(false),adding=ref(false),extra=shallowRef(null)
 const creating=ref(false),createError=ref(''),added=ref([])
-const blank=()=>({name:'',email:'',phone:'',memo:'',initialPassword:'',password:''})
+const blank=()=>({name:'',email:'',phone:'',memo:'',initialPassword:''})
 const entry=reactive(blank())
 function closeNew(){
   if(creating.value)return
+  verification.reset()
   Object.assign(entry,blank())
   createError.value=''
   adding.value=false
@@ -42,7 +45,7 @@ async function createUser(){
       const {name,email,phone,memo}=entry
       added.value.unshift({id:'U'+uuid().slice(0,8),name,email,phone,memo,created:Date.now(),role:'user',balance:0,frozen:0,instances:0,orders:0})
     }else{
-      await api('/admin/customers/create',{...entry})
+      await api('/admin/customers/create',{...entry,...verification.payload()})
     }
     const query=entry.email
     Object.assign(criteria,defaults,{query})
@@ -51,9 +54,8 @@ async function createUser(){
     closeNew()
     after(props.preview?'已添加示例用户，仅在本页有效':'用户已创建，可使用邮箱登录')
   }catch(e){
-    createError.value=e.message
+    verification.failed(e)
   }finally{
-    entry.password=entry.initialPassword=''
     creating.value=false
   }
 }
@@ -67,9 +69,6 @@ const visible=computed(()=>columns.filter(([key])=>!hidden.value.includes(key)))
 function showColumn(key,show){
   hidden.value=show?hidden.value.filter(k=>k!==key):[...hidden.value,key]
   if(!show&&key===criteria.sort)criteria.sort=''
-}
-function avatarColor(r){
-  return ['blue','teal','purple','amber','rose'][Array.from(String(r.id)).reduce((a,c)=>a+c.codePointAt(0),0)%5]
 }
 const selected=ref([])
 const picked=computed(()=>rows.value.filter(r=>selected.value.includes(keyOf(r))))
@@ -170,7 +169,7 @@ async function exportCsv() {
     const url = URL.createObjectURL(new Blob(['\ufeff',lines.map(line=>line.map(csv).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}))
     const a = document.createElement('a')
     a.href = url
-    a.download = (props.preview ? '体验' : siteName) + '-用户-' + Date.now() + '.csv'
+    a.download = (props.preview ? '体验' : defaultSiteName) + '-用户-' + Date.now() + '.csv'
     a.click()
     setTimeout(() => URL.revokeObjectURL(url),10000)
   } catch (e) {
@@ -232,7 +231,7 @@ onUnmounted(() => { disposed = true; clearTimeout(timer); sequence++ })
         <label>内部备注（选填）<textarea v-model.trim="entry.memo" rows="2" maxlength="400"/></label>
         <template v-if="!preview">
           <label>客户初始密码<input type="password" required v-model="entry.initialPassword" autocomplete="new-password" :placeholder="passwordHint"/></label>
-          <label>管理员密码<input type="password" required v-model="entry.password" autocomplete="current-password" placeholder="验证本次新增操作"/></label>
+          <OperatorFields :verification="verification"/>
         </template>
         <p role="alert" v-if="createError" class="ops-warn">{{createError}}</p>
         <div class="dialogActions"><t-button type="button" theme="default" variant="outline" :disabled="creating" @click="closeNew">取消</t-button>
@@ -274,7 +273,7 @@ onUnmounted(() => { disposed = true; clearTimeout(timer); sequence++ })
               <td class="select"><input type="checkbox" v-model="selected" :value="keyOf(r)" :disabled="loading" :aria-label="'选择 '+r.name"/></td>
               <td v-for="[key] in visible" :key="key" :class="key==='status'?'stateColumn':key" >
                 <button v-if="key==='name'" class="clientName" :disabled="loading" @click="details(r)">
-                  <span class="initial" :class="avatarColor(r)" aria-hidden="true">{{Array.from(r.name||r.email||'客')[0].toUpperCase()}}</span>
+                  <UserAvatar :avatar="r.avatar" :seed="String(r.uid||r.id)" :email="r.email" size="34px"/>
                   <span><b translate="no">{{r.name||'未命名'}}</b><small>{{r.email||r.phone||r.id}}</small></span>
                 </button>
                 <span v-else-if="key==='number'" translate="no" :title="r.id">{{r.accountNo??r.id}}</span>
@@ -297,7 +296,7 @@ onUnmounted(() => { disposed = true; clearTimeout(timer); sequence++ })
       <div v-else class="empty">{{ loading ? '正在读取用户' : '没有匹配的用户' }}</div>
     </Pager>
   </article>
-  <CustomerDesk v-if="focus" :users="users" :instances="instances.filter(x=>x.userId===focus.id)" @managed="(result,id)=>{emit('managed',result,id);reload()}" :row="focus" :sample="preview?sampleDetail(focus):null" :initial="initial" @close="focus=null" @saved="after" @go="focus=null;emit('go','instances',$event)" @credit="focus=null;emit('credit',$event)"/>
+  <CustomerDesk :can-credit="canCredit" v-if="focus" :users="users" :instances="(instances||[]).filter(x=>x.userId===focus.id)" @managed="(result,id)=>{emit('managed',result,id);reload()}" :row="focus" :sample="preview?sampleDetail(focus):null" :initial="initial" @close="focus=null" @saved="after" @go="focus=null;emit('go','instances',$event)" @credit="focus=null;emit('credit',$event)"/>
 </template>
 
 <style scoped>
@@ -325,7 +324,7 @@ onUnmounted(() => { disposed = true; clearTimeout(timer); sequence++ })
 .customers .tableWrap{isolation:isolate;border-radius:9px;max-height:68dvh;scrollbar-width:thin}
 .customer-table{border-collapse:separate;border-spacing:0;font-size:14px;font-variant-numeric:tabular-nums}
 .customer-table :is(td,th){padding:12px;text-align:center;max-width:230px}
-.customer-table th{position:sticky;top:0;z-index:2;padding-block:13px;color:var(--ink);font-weight:600;font-size:14px}
+.customer-table th{position:sticky;background:var(--soft);top:0;z-index:2;padding-block:13px;color:var(--ink);font-weight:600;font-size:14px}
 .customer-table th+th:before{content:'';position:absolute;left:0;top:30%;height:40%;border-left:1px solid var(--edge)}
 .customer-table td{background:var(--surface);height:56px}
 .customer-table tr:hover td,.customer-table tr.picked td{background:color-mix(in srgb,var(--choice-accent) 6%,var(--surface))}
@@ -344,11 +343,9 @@ input[type=checkbox]{width:16px;height:16px;accent-color:var(--choice-accent);ma
 .clientName b,.clientName small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:160px;font-weight:550}
 .clientName:hover b,.countLink{color:var(--choice-accent)}
 .clientName small{display:none}
-.initial{display:grid;place-items:center;flex:none;width:34px;height:34px;border-radius:50%;font-weight:600;font-size:15px}
-.blue{color:#335fa6;background:#e4edff}.teal{color:#147663;background:#d9f4ed}.purple{color:#7558a8;background:#efe8ff}.amber{color:#946112;background:#fff0d6}.rose{color:#a44965;background:#fce5ed}
 .state{display:inline-flex;align-items:center;border:1px solid color-mix(in srgb,currentColor 22%,transparent);background:color-mix(in srgb,currentColor 7%,transparent);font-size:12px;color:var(--td-success-color);line-height:20px;padding:1px 8px;border-radius:5px}
-.state.legacy{color:var(--td-warning-color)}.state.off{color:var(--td-error-color)}
-.dense td{height:46px;padding-block:6px}.dense .initial{width:28px;height:28px;font-size:13px}
+.state.legacy{color:var(--sub)}.state.off{color:var(--td-error-color)}
+.dense td{height:46px;padding-block:6px}
 .customers :deep(.paging .pageBar){justify-content:flex-end}
 .customers :deep(.paging .pageCount){margin-right:8px}
 .customers :deep(.pageSteps button[aria-current=page]){background:var(--mint-solid);color:white;border-color:var(--mint-solid)}
@@ -370,6 +367,5 @@ input[type=checkbox]{width:16px;height:16px;accent-color:var(--choice-accent);ma
 .actions button{padding:0 4px;min-height:38px;font-size:13px}
 .clientName{gap:7px}.clientName small{display:block;font-size:12px;color:var(--sub);font-weight:400}
 .clientName small,.clientName b{max-width:100%}
-.initial{width:30px;height:30px;font-size:13px}
 }
 </style>

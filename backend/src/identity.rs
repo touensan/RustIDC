@@ -1,24 +1,56 @@
 use super::*;
 
+mod alipay;
+
+type Task<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = Result<T>> + Send + 'a>>;
+
+type Credential = (reqwest::Url, String);
+
+struct Plugin {
+    id: &'static str,
+    name: &'static str,
+    description: &'static str,
+    consent: &'static str,
+    credential: fn() -> Result<Credential>,
+    begin: for<'a> fn(&'a Credential, &'a str, &'a str) -> Task<'a, (String, Option<String>)>,
+    poll: for<'a> fn(&'a Credential, &'a str) -> Task<'a, &'static str>,
+}
+
+const PLUGINS: &[Plugin] = &[alipay::PLUGIN];
+// Attempts created before migration 019 all used Alipay.
+const LEGACY: &str = "alipay";
+
+fn select<'a>(plugins: &'a [Plugin], v: &V) -> Result<&'a Plugin> {
+    let requested = match v.get("provider") {
+        None => LEGACY,
+        Some(V::String(id)) => id.as_str(),
+        _ => return Err(bad("请选择实名认证方式")),
+    };
+    plugins.iter().find(|p| p.id == requested).ok_or_else(|| bad("不支持此实名认证方式"))
+}
+
+fn available(plugins: &[Plugin]) -> Vec<V> {
+    plugins.iter().filter(|p| (p.credential)().is_ok()).map(|p| {
+        json!({"id":p.id,"name":p.name,"description":p.description,"consent":p.consent})
+    }).collect()
+}
+
+fn preview(name: &str, card: &str) -> (String, String) {
+    // Inputs already passed details(), including the 18-byte ASCII card check.
+    let count = name.chars().count();
+    let masked = if count < 2 { "*".to_owned() } else {
+        format!("{}{}", name.chars().next().unwrap(), "*".repeat(count-1))
+    };
+    (masked, format!("{}***********{}", &card[..3], &card[14..]))
+}
+
 const WINDOW: i64 = 30 * 60_000;
 
 fn unavailable() -> anyhow::Error {
     fail(503, "IDENTITY_OFFLINE", "实名认证暂未开放")
 }
 
-pub fn enabled() -> bool { credential().is_ok() }
-
-fn credential() -> Result<(reqwest::Url, String)> {
-    let raw = secret("identity.json").ok_or_else(unavailable)?;
-    let v: V = serde_json::from_str(&raw).map_err(|_| unavailable())?;
-    let key = st(&v, "apikey").trim();
-    if v["enabled"] != true || key.is_empty() || key.len() > 512
-        || key.chars().any(char::is_control)
-    {
-        return Err(unavailable());
-    }
-    Ok((endpoints::endpoint(st(&v,"baseUrl")).map_err(|_| unavailable())?,key.into()))
-}
+pub fn enabled() -> bool { PLUGINS.iter().any(|p| (p.credential)().is_ok()) }
 
 fn details(v: &V) -> Result<(&str, String)> {
     if v["consent"] != true {
@@ -44,90 +76,25 @@ fn details(v: &V) -> Result<(&str, String)> {
     Ok((name, card))
 }
 
-fn code(v: &V, number: i64) -> bool {
-    v.as_i64() == Some(number) || v.as_str().is_some_and(|s| s == number.to_string())
-}
-
-// This provider requires GET. Never log the URL, raw error, response or submitted fields.
-async fn request(endpoint:reqwest::Url, params: &[(&str, &str)]) -> Result<V> {
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .no_proxy()
-        .connect_timeout(Duration::from_secs(5))
-        .timeout(Duration::from_secs(20))
-        .build().map_err(|_| upstream())?;
-    let mut res = client.get(endpoint).query(params)
-        .header(header::CACHE_CONTROL, "no-store")
-        .send().await.map_err(|_| upstream())?;
-    if res.status() != StatusCode::OK {
-        return Err(upstream());
-    }
-    let mut buf = Vec::new();
-    while let Some(bytes) = res.chunk().await.map_err(|_| upstream())? {
-        if buf.len() + bytes.len() > 65536 {
-            return Err(upstream());
-        }
-        buf.extend_from_slice(&bytes);
-    }
-    let mut body: V = serde_json::from_slice(&buf).map_err(|_| upstream())?;
-    if !code(&body["code"], 200) || !body["data"].is_object() {
-        return Err(upstream());
-    }
-    Ok(body["data"].take())
-}
-
-fn evidence(data: &V) -> Result<String> {
-    let value = match &data["verify_id"] {
-        V::String(s) => s.clone(),
-        V::Number(n) if n.is_u64() => n.to_string(),
-        _ => return Err(upstream()),
-    };
-    if value.is_empty() || value.len() > 256 || !value.bytes().all(|b| b.is_ascii_graphic()) {
-        return Err(upstream());
-    }
-    Ok(value)
-}
-
-fn auth_url(data: &V) -> Result<&str> {
-    let raw = [st(data, "auth_url"), st(data, "authurl")]
-        .into_iter().find(|s| !s.is_empty()).ok_or_else(upstream)?;
-    let url = reqwest::Url::parse(raw).map_err(|_| upstream())?;
-    if raw.len() > 4096 || raw.chars().any(char::is_control)
-        || url.scheme() != "https" || url.port().is_some()
-        || !url.username().is_empty() || url.password().is_some()
-        || !url.host_str().is_some_and(|h| h == "alipay.com" || h.ends_with(".alipay.com"))
-    {
-        return Err(upstream());
-    }
-    Ok(raw)
-}
-
-fn verdict(data: &V, expected: &str) -> Result<&'static str> {
-    if data.get("verify_id").is_some() && evidence(data)? != expected {
-        return Err(upstream());
-    }
-    let c = &data["code"];
-    if code(c, 0) {
-        Ok("passed")
-    } else if code(c, 1) {
-        Ok("rejected")
-    } else if c.is_i64() || c.as_str().is_some_and(|s| !s.is_empty()) {
-        Ok("pending")
-    } else {
-        Err(upstream())
-    }
-}
-
 fn limited() -> anyhow::Error {
     fail(429, "IDENTITY_LIMIT", "每分钟可发起一次，24小时最多5次，请稍后再试")
 }
 
 pub async fn status(s: &App, uid: &str) -> Result<V> {
-    let row = q("SELECT id,state,consent_at,verified_at FROM identity_attempts WHERE uid=? ORDER BY consent_at DESC LIMIT 1")
+    status_with(s, uid, PLUGINS).await
+}
+
+async fn status_with(s: &App, uid: &str, plugins: &[Plugin]) -> Result<V> {
+    let row = q("SELECT a.id,a.state,a.consent_at,a.verified_at,p.provider,p.masked_name,p.masked_id_card
+        FROM identity_attempts a LEFT JOIN identity_preview p ON p.attempt_id=a.id
+        WHERE a.uid=? ORDER BY a.consent_at DESC LIMIT 1")
         .bind(uid).fetch_optional(&s.db).await?;
-    let enabled = credential().is_ok();
+    let providers = available(plugins);
+    let enabled = !providers.is_empty();
+    let default_provider = providers.first().map(|p| st(p, "id"));
     let Some(row) = row else {
-        return Ok(json!({"enabled":enabled,"status":"none"}));
+        return Ok(json!({"enabled":enabled,"status":"none","providers":providers,
+            "provider":default_provider,"maskedName":null,"maskedIdCard":null}));
     };
     let created: i64 = row.get("consent_at");
     let state: String = row.get("state");
@@ -136,17 +103,31 @@ pub async fn status(s: &App, uid: &str) -> Result<V> {
         "pending" if now() >= created + WINDOW => "expired",
         other => other,
     };
-    Ok(json!({"enabled":enabled,"status":state,"id":row.get::<String,_>("id"),
+    let bound = row.get::<Option<String>,_>("provider");
+    let provider = match state {
+        "starting" | "pending" => Some(bound.as_deref().unwrap_or(LEGACY)),
+        _ => default_provider,
+    };
+    let visible = |key: &str| if state == "passed" { row.get::<Option<String>,_>(key) } else { None };
+    Ok(json!({"providers":providers,"provider":provider,
+        "maskedName":visible("masked_name"),"maskedIdCard":visible("masked_id_card"),
+        "enabled":enabled,"status":state,"id":row.get::<String,_>("id"),
         "verifiedAt":row.get::<Option<i64>,_>("verified_at"),"expiresAt":created + WINDOW}))
 }
 
 pub async fn start(s: &App, uid: &str, v: &V, key: &str) -> Result<V> {
-    let (name, card) = details(v)?;
-    let (endpoint,api) = credential()?;
-    let rid = id("I");
+    start_with(s, uid, v, key, PLUGINS).await
+}
+
+async fn start_with(s: &App, uid: &str, v: &V, key: &str, plugins: &[Plugin]) -> Result<V> {
     // Reserve under the account lock before external I/O, including failed attempts.
     let mut tx = s.db.begin().await?;
-    q("SELECT id FROM users WHERE id=? FOR UPDATE").bind(uid).fetch_one(&mut *tx).await?;
+    enterprise_kyc::lock_available(&mut tx, uid).await?;
+    let plugin = select(plugins, v)?;
+    let (name, card) = details(v)?;
+    let (masked_name, masked_card) = preview(name, &card);
+    let rid = id("I");
+    let api = (plugin.credential)()?;
     let at = now();
     let rows = q("SELECT state,consent_at FROM identity_attempts WHERE uid=? ORDER BY consent_at DESC LIMIT 5 FOR UPDATE")
         .bind(uid).fetch_all(&mut *tx).await?;
@@ -163,11 +144,12 @@ pub async fn start(s: &App, uid: &str, v: &V, key: &str) -> Result<V> {
     q("UPDATE identity_attempts SET state='superseded',verify_id=NULL WHERE uid=? AND state IN ('starting','pending')")
         .bind(uid).execute(&mut *tx).await?;
     q("INSERT INTO identity_attempts(id,uid,request_hash,provider_hash,consent_at,state) VALUES(?,?,?,?,?,'starting')")
-        .bind(&rid).bind(uid).bind(hash(key)).bind(hash(&api)).bind(at).execute(&mut *tx).await?;
+        .bind(&rid).bind(uid).bind(hash(key)).bind(hash(&api.1)).bind(at).execute(&mut *tx).await?;
+    q("INSERT INTO identity_preview(attempt_id,provider,masked_name,masked_id_card) VALUES(?,?,?,?)")
+        .bind(&rid).bind(plugin.id).bind(masked_name).bind(masked_card).execute(&mut *tx).await?;
     tx.commit().await?;
 
-    let result = request(endpoint,&[("action","getAuthUrl"),("apikey",&api),("user_name",name),("cert_no",&card)])
-        .await.and_then(|data| Ok((evidence(&data)?, auth_url(&data)?.to_owned())));
+    let result = (plugin.begin)(&api, name, &card).await;
     let (reference, url) = match result {
         Ok(pair) => pair,
         Err(err) => {
@@ -176,26 +158,49 @@ pub async fn start(s: &App, uid: &str, v: &V, key: &str) -> Result<V> {
             return Err(err);
         }
     };
+    let mut tx = s.db.begin().await?;
+    enterprise_kyc::lock_available(&mut tx, uid).await?;
+    // Retain the old uniqueness domain for Alipay. Other channels may issue identical IDs.
+    let evidence_hash = if plugin.id == LEGACY { hash(&reference) }
+        else { hash(format!("{}\0{}", plugin.id, reference)) };
     let saved = q("UPDATE identity_attempts SET state='pending',verify_id=?,verify_hash=? WHERE id=? AND uid=? AND state='starting' AND consent_at>?")
-        .bind(reference.as_bytes()).bind(hash(&reference)).bind(&rid).bind(uid).bind(now()-45_000)
-        .execute(&s.db).await?;
+        .bind(reference.as_bytes()).bind(evidence_hash).bind(&rid).bind(uid).bind(now()-45_000)
+        .execute(&mut *tx).await?;
     if saved.rows_affected() != 1 {
         return Err(conflict());
     }
-    Ok(json!({"enabled":true,"id":rid,"status":"pending","authUrl":url,"expiresAt":at+WINDOW}))
+    tx.commit().await?;
+    Ok(json!({"enabled":true,"provider":plugin.id,"id":rid,"status":"pending","authUrl":url,"expiresAt":at+WINDOW}))
 }
 
 pub async fn query(s: &App, uid: &str, v: &V) -> Result<V> {
+    query_with(s, uid, v, PLUGINS).await
+}
+
+async fn query_with(s: &App, uid: &str, v: &V, plugins: &[Plugin]) -> Result<V> {
     let rid = field(v, "id", 33)?;
-    let (endpoint,api) = credential()?;
+    // Dispatch by the immutable reservation, never a caller-supplied channel.
+    let mut tx = s.db.begin().await?;
+    enterprise_kyc::lock_available(&mut tx, uid).await?;
+    let provider: Option<String> = scalar("SELECT COALESCE(p.provider,?) FROM identity_attempts a
+        LEFT JOIN identity_preview p ON p.attempt_id=a.id
+        WHERE a.id=? AND a.uid=? AND a.state='pending' FOR UPDATE")
+        .bind(LEGACY).bind(rid).bind(uid).fetch_optional(&mut *tx).await?;
+    let Some(provider) = provider else {
+        tx.commit().await?;
+        return status_with(s, uid, plugins).await;
+    };
+    let plugin = plugins.iter().find(|p| p.id == provider).ok_or_else(unavailable)?;
+    let api = (plugin.credential)()?;
     let at = now();
     // Only the owner can lease the current pending attempt. A lease also fences late responses.
     let lease = at + 25_000;
     let claimed = q("UPDATE identity_attempts SET next_query=? WHERE uid=? AND id=? AND state='pending' AND next_query<=? AND consent_at>? AND provider_hash=?")
-        .bind(lease).bind(uid).bind(rid).bind(at).bind(at-WINDOW).bind(hash(&api))
-        .execute(&s.db).await?;
+        .bind(lease).bind(uid).bind(rid).bind(at).bind(at-WINDOW).bind(hash(&api.1))
+        .execute(&mut *tx).await?;
+    tx.commit().await?;
     if claimed.rows_affected() == 0 {
-        let current = status(s, uid).await?;
+        let current = status_with(s, uid, plugins).await?;
         if st(&current,"id") == rid && current["status"] == "pending" {
             return Err(fail(429,"IDENTITY_WAIT","请稍后再查询认证结果"));
         }
@@ -204,38 +209,23 @@ pub async fn query(s: &App, uid: &str, v: &V) -> Result<V> {
     let bytes: Option<Vec<u8>> = scalar("SELECT verify_id FROM identity_attempts WHERE id=? AND uid=? AND next_query=? AND state='pending'")
         .bind(rid).bind(uid).bind(lease).fetch_optional(&s.db).await?;
     let reference = String::from_utf8(bytes.ok_or_else(conflict)?).map_err(|_| upstream())?;
-    let data = request(endpoint,&[("action","query"),("apikey",&api),("verify_id",&reference)]).await?;
-    let state = verdict(&data, &reference)?;
+    let state = (plugin.poll)(&api, &reference).await?;
+    let mut tx = s.db.begin().await?;
+    enterprise_kyc::lock_available(&mut tx, uid).await?;
     let done = now();
     q("UPDATE identity_attempts SET state=?,next_query=?,verified_at=?,verify_id=IF(?='pending',verify_id,NULL) WHERE uid=? AND id=? AND state='pending' AND next_query=? AND consent_at>?")
         .bind(state).bind(done+8_000).bind((state=="passed").then_some(done)).bind(state)
-        .bind(uid).bind(rid).bind(lease).bind(done-WINDOW).execute(&s.db).await?;
-    status(s, uid).await
+        .bind(uid).bind(rid).bind(lease).bind(done-WINDOW).execute(&mut *tx).await?;
+    tx.commit().await?;
+    status_with(s, uid, plugins).await
 }
+
+#[cfg(test)]
+mod checks;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn fail_closed() {
-        for value in [V::Null,json!(false),json!("00"),json!(0.0),json!({"code":0})] {
-            assert_ne!(verdict(&json!({"code":value}),"A").ok(),Some("passed"));
-        }
-        assert!(verdict(&json!({"code":0,"verify_id":"B"}),"A").is_err());
-        assert_eq!(verdict(&json!({"code":"0","verify_id":"A"}),"A").unwrap(),"passed");
-        assert_eq!(verdict(&json!({"code":1}),"A").unwrap(),"rejected");
-        assert_eq!(verdict(&json!({"code":2}),"A").unwrap(),"pending");
-    }
-
-    #[test]
-    fn trusted_destination_only() {
-        for url in ["https://alipay.com.evil.example","http://m.alipay.com",
-            "https://alipay.com@evil.example","javascript:alert(1)","https://evilalipay.com"] {
-            assert!(auth_url(&json!({"auth_url":url})).is_err());
-        }
-        assert!(auth_url(&json!({"authurl":"https://m.alipay.com/a"})).is_ok());
-    }
 
     #[test]
     fn validate_before_request() {

@@ -221,11 +221,7 @@ pub(super) async fn manage(s: &App, path: &str, v: &V, h: &HeaderMap) -> Result<
             if n.rows_affected() != 1 {
                 return Err(conflict());
             }
-            q("DELETE FROM sessions WHERE uid=? AND token<>?")
-                .bind(&owner)
-                .bind(auth::token(h))
-                .execute(&mut *t)
-                .await?;
+            auth::delete_sessions(&mut t, &owner, None, Some(&auth::token(h))).await?;
             q("DELETE FROM qq_flows WHERE owner_id=?")
                 .bind(&owner)
                 .execute(&mut *t)
@@ -300,10 +296,14 @@ async fn finish(s: &App, h: &HeaderMap, nonce: &str, query: &str) -> Result<Resp
     t.commit().await?;
     let v = request(&c, "callback", &[("code", &code)]).await?;
     let subject = subject(&v, &format!("{}/{}", c.gateway, c.appid))?;
+    finish_verified(s,h,&c.appid,&code,owner,subject).await
+}
+
+pub(super) async fn finish_verified(s:&App,h:&HeaderMap,appid:&str,code:&str,owner:String,subject:String)->Result<Response> {
     let mut t = s.db.begin().await?;
     // A code must not succeed twice, even if the gateway returns it for another flow.
     q("INSERT INTO qq_flows(proof,owner_id,subject_hash,expires) VALUES(?,'','',?)")
-        .bind(hash(format!("redeemed:{}:{code}", c.appid)))
+        .bind(hash(format!("redeemed:{appid}:{code}")))
         .bind(now() + 86400000)
         .execute(&mut *t)
         .await?;
@@ -316,7 +316,13 @@ async fn finish(s: &App, h: &HeaderMap, nonce: &str, query: &str) -> Result<Resp
     }else if let Some(row)=q("SELECT u.id,u.role_code FROM qq_accounts a JOIN users u ON a.uid=u.id WHERE a.subject_hash=? FOR UPDATE")
         .bind(&subject).fetch_optional(&mut *t).await? {
         let uid:String=row.get(0);
-        let mut r=Redirect::to(if row.get::<String,_>(1)=="admin" {"/#/admin"}else{"/#/home"}).into_response();
+        if row.get::<String,_>(1) == "admin" {
+            audit(&mut t, &uid, "拒绝 QQ 登录", &uid, "管理员禁止快捷登录").await?;
+            t.commit().await?;
+            return Err(fail(403, "ADMIN_QQ_DISABLED", "管理员账号不支持 QQ 快捷登录，请使用后台账号密码登录"));
+        }
+        let mut r=Redirect::to("/#/home").into_response();
+        // issue checks block_login under the same user lock as session revocation.
         let raw=auth::issue(&mut t,h,&uid).await?;
         audit(&mut t,&uid,"QQ 登录",&uid,"快捷登录").await?;
         auth::set_session(&mut r,&raw)?;
@@ -324,7 +330,7 @@ async fn finish(s: &App, h: &HeaderMap, nonce: &str, query: &str) -> Result<Resp
     }else{
         t.commit().await?;
         let mut r=Redirect::to("/#/login/qq").into_response();
-        remember(&s.db,h,&c.appid,"pending","",&subject,&mut r).await?;
+        remember(&s.db,h,appid,"pending","",&subject,&mut r).await?;
         return Ok(r)
     };
     t.commit().await?;
@@ -345,17 +351,26 @@ pub async fn callback(
     let mut r = match finish(&s, &h, &nonce, uri.query().unwrap_or_default()).await {
         Ok(r) => r,
         Err(e) => {
-            let reason = e.downcast_ref::<Fault>().map(|f| f.1);
-            let path = if auth::current(&s, &h).await.is_ok() {
-                if reason == Some("QQ_LINKED") {
-                    "/#/account/settings/conflict"
-                } else {
-                    "/#/account/settings/failed"
-                }
+            let fault = e.downcast_ref::<Fault>();
+            let reason = fault.map(|f| f.1);
+            if let Some(Fault(_, "ADMIN_QQ_DISABLED", message)) = fault {
+                let mut denied = (StatusCode::FORBIDDEN, Json(json!({
+                    "code":"ADMIN_QQ_DISABLED","message":message
+                }))).into_response();
+                clear(&mut denied);
+                denied
             } else {
-                "/#/login/failed"
-            };
-            Redirect::to(path).into_response()
+                let path = if auth::current(&s, &h).await.is_ok() {
+                    if reason == Some("QQ_LINKED") {
+                        "/#/account/settings/conflict"
+                    } else {
+                        "/#/account/settings/failed"
+                    }
+                } else {
+                    "/#/login/failed"
+                };
+                Redirect::to(path).into_response()
+            }
         }
     };
     r.headers_mut()

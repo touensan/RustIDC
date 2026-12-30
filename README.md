@@ -6,6 +6,40 @@
 
 **会用宝塔面板安装 WordPress，就能照着这份图文教程搭好 RustIDC。**
 
+[下载 v0.2.0](https://github.com/touensan/RustIDC/releases/tag/v0.2.0) · [新站安装](#第一次搭建) · [旧站升级与备份](docs/baota.md#已有站点和开发者)
+
+## v0.2.0 更新
+
+以下五张截图均来自 RustIDC 实际界面，账户与资源使用演示数据。
+
+**从商品分类找到自己的服务器。** 控制台「订购产品」和「我的产品」沿用同一套分类。商品下架后，名下还有实例的用户仍能从原分类进入，也可以打开「全部资源」查找。
+
+![我的产品按商品分类显示已有资源](docs/screenshots/v020-resources.png)
+
+**按需要开放 API 权限。** 打开「API 管理」，只查询订单和实例时保留默认只读权限。需要远程重启或余额消费时，再单独授权。新签发的密钥可用邮箱验证码再次查看。
+
+![在 API 管理中点击「查看密钥」后弹出的邮箱验证窗口](docs/screenshots/v020-api.png)
+
+> 旧密钥仍可调用，原文无法恢复。如需回显，请主动轮换一次。每个账户同时只有一枚有效密钥，轮换后旧密钥立即失效，请同步更新所有调用方。
+
+**查看实名认证结果。** 个人认证通过后可查看脱敏资料。历史记录未保存的预览无法补显。企业资料由站方人工审核。
+
+![实名认证页面](docs/screenshots/v020-identity.png)
+
+**检查登录设备。** 打开「账户设置」查看在线设备，发现陌生会话时可将对应设备下线。这里也可以更换头像、修改密码。
+
+![账户设置页面](docs/screenshots/v020-account.png)
+
+**续费前先看图解。** 在帮助中心打开「查看到期时间与续费订单」，点击「查看全部资源」直达「我的产品 → 全部资源」（`/console/#/all`），按名称、IP 或 ID 找到实例，核对续费前后的到期时间。
+
+开发者可直接访问站点的公开 API 文档 `/docs/api/`，对照 cURL 调用示例和 JSON 返回示例调试接口。
+
+![帮助中心的图文续费教程](docs/screenshots/v020-guides.png)
+
+**旧站升级前**请备份数据库和站点配置。使用管理器注入的数据库环境变量启动时，程序会将数据库从 010 迁移至 019。首次生成的 `developer.key` 也要安全备份，丢失会导致服务无法重启。[查看备份与恢复步骤](docs/baota.md#已有站点和开发者)
+
+运营后台增加了企业实名审核、退款管理、支付异常处理和营收报表。站长还可以在推广中心管理优惠券，按岗位分配后台权限。[营业前检查第三方配置](docs/baota.md#准备对外营业)
+
 ## 先准备一台服务器
 
 **已有服务器？** 装好宝塔面板后，直接[检查宝塔环境](#先准备好宝塔环境)。
@@ -25,22 +59,22 @@
 - **服务器**选 Linux x86_64（AMD64），使用 systemd。宝塔 Linux 面板 **13.x** 主账号，菜单按 13.0.0 编写。当前安装包不支持 ARM 或 Windows 服务器。
 - **软件商店**启动 Nginx（验证版本 1.24.0）和同机 MySQL。新站建议 **MySQL 8.4**，也支持 8.0 和 5.7.43 及之后的 5.7 版本。使用默认端口 3306、InnoDB，插件自动创建 utf8mb4 数据库。不要对公网开放 3306。
 - **网站**准备一个已解析到本机、尚未建站的域名，放行网站的 80 和 443 端口。网站文件和数据库所在磁盘各建议留 21 GiB 以上可用空间，并保留超过 10% 的空间和 inode。
-- **运行发布包**不需要安装 Rust、Cargo、Node.js、PHP 或 Redis。只有从源码构建才用到 Rust 1.98.1 和 Node.js 22.23.3（本次构建版本）。
+- **运行发布包**不需要安装 Rust、Cargo、Node.js、PHP 或 Redis。只有从源码构建才用到 Rust 1.98.1 和 Node.js 22.23.3（参考版本）。
 
-实测空库首启和重启通过的版本是 **MySQL 8.4.13、8.0.46 和 5.7.43**。一键安装不支持 MariaDB、PostgreSQL、SQLite、远程库及其他 MySQL 系列。[查看环境、版本和域名配置图解](docs/baota.md#先看服务器能不能装)
+v0.1.0 实测空库首启和重启通过的版本是 **MySQL 8.4.13、8.0.46 和 5.7.43**。一键安装不支持 MariaDB、PostgreSQL、SQLite、远程库及其他 MySQL 系列。[查看环境、版本和域名配置图解](docs/baota.md#先看服务器能不能装)
 
 ## 第一次搭建
 
-**方法一　让 Codex 或 Claude Code 全自动安装。** 助手所在的电脑需要 Python 3.10+，面板需要可信的 HTTPS 地址。 [按图复制安装提示词](docs/baota.md#全自动安装)，在宝塔开启 API，把助手的出口 IP 加到白名单。通过安全输入提供密钥后，[宝塔 API Skill](https://github.com/touensan/baota-api-skill) 会复用兼容的 [Rust 站点管理器](https://github.com/touensan/baiyun-bt-rustsite)，首次使用时自动安装。网站包独立下载，建库、创建管理员和配置 HTTPS 全程自动完成。
+**方法一　让 Codex 或 Claude Code 全自动安装。** 助手所在的电脑需要 Python 3.10+，面板需要可信的 HTTPS 地址。 [按图复制安装提示词](docs/baota.md#全自动安装)，在宝塔开启 API，把助手的出口 IP 加到白名单。通过安全输入提供密钥后，[宝塔 API Skill](https://github.com/touensan/baota-api-skill)（3.x）会复用兼容的 [Rust 站点管理器](https://github.com/touensan/baiyun-bt-rustsite)，首次使用时自动安装。网站包独立下载，建库、创建管理员和配置 HTTPS 全程自动完成。
 
 **方法二　自己在宝塔里点几下。** 无需开 API，也不用预先建站、建库或填写运行变量。
 
-1. **管理器只装一次。** 已有 3.0.0 或兼容新版就跳过。首次使用时下载 [rustsite.zip](https://github.com/touensan/baiyun-bt-rustsite/releases/latest/download/rustsite.zip)，在「软件商店 → 第三方应用 → 导入插件」上传它。
-2. 下载 **[RustIDC 0.1.0 快捷安装包](https://github.com/touensan/RustIDC/releases/download/v0.1.0/rustidc-0.1.0-rustsite-linux-x86_64.zip)**。打开「Rust 站点管理 → 设置 → 快捷安装」，直接选择这个网站 ZIP。
+1. **管理器只装一次。** 已有兼容的 3.x 管理器就跳过。首次使用时下载 [rustsite.zip](https://github.com/touensan/baiyun-bt-rustsite/releases/latest/download/rustsite.zip)，在「软件商店 → 第三方应用 → 导入插件」上传它。
+2. 下载 **[RustIDC 0.2.0 快捷安装包](https://github.com/touensan/RustIDC/releases/download/v0.2.0/rustidc-0.2.0-rustsite-linux-x86_64.zip)**。打开「Rust 站点管理 → 设置 → 快捷安装」，直接选择这个网站 ZIP。
 3. 保留「自动创建数据库和账号」，只填 **域名、邮箱、登录密码**。勾选授权，点「安装并开启 HTTPS」。
-4. 点「打开运营后台」，登录后进入「系统 → 站点设置」，换成自己的站名和图标。
+4. 点「打开运营后台」，登录后打开「系统 → 站点标识」，换成自己的站名和图标。
 
-如果中国大陆的服务器从 GitHub 下载缓慢或连接不稳定，可在电脑上通过夸克网盘下载[管理器](https://pan.quark.cn/s/d9a378e2fe28)和[文件名含 rustsite 的应用包](https://pan.quark.cn/s/4c81976edb90)，再按上面的步骤手动上传两个 ZIP，无需解压。
+如果中国大陆的服务器从 GitHub 下载缓慢或连接不稳定，可在电脑上通过夸克网盘下载[管理器](https://pan.quark.cn/s/d9a378e2fe28)和[文件名含 rustsite 的应用包](https://pan.quark.cn/s/4c81976edb90)。网盘文件可能仍是旧版。请先核对版本和 [v0.2.0 快捷包 SHA-256](https://github.com/touensan/RustIDC/releases/download/v0.2.0/rustidc-0.2.0-rustsite-linux-x86_64.zip.sha256)，确认一致后再上传，无需解压。
 
 [一步一步看图安装](docs/baota.md#手动安装) · [手机安装表单](docs/screenshots/form-mobile.png) · [证书失败怎么重试](docs/baota.md#卡在哪一步) · [查看界面](#界面预览)
 
@@ -55,7 +89,7 @@
 
 ## 雨云服务器从选配到管理
 
-下面展示的是**搭好 RustIDC 后，客户在你的网站里买服务器**的流程。为自己搭站请看前面的[准备服务器](#先准备一台服务器)。
+以下沿用早期版本截图，展示的是**搭好 RustIDC 后，客户在你的网站里买服务器**的流程。为自己搭站请看前面的[准备服务器](#先准备一台服务器)。
 
 以雨云香港二区的 **2 核 4 GB** 云服务器为例，客户选择 Debian 12、40 GB 云 SSD 和独立 IPv4，给服务器取名 `web-hk-01`。加入购物车后，仍可修改配置、调整数量，再确认金额。
 
@@ -70,7 +104,7 @@
 | --- | --- |
 | ![购物车中的香港二区云服务器](docs/screenshots/rain-cart-desktop.png) | ![用户的云服务器列表](docs/screenshots/rain-list-desktop.png) |
 
-**开通后，客户在哪里管理？** 登录用户控制台，打开「我的产品 → 云服务器」，在[服务器列表](docs/screenshots/rain-list-desktop.png)找到 `web-hk-01`，点击「管理」。
+**开通后，客户在哪里管理？** 登录用户控制台，打开「我的产品 → 全部资源」，在[服务器列表](docs/screenshots/rain-list-desktop.png)找到 `web-hk-01`，点击「管理」。
 
 ![用户管理已开通的云服务器，查看公网 IP、系统镜像、到期时间和电源控制](docs/screenshots/rain-server-desktop.png)
 
@@ -112,7 +146,7 @@
 
 ## 界面预览
 
-以下截图使用示例数据，不包含生产账户。点击图片查看原图。
+以下为早期版本截图，使用示例数据，不包含生产账户。点击图片查看原图。
 
 | 官网 | 用户控制台 | 运营后台 |
 | --- | --- | --- |
@@ -125,19 +159,26 @@
 
 - **在哪编译**　自己的电脑、现有服务器、其他开发环境都可以。电脑上可以使用匹配服务器的 Linux x86_64 环境。成品包可以从电脑直接上传，宝塔无需连接开发电脑。
 - **需要多少资源**　首次编译可按 **4 核、8 GB 内存、30 GiB 可用磁盘**规划，建议先用 2 个并行任务。这是开发时的估算，实际峰值取决于依赖和并行数。若服务器还在运行 MySQL 或其他网站，先看剩余内存和空间，吃紧时在电脑上编译，或把 `-j 2` 改成 `-j 1`。[如何判断机器是否合适](https://github.com/touensan/baiyun-bt-rustsite/blob/main/BUILD.md#怎样判断机器够不够用)
-- **用哪些工具**　发布版使用 Rust 1.98.1、Node.js 22.23.3、Python 3 和 C 工具链。保留完整目录结构，后端会嵌入默认图标。下面在与服务器兼容的 Linux x86_64 环境中，从仓库根目录执行。
+- **用哪些工具**　示例使用 Rust 1.98.1、Node.js 22.23.3、Python 3 和 C 工具链。即使只运行后端的 `cargo build` 或 `cargo test`，也要保留与 `backend` 同级的 `console` 目录中的 [默认标识文件](console/src/branding/logo.svg)。后端在编译时直接嵌入 `console/src/branding/logo.svg`。下面在与服务器兼容的 Linux x86_64 环境中，从仓库根目录执行。
 
 ```sh
 (cd console && npm ci && npm run build)
 (cd backend && cargo test --locked --release -j 2 && cargo build --locked --release -j 2)
-python3 deploy/package.py backend/target/release/rustidc console/dist rustidc-0.1.0-rustsite-linux-x86_64.zip
+python3 deploy/package.py backend/target/release/rustidc console/dist rustidc-0.2.0-rustsite-linux-x86_64.zip
 ```
 
 本命令使用[安装清单](deploy/rustsite.json)生成独立网站包，不含管理器。升级时同步清单和发布文件名中的应用版本。[快捷安装规范](https://github.com/touensan/baiyun-bt-rustsite/blob/main/QUICKSTART.md)
 
 以上示例使用本机默认 Rust 目标。官方成品包采用 x86_64 Linux musl。自己编译时请核对 CPU 架构、系统库和启动结果，Windows 的 `.exe` 或 macOS 原生程序无法直接运行在 Linux 服务器上。
 
-回到宝塔「Rust 站点管理 → 快捷安装」上传生成的 ZIP，已有快捷安装站点用「运行概况 → 更新应用」导入更高版本。程序从工作目录读取 `public`，监听本机回环地址，端口由管理器提供。[手动配置参考](docs/baota.md#已有站点和开发者)。不要启用内部测试特性或提交实际配置。
+回到宝塔「Rust 站点管理 → 快捷安装」上传生成的 ZIP，已有快捷安装站点按[升级指南](docs/baota.md#已有站点和开发者)备份并更新应用。程序从工作目录读取 `public`，监听本机回环地址，端口由管理器提供。[手动配置参考](docs/baota.md#已有站点和开发者)。不要启用内部测试特性或提交实际配置。
+
+### 数据库迁移与启动
+
+- **使用数据库环境变量**（含宝塔快捷安装）时，设置 `RUSTIDC_DB_NAME`、`RUSTIDC_DB_USER`、`RUSTIDC_DB_PASSWORD` 和 `RUSTIDC_ORIGIN`。`./rustidc serve`（等同于 `./rustidc`）会先执行待处理的数据库迁移，仅在用户表为空时使用初始管理员配置创建账号。无需另跑迁移。
+- **使用连接文件**时，不设置 `RUSTIDC_DB_NAME`。先运行 `./rustidc migrate`，再运行 `./rustidc serve`。两个命令分别读取[配置目录](docs/baota.md#保管配置和密钥)中的 `migrate.url` 和 `db.url`，应指向同一数据库。此时 `serve` 不自动迁移或创建管理员，新站空库迁移后需先配置初始管理员并运行 `./rustidc init-admin`。
+
+两种方式下，单独运行 `./rustidc migrate` 都只执行数据库迁移，完成后退出。它不会启动网站、创建管理员或生成 `developer.key`。
 
 ## 许可
 

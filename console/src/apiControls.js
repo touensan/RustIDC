@@ -18,6 +18,8 @@ export function bindReference(root,publicPage=false){
     if(op){
       if(e.metaKey||e.ctrlKey||e.shiftKey)return
       e.preventDefault()
+      // Preserve the viewport when switching from a long POST example to a short GET.
+      if(publicPage)document.body.style.minHeight=scrollY?Math.ceil(scrollY+innerHeight)+'px':''
       choose(op.dataset.op)
       if(publicPage)history.replaceState(null,'','#'+op.dataset.op)
       return
@@ -39,6 +41,11 @@ export function bindReference(root,publicPage=false){
     }
     setTimeout(()=>{label.textContent='复制'},1800)
   }
+  const onHash=()=>choose(location.hash.slice(1))
+  if(publicPage)window.addEventListener('hashchange',onHash)
   root.addEventListener('click',click)
-  return ()=>root.removeEventListener('click',click)
+  return ()=>{
+    root.removeEventListener('click',click)
+    if(publicPage)window.removeEventListener('hashchange',onHash)
+  }
 }

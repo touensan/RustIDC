@@ -1,21 +1,26 @@
 <script setup>
+import SectionTabs from '../SectionTabs.vue'
 import Pager from '../Pager.vue'
 import { computed, inject, ref, watch } from 'vue'
 
 import { time } from '../model'
 import { options,types } from './desk'
-const {props,desk,busy,write,go}=inject('services')
+const {props,desk,busy,write,go,canRead,privateRows,privateError,loadingInbox}=inject('services')
 const staff=props.staff, inbox=props.page==='messages'
+const tab=ref(0)
+const personal=computed(()=>canRead.value && tab.value===1)
+const privateCount=computed(()=>desk.value.unreadMessages||0)
 const q=ref(''),filter=ref(''),onlyUnread=ref(false),page=ref(1),size=ref(10)
 const kind=ref(staff&&Object.hasOwn(types,props.initial)?props.initial:staff?'news':'knowledge')
 const draft=ref(null),opened=ref(null),sample=ref(false)
-const source=computed(()=>inbox?props.db.notices:desk.value.items.filter(i=>i.kind===kind.value))
+const source=computed(()=>personal.value?privateRows.value:inbox?props.db.notices:desk.value.items.filter(i=>i.kind===kind.value))
 const categories=computed(()=>options([...new Set(source.value.map(i=>inbox?i.type:i.category))]))
 const rows=computed(()=>source.value.filter(i=>(!onlyUnread.value||!i.read)&&(!filter.value||filter.value===(inbox?i.type:i.category))&&
  [i.subject,i.title,i.body,i.content,i.category,i.status].join(' ').toLowerCase().includes(q.value.trim().toLowerCase())))
 const visible=computed(()=>rows.value.slice((page.value-1)*size.value,page.value*size.value))
 const unread=computed(()=>source.value.filter(i=>!i.read))
 const valid=computed(()=>['title','category','content'].every(k=>draft.value?.[k].trim())&&draft.value?.content.length<=(kind.value==='quick'?3000:4000))
+watch(tab,()=>{filter.value=q.value='';onlyUnread.value=false;page.value=1;opened.value=null})
 watch(kind,()=>{filter.value=q.value=''})
 watch([filter,q,onlyUnread,kind],()=>page.value=1)
 watch(rows,list=>page.value=Math.min(page.value,Math.ceil(list.length/size.value)||1))
@@ -27,6 +32,12 @@ async function save(status){
   if(valid.value&&await write('content',{...draft.value,status},'内容已保存'))draft.value=null
 }
 function mark(ids){return write('messages/read',{ids},'')}
+async function markPrivate(row){
+  const result=await write('messages/read',row?{id:row.id}:{all:true},'')
+  if(!result)return
+  desk.value.unreadMessages=result.unread
+  for(const item of privateRows.value)if(!row||item.id===row.id)item.read=true
+}
 async function read(row){
   opened.value=row
   if(!row.read)await mark([row.id])
@@ -38,6 +49,7 @@ async function all(){
 </script>
 <template>
   <article class="panel">
+    <SectionTabs v-if="canRead" v-model="tab" :items="['公告与提醒','站内私信'+(privateCount?'（'+privateCount+'）':'')]"/>
     <div class="desk-bar desk-tabs" v-if="staff">
       <button v-for="(label,k) in types" :key="k" :class="{chosen:kind===k}" @click="kind=k">{{label}}</button>
       <div class="grow"/><t-button @click="edit()"><template #icon><Glyph n="Add"/></template>新建{{types[kind]}}</t-button>
@@ -46,12 +58,15 @@ async function all(){
     <p v-if="staff&&!desk.plugins[kind].enabled" class="desk-hint">插件已停用，内容暂不展示。<button class="link" @click="go('plugins')">前往插件中心</button></p>
     <div class="desk-bar">
       <t-input class="desk-search" v-model="q" clearable :placeholder="inbox?'搜索消息':staff?'搜索标题或正文':'搜索问题或解决方法'"><template #prefix-icon><Glyph n="Search"/></template></t-input>
-      <t-select style="width:146px" v-model="filter" clearable :options="categories" placeholder="全部分类"/>
-      <t-checkbox v-if="inbox" v-model="onlyUnread">仅未读（{{unread.length}}）</t-checkbox>
+      <t-select v-if="!personal" style="width:146px" v-model="filter" clearable :options="categories" placeholder="全部分类"/>
+      <t-checkbox v-if="inbox" v-model="onlyUnread">仅未读（{{personal?privateCount:unread.length}}）</t-checkbox>
       <span class="quiet">共 {{rows.length}} 条{{inbox&&source.length===500?' · 仅展示最近 500 条':''}}</span><div class="grow"/>
-      <button class="link" v-if="inbox" :disabled="busy||!unread.length" @click="all">全部标为已读</button>
+      <button v-if="personal" class="link" :disabled="busy || loadingInbox || !privateCount" @click="markPrivate()">全部已读</button>
+      <button class="link" v-else-if="inbox" :disabled="busy||!unread.length" @click="all">全部标为已读</button>
     </div>
-    <Pager v-model:page="page" v-model:size="size" :total="rows.length">
+    <p v-if="personal && privateError" class="desk-hint" role="alert">{{privateError}}</p>
+    <p v-else-if="personal && loadingInbox && !privateRows.length" class="desk-hint">正在读取私信…</p>
+    <Pager v-else v-model:page="page" v-model:size="size" :total="rows.length">
       <div v-if="!visible.length" class="empty"><Glyph :n="inbox?'Notification':'Folder'"/>{{filter||q||onlyUnread?'没有匹配的记录':inbox?'暂无站内消息':'暂无内容'}}</div>
       <div v-else-if="staff" class="tableWrap">
         <table class="ops-table desk-table">
@@ -64,6 +79,18 @@ async function all(){
           </tr></tbody>
         </table>
       </div>
+      <template v-else-if="personal">
+        <article class="privateMessage" v-for="m in visible" :key="m.id">
+          <div class="messageMeta">
+            <span>{{m.category}}</span><b v-if="!m.read">未读</b>
+            <time>{{time(m.time)}}</time>
+            <button v-if="!m.read" class="link" :disabled="busy" @click="markPrivate(m)">标为已读</button>
+          </div>
+          <h3 translate="no">{{m.subject}}</h3>
+          <p class="desk-body" translate="no">{{m.body}}</p>
+        </article>
+        <p v-if="source.length===200" class="desk-hint">仅展示最近 200 条私信</p>
+      </template>
       <template v-else-if="inbox">
         <button v-for="m in visible" :key="m.id" :class="['inbox-line',{fresh:!m.read}]" @click="read(m)">
           <span>{{m.type}}</span><div><b translate="no">{{m.subject}}</b><small>{{m.body}}</small></div><time>{{time(m.time)}}</time><Glyph n="ChevronRight"/>
@@ -109,6 +136,10 @@ async function all(){
   </t-dialog>
 </template>
 <style scoped>
+.privateMessage{border-top:1px solid var(--edge);padding:16px 0;overflow-wrap:anywhere}
+.privateMessage h3{margin:10px 0 5px;font-size:15px}
+.privateMessage p{white-space:pre-wrap;margin:0}
+.privateMessage b{font-size:12px;border-radius:5px;padding:2px 6px;background:var(--soft);color:var(--choice-accent)}
 .messageTitle{margin:0;padding-right:14px;color:var(--ink);font-size:18px;font-weight:600;line-height:1.5;overflow-wrap:anywhere}
 .messageReader{color:var(--ink);overflow-wrap:anywhere}
 .messageMeta{display:flex;align-items:center;gap:4px 12px;flex-wrap:wrap;font-size:13px;color:var(--sub)}

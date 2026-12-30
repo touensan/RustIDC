@@ -61,7 +61,7 @@ function accent(row){
   --tone:var(--choice-accent);padding:15px 14px;font-size:14px;min-width:0;font-variant-numeric:tabular-nums
 }
 .orderTile+.orderTile{border-top:1px solid var(--edge)}
-.orderTile[data-state=pending]{--tone:var(--warning)}
+.orderTile[data-state=pending]{--tone:var(--sub)}
 .orderTile[data-state=paid]{--tone:#08795f}
 :global([theme-mode=dark] .orderTile[data-state=paid]){--tone:#6bdbc0}
 .orderTile[data-state=closed]{--tone:var(--sub)}

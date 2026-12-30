@@ -555,6 +555,8 @@ pub async fn summary(s: &App) -> Result<V> {
         c = json!({})
     }
     c["configured"] = json!(secret("rainyun.key").is_some());
+    c["upstreamMinRateBps"] = json!(pricing::supplier_upstream_min_rate_bps(&s.db,MERCHANT).await?);
+    c["lossConsent"] = pricing::supplier_consent(&s.db,MERCHANT).await?;
     Ok(c)
 }
 pub async fn test() -> Result<V> {
@@ -984,15 +986,17 @@ mod tests {
 }
 
 pub async fn profiles(s: &App) -> Result<V> {
-    let current = setting(&s.db, "supplier.profiles").await?;
-    Ok(if current.is_null() {
-        json!({})
-    } else {
-        current
-    })
+    let mut current = setting(&s.db, "supplier.profiles").await?;
+    if current.is_null() { current = json!({}); }
+    for key in ["primary", MERCHANT] {
+        let rate = pricing::profile_rate(&current[key])?;
+        current[key]["upstreamMinRateBps"] = json!(rate);
+        current[key]["lossConsent"] = pricing::supplier_consent(&s.db,key).await?;
+    }
+    Ok(current)
 }
 pub async fn allow(s: &App, key: &str) -> Result<()> {
-    if profiles(s).await?[key]["paused"] == true {
+    if setting(&s.db,"supplier.profiles").await?[key]["paused"] == true {
         return Err(bad("此供应商暂停同步和导入，请先在供应商管理中恢复"));
     }
     Ok(())
@@ -1008,7 +1012,9 @@ pub async fn update(s: &App, uid: &str, v: &V) -> Result<V> {
         return Err(bad("备注最多 120 个字"));
     }
     let paused = v["paused"].as_bool().ok_or_else(conflict)?;
+    let merchant = if key == MERCHANT { MERCHANT } else { s.merchant.as_str() };
     let mut t = s.db.begin().await?;
+    let agent = pricing::floor_tx(&mut t).await?;
     let mut data = scalar::<_, String>(
         "SELECT body FROM config_store WHERE item='supplier.profiles' FOR UPDATE",
     )
@@ -1020,7 +1026,17 @@ pub async fn update(s: &App, uid: &str, v: &V) -> Result<V> {
     if num(&data[key], "version") != num(v, "version") {
         return Err(conflict());
     }
-    data[key] = json!({"name":name,"note":note,"paused":paused,"version":num(v,"version")+1});
+    let rate = match v.get("upstreamMinRateBps") {
+        Some(n) => pricing::checked_rate(n)?,
+        None => pricing::profile_rate(&data[key])?,
+    };
+    let eval = pricing::evaluate_supplier_loss(&mut t,s,key,rate,Some(agent)).await?;
+    pricing::enforce_loss_consent(&mut t,uid,"supplier",key,merchant,&eval,&v["lossConsent"]).await?;
+    data[key]["name"] = json!(name);
+    data[key]["note"] = json!(note);
+    data[key]["paused"] = json!(paused);
+    data[key]["upstreamMinRateBps"] = json!(rate);
+    data[key]["version"] = json!(num(v,"version")+1);
     save(&mut t, "supplier.profiles", &data).await?;
     audit(
         &mut t,
@@ -1035,7 +1051,8 @@ pub async fn update(s: &App, uid: &str, v: &V) -> Result<V> {
     )
     .await?;
     t.commit().await?;
-    Ok(json!({"message":"供应商设置已更新"}))
+    data[key]["lossConsent"] = pricing::supplier_consent(&s.db,key).await?;
+    Ok(json!({"message":"供应商设置已更新","profile":data[key],"lossEvaluation":eval}))
 }
 
 // Separate descriptive data from commissioned prices and the order's offer version.
@@ -1165,4 +1182,175 @@ async fn bind_fresh_key(kind:&str,remote:i64,public:&str)->Result<()>{
         .json(&json!({"products":[{"type":kind,"id":remote}]})).send().await.map_err(|_|upstream())?.error_for_status().map_err(|_|upstream())?.json().await.map_err(|_|upstream())?;
     if result["code"]!=200{return Err(bad("公钥绑定未获确认，原密钥未撤销"));}
     Ok(())
+}
+
+pub(crate) fn renewable(old: &V, line: &V) -> bool {
+    old["merchant"] == MERCHANT && old["pid"] == line["_pid"]
+        && old["offerId"] == line["offerId"] && old["options"] == line["options"]
+        && old["externalId"] == line["externalId"]
+        && st(old,"externalId").parse::<i64>().is_ok_and(|n| n > 0)
+        && num(old,"expires") > 0 && old["policy"]["renew"] != false
+        && list(&old["capabilities"]).iter().any(|c| c == "renew")
+        && !matches!(st(old,"_lifecycle"), "terminated" | "cancelled")
+        && old["state"] != "terminated" && old["active"] != false
+        && !matches!(st(old,"status"), "已回收" | "已退订" | "已删除" | "已终止")
+}
+
+// Use the issued catalogue tariff. No create request or upstream mutation is
+// necessary for manual renewal, including when credentials are unavailable.
+fn renewal_tariff(o: &V, code: &str) -> Result<(i64,i64,i64)> {
+    let months = list(&periods(o)).iter().find(|p| p["code"] == code)
+        .map(|p| num(p,"months")).filter(|m| (1..=12).contains(m)).ok_or_else(conflict)?;
+    let rates = list(&o["periods"]);
+    let exact = rates.iter().find(|p| p["code"] == code);
+    let monthly = rates.iter().find(|p| p["code"] == "monthly")
+        .map_or_else(|| num(o,"cost"), |p| num(p,"price"));
+    let cost = match exact {
+        Some(p) => num(p,"price"),
+        None => monthly.checked_mul(months).ok_or_else(conflict)?,
+    };
+    if !(1..=1_000_000_000).contains(&cost) { return Err(conflict()); }
+    let price = match st(o,"renewMode") {
+        "" | "retail" => cost,
+        _ => market::rate(o,cost,true)?,
+    };
+    Ok((months,cost,price))
+}
+
+pub(crate) async fn renewal_price(s: &App, o: &V, old: &V, v: &V, a: &mut V) -> Result<plugins::UnitPrice> {
+    if !renewable(old,a) || o["stale"] != false || o["metered"] == true || o["unavailable"] == true
+        || !matches!(st(o,"family"), "rcs" | "rbm" | "rgs" | "ros")
+        || (v.get("version").is_some() && v["version"] != o["version"])
+        || v.get("trafficPackGB").is_some()
+        || v.get("dataDisks").is_some_and(|d| !d.as_array().is_some_and(Vec::is_empty)) {
+        return Err(conflict());
+    }
+    let (months,cost,price) = renewal_tariff(o,st(a,"period"))?;
+    let mut disk = 0;
+    if !list(&old["dataDisks"]).is_empty() {
+        let facts = setting(&s.db,"rain.facts").await?;
+        let (summary,monthly) = planned_disks(&old["dataDisks"],&facts[st(o,"pid")]["dataDiskRates"],1)?;
+        disk = monthly.checked_mul(months).filter(|n| *n <= 1_000_000_000).ok_or_else(conflict)?;
+        a["dataDisks"] = old["dataDisks"].clone();
+        a["dataDiskAmount"] = json!(disk);
+        a["dataDiskSummary"] = json!(summary);
+    }
+    for key in ["family","category","zone"] { a[key] = o[key].clone(); }
+    a["supplier"] = json!(MERCHANT);
+    a["ipCount"] = old["ipCount"].clone();
+    Ok(plugins::UnitPrice {cost:cost+disk, setup:0, recurring:price+disk})
+}
+
+fn syncable(o: &V) -> bool {
+    o["merchant"] == MERCHANT && o["active"] != false && num(o,"expires") > now()
+        && matches!(st(o,"status"),"已激活" | "运行中" | "已关机")
+        && matches!(st(o,"_lifecycle"),"" | "active")
+        && !matches!(st(o,"state"),"terminated" | "cancelled" | "suspended")
+        && st(o,"suspendReason").is_empty()
+}
+
+fn merge_snapshot(o: &mut V, info: &V, remote: i64, plan: i64) -> bool {
+    if !syncable(o) { return false; }
+    let data = &info["Data"];
+    if data["ID"].as_i64().or_else(|| data["id"].as_i64()) != Some(remote)
+        || data["PlanID"].as_i64().or_else(|| data["plan_id"].as_i64())
+            .or_else(|| data["Plan"]["id"].as_i64()) != Some(plan) {
+        return false;
+    }
+    let status = [st(info,"Status"),st(data,"Status"),st(data,"status"),st(data,"PowerStatus")]
+        .into_iter().find(|s| !s.is_empty()).unwrap_or_default().to_ascii_lowercase();
+    match status.as_str() {
+        "running" | "on" | "运行中" => o["status"] = json!("运行中"),
+        "stopped" | "off" | "shutdown" | "已关机" => o["status"] = json!("已关机"),
+        "active" | "已激活" => o["status"] = json!("已激活"),
+        _ => {}
+    }
+    if let Some(ip) = ["MainIP","MainIp","IP","ip","main_ip"].iter()
+        .find_map(|k| st(data,k).parse::<std::net::IpAddr>().ok()) {
+        o["ip"] = json!(ip.to_string());
+    }
+    if let Some(bytes) = data["TrafficBytes"].as_u64().or_else(|| data["traffic_bytes"].as_u64()) {
+        o["trafficBytes"] = json!(bytes);
+    }
+    o["syncedAt"] = json!(now());
+    true
+}
+
+pub async fn sync_instances_batch(s: &App) -> Result<(i64,i64)> {
+    let Some(key) = secret("rainyun.key") else { return Ok((0,0)); };
+    let rows = q("SELECT id,uid,external_id,body FROM instances WHERE pending IS NULL
+        AND external_id REGEXP '^[1-9][0-9]{0,18}$'
+        AND JSON_UNQUOTE(JSON_EXTRACT(body,'$.merchant'))='rainyun'
+        AND JSON_UNQUOTE(JSON_EXTRACT(body,'$.status')) IN ('运行中','已激活','已关机')
+        AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(body,'$._lifecycle')),'') IN ('','active')
+        AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(body,'$.suspendReason')),'')=''
+        AND CAST(JSON_UNQUOTE(JSON_EXTRACT(body,'$.expires')) AS SIGNED)>?
+        ORDER BY COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(body,'$._lastRainSync')) AS UNSIGNED),0),id LIMIT 20").bind(now()).fetch_all(&s.db).await?;
+    if rows.is_empty() { return Ok((0,0)); }
+    allow(s,MERCHANT).await?;
+    let (mut processed,mut failed) = (0,0);
+    for r in rows {
+        let before: String = r.get("body");
+        let external: &str = r.get("external_id");
+        let mut o = parse(before.clone())?;
+        // Rotate even invalid bindings and failed GETs. Never replace a concurrent edit.
+        o["_lastRainSync"] = json!(now());
+        let attempted = o.to_string();
+        let claimed = q("UPDATE instances SET body=? WHERE id=? AND uid=? AND external_id=?
+            AND pending IS NULL AND BINARY body=?")
+            .bind(&attempted).bind(r.get::<&str,_>("id")).bind(r.get::<&str,_>("uid"))
+            .bind(external).bind(before).execute(&s.db).await?;
+        if claimed.rows_affected() != 1 { continue; }
+        if !syncable(&o) || o["externalId"] != external { continue; }
+        let mut parts = st(&o,"pid").split('.');
+        let (Some("ry"),Some(kind @ ("rcs"|"rbm"|"rgs"|"ros")),Some(pid),None) =
+            (parts.next(),parts.next(),parts.next(),parts.next()) else { continue; };
+        let (Ok(remote),Ok(plan)) = (external.parse::<i64>(),pid.parse::<i64>()) else { continue; };
+        if remote <= 0 || plan <= 0 { continue; }
+        let result = {
+            let _slot = s.remote_slots.acquire().await?;
+            fetch(&format!("{kind}/{remote}/"),&V::Null,Some(&key)).await
+        };
+        if !result.is_ok_and(|info| merge_snapshot(&mut o,&info,remote,plan)) {
+            failed += 1;
+            continue;
+        }
+        // A suspension, transfer, refund or pending renewal during the GET wins.
+        let changed = q("UPDATE instances SET body=?,updated=? WHERE id=? AND uid=? AND external_id=?
+            AND pending IS NULL AND BINARY body=?")
+            .bind(o.to_string()).bind(now()).bind(r.get::<&str,_>("id")).bind(r.get::<&str,_>("uid"))
+            .bind(external).bind(attempted).execute(&s.db).await?;
+        if changed.rows_affected() == 1 { processed += 1; } else { failed += 1; }
+    }
+    Ok((processed,failed))
+}
+
+#[cfg(test)]
+mod renewal_tests {
+    use super::*;
+    #[test]
+    fn renewal_uses_catalogue_period_and_renewal_rate() {
+        let o = json!({"family":"rcs","periods":[{"code":"monthly","price":100},
+            {"code":"quarterly","price":280}],"renewMode":"markup","renewValue":1000});
+        assert_eq!(renewal_tariff(&o,"quarterly").unwrap(),(3,280,308));
+        assert_eq!(renewal_tariff(&o,"annually").unwrap(),(12,1200,1320));
+        assert!(renewal_tariff(&o,"once").is_err());
+    }
+    #[test]
+    fn sync_never_overwrites_violation_or_termination() {
+        let mut o = json!({"merchant":"rainyun","expires":now()+60000,"status":"已激活"});
+        let info = json!({"Data":{"ID":7,"PlanID":3,"Status":"running","MainIP":"192.0.2.1","TrafficBytes":123}});
+        assert!(!merge_snapshot(&mut o,&info,8,3));
+        assert!(merge_snapshot(&mut o,&info,7,3));
+        assert_eq!(o["trafficBytes"],123);
+        assert_eq!(o["ip"],"192.0.2.1");
+        assert_eq!(o["status"],"运行中");
+        for (key,value) in [("suspendReason","violation"),("_lifecycle","terminated"),("state","terminated")] {
+            let mut blocked = o.clone();
+            blocked[key] = json!(value);
+            let before = blocked.clone();
+            assert!(!merge_snapshot(&mut blocked,&info,7,3));
+            assert_eq!(blocked,before);
+        }
+    }
 }

@@ -1,6 +1,5 @@
 <script setup>
-import {siteName} from './brand.js'
-
+import {siteName as defaultSiteName} from './brand.js'
 import { ref, onMounted } from 'vue'
 import QqMark from './QqMark.vue'
 import { api } from './api'
@@ -11,7 +10,7 @@ async function load(){
   try {
     qq.value=(await api('/auth/state')).qq
     if (props.result==='linked' && qq.value?.linked) toast('QQ 已绑定，下次可以快捷登录')
-    if (props.result==='conflict') error.value='该 QQ 或 ' + siteName + ' 账户已有绑定，请先解除原绑定。'
+    if (props.result==='conflict') error.value='该 QQ 或 ' + defaultSiteName + ' 账户已有绑定，请先解除原绑定。'
     if (props.result==='failed') error.value='未完成 QQ 授权，账户绑定未更改。'
     if (props.result && location.hash.startsWith('#/account/settings/')) history.replaceState(history.state,'','#/account/settings')
   }catch(e){error.value=e.message}
@@ -42,7 +41,7 @@ async function change(){
     <p v-if="error" class="soon" role="alert">{{error}}</p>
     <form v-if="open" @submit.prevent="change">
       <p>解绑后请使用邮箱和密码登录，其他设备将退出。</p>
-      <t-input v-model="password" type="password" autocomplete="current-password" :aria-label="siteName + ' 账户密码'"  :placeholder="'请输入 ' + siteName + ' 账户密码'" />
+      <t-input v-model="password" type="password" autocomplete="current-password" :aria-label="defaultSiteName + ' 账户密码'" :placeholder="'请输入 ' + defaultSiteName + ' 账户密码'"/>
       <div class="row">
         <t-button type="submit" :disabled="!password" :loading="busy">确认解绑</t-button>
         <t-button theme="default" variant="outline" :disabled="busy" @click="password='';open=false;error=''">取消</t-button>

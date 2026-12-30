@@ -12,7 +12,7 @@ defineProps({type:String})
       <path d="M30 21c0 2.4-1.2 4.2-3.1 5.6l.8 3.2-3.7-2C12 30 9 15 21.8 14 26 13.7 30 16.8 30 21Z" fill="#14b967"/>
       <g fill="white"><circle cx="9.5" cy="12" r="1.45"/><circle cx="18" cy="12" r="1.45"/><circle cx="19" cy="20" r="1.2"/><circle cx="25" cy="20" r="1.2"/></g>
     </g>
-    <g v-else stroke="#b87725" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round">
+    <g v-else stroke="var(--mint-link)" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round">
       <path d="m3 11 13-7 13 7H3Zm1 16h24M7 15v8m6-8v8m6-8v8m6-8v8"/>
     </g>
   </svg>

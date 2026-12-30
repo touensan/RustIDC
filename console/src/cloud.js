@@ -1,5 +1,5 @@
-import {siteName} from './brand.js'
-import { inject, reactive, provide, onMounted, onUnmounted } from 'vue'
+import {siteName as defaultSiteName} from './brand.js'
+import { inject, reactive, provide, watch, onMounted, onUnmounted } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { expiring, titles, icons } from './model'
 export const useCloud = () => inject('cloud')
@@ -13,7 +13,14 @@ export async function copy(value) {
     window.prompt('请复制以下内容', value)
   }
 }
-export function install(gateway) {
+export function install(gateway, session=()=>null) {
+  function syncAvatar(db) {
+    db.avatar ||= db.user?.avatar || c.db?.avatar || session()?.avatar
+    return db
+  }
+  watch(()=>session()?.avatar, avatar=>{
+    if(c.db && avatar)c.db.avatar=avatar
+  })
   let revision = 0, polls = 0, timer, disposed = false
   let savedTheme
   try { savedTheme = localStorage.getItem('rustidc-appearance') } catch {}
@@ -36,6 +43,9 @@ export function install(gateway) {
       return this.db.cart.reduce((n, item) => n + item.quantity, 0)
     },
     db: null,
+    get avatarSeed(){
+      return String(this.db.uid || this.db.user?.id || this.db.account || this.db.accountNo || this.db.user)
+    },
     route: [],
     sandbox: gateway.sandbox,
     modal: null,
@@ -85,7 +95,7 @@ export function install(gateway) {
       return this.orderHistory.filter((x) => ['待支付','支付宝待付'].includes(x.status))
     },
     get unread() {
-      return this.db.notices.filter((x) => !x.read).length
+      return this.db.notices.filter((x) => !x.read).length + (this.db.desk?.unreadMessages || 0)
     },
     get activeTickets() {
       return this.db.tickets.filter((x) => x.status !== '已关闭')
@@ -104,6 +114,7 @@ export function install(gateway) {
     },
     icons,
     titles,
+    pricing: gateway.pricing,
     quote: data => gateway.quote(data),
     recovering: false,
     canRenew: r => gateway.sandbox || r.capabilities?.includes('renew') && (r.stockRate ? r.expires>Date.now() : c.db.offers.some(o => o.id === r.offerId && o.periods.length)),
@@ -115,8 +126,7 @@ export function install(gateway) {
     go(path = 'home') {
       c.mobile = false
       c.modal = null
-      if (location.hash === '#/' + path) window.scrollTo(0,0)
-      else location.hash = '/' + path
+      if (location.hash !== '#/' + path) location.hash = '/' + path
     },
     open(kind, values = {}) {
       if(kind==='账户充值'&&!c.db.visitor){
@@ -142,7 +152,7 @@ export function install(gateway) {
       try {
         const db = await gateway.load()
         if (disposed || token !== revision) return
-        c.db = db
+        c.db = syncAvatar(db)
         c.updated = Date.now()
         c.error = ''
         c.recovering = false
@@ -167,7 +177,7 @@ export function install(gateway) {
           c.recovering = true
           return result
         }
-        c.db = snapshot
+        c.db = syncAvatar(snapshot)
         c.updated = Date.now()
         if (message) toast(message)
         return result ?? true
@@ -193,7 +203,7 @@ export function install(gateway) {
   function route() {
     // Older bookmarks used the mixed More catalog for several resource types.
     if (location.hash === '#/more') history.replaceState(null, '', '#/all')
-    c.route = location.hash.replace(/^#\/?/, '').split('/').map((part) => {
+    c.route = location.hash.split('?')[0].replace(/^#\/?/, '').split('/').map((part) => {
       try {
         return decodeURIComponent(part)
       } catch {
@@ -203,7 +213,7 @@ export function install(gateway) {
     c.mobile = false
     c.payment=null
     c.modal = null
-    document.title = (titles[c.page] || '控制台') + ' - ' + siteName
+    document.title = (titles[c.page] || '控制台') + ' - ' + defaultSiteName
     polls = 0
     schedule()
     if (!c.db) window.scrollTo(0, 0)

@@ -1,0 +1,11 @@
+CREATE TABLE IF NOT EXISTS user_avatars (
+  uid VARCHAR(40) PRIMARY KEY,
+  kind VARCHAR(16) NOT NULL,
+  preset_id TINYINT UNSIGNED NOT NULL,
+  qq_number VARCHAR(16) NOT NULL DEFAULT '',
+  custom_mime VARCHAR(32) NOT NULL DEFAULT '',
+  custom_data MEDIUMTEXT,
+  custom_hash VARCHAR(64) NOT NULL DEFAULT '',
+  created BIGINT NOT NULL,
+  updated BIGINT NOT NULL
+) ENGINE=InnoDB;

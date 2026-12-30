@@ -1,9 +1,10 @@
 <script setup>
 import SectionTabs from '../SectionTabs.vue'
+import ChoiceMenu from '../ChoiceMenu.vue'
 import Pager from '../Pager.vue'
 import { computed, inject, ref, reactive, watch, onMounted } from 'vue'
 
-import { api } from '../api'
+import { api, downloadAttachment } from '../api'
 import { time } from '../model'
 import { toast,copy } from '../cloud'
 import { options,sampleThread } from './desk'
@@ -61,8 +62,85 @@ function insert(id){
   }
   replyId.value=''
 }
+const sla=ref({}), agents=ref([]), assigning=ref(false), assignedUid=ref(''), priority=ref('')
+const priorities=['低','普通','高','紧急'].map((label,i)=>({label,id:['low','normal','high','urgent'][i]}))
+const assignees=computed(()=>agents.value.filter(a=>!a.disabled).map(a=>({id:a.uid||a.id,label:a.name||a.username||a.email||a.uid})))
+const meta=computed(()=>sla.value[selected.value])
+const slaLabel=m=>m.breached?'已超时':m.dueSoon?'即将超时':'SLA 正常'
+const owner=t=>sla.value[t.id]?.assignedName||customers.value.get(t.assignee)?.name||t.assignee||'未分配'
+watch(tickets,async (_,old,cleanup)=>{
+  if(!staff||props.preview)return
+  let stale=false
+  cleanup(()=>{stale=true})
+  try{
+    const data=await api('/admin/tickets/sla')
+    if(!stale)sla.value=data.meta||{}
+  }catch{if(!stale)sla.value={}}
+},{immediate:true})
+async function transfer(){
+  assigning.value=!assigning.value
+  if(!assigning.value)return
+  assignedUid.value=meta.value?.assignedUid||current.value.assignee||''
+  priority.value=meta.value?.priority||priorities.find(p=>p.label===current.value.urgency)?.id||'normal'
+  agents.value=[]
+  try{
+    const data=await api('/admin/tickets/assignees')
+    if(Array.isArray(data.assignees))agents.value=data.assignees
+  }catch(e){if(!agents.value.length)toast(e.message,'error')}
+}
+async function assign(){
+  const t=current.value
+  if(!assignees.value.some(a=>a.id===assignedUid.value)||busy.value)return
+  const result=await write('tickets/'+encodeURIComponent(t.id)+'/assign',{assignedUid:assignedUid.value,priority:priority.value,version:t.version},'工单分配已更新')
+  if(result&&selected.value===t.id)assigning.value=false
+}
+const files=ref([]), picker=ref(), internal=ref(false), uploading=ref(false)
+const types=['image/png','image/jpeg','image/webp','application/pdf','text/plain']
+let fileVersion=0
+async function attachments(id){
+  const version=++fileVersion
+  if(!id||props.preview)return
+  try{
+    const data=await api('/tickets/'+encodeURIComponent(id)+'/attachments')
+    if(version===fileVersion&&selected.value===id)files.value=data.attachments||[]
+  }catch(e){if(version===fileVersion&&e.status&&e.status!==404)toast(e.message,'error')}
+}
+watch(selected,()=>{files.value=[];internal.value=assigning.value=false})
+async function upload(event){
+  const file=event.target.files[0], id=selected.value, internalOnly=staff&&internal.value
+  event.target.value=''
+  if(!file||uploading.value||!id||props.preview)return
+  if(!types.includes(file.type)||!file.size||file.size>2*1024*1024)
+    return toast('请选择非空 PNG、JPEG、WEBP、PDF 或 TXT 文件，最大 2 MiB','error')
+  uploading.value=true
+  try{
+    const contentBase64=await new Promise((resolve,reject)=>{
+      const reader=new FileReader()
+      reader.onload=()=>resolve(reader.result.split(',')[1])
+      reader.onerror=()=>reject(Error('文件读取失败'))
+      reader.readAsDataURL(file)
+    })
+    if(id!==selected.value)return
+    await api('/tickets/'+encodeURIComponent(id)+'/attachments',{filename:file.name,mimeType:file.type,contentBase64,internalOnly})
+    if(id===selected.value)await attachments(id)
+  }catch(e){toast(e.message,'error')}
+  finally{uploading.value=false}
+}
+async function download(file){
+  try{
+    const path='/tickets/'+encodeURIComponent(selected.value)+'/attachments/'+encodeURIComponent(file.id)
+    const data=await downloadAttachment(path)
+    const blob=data instanceof Blob?data:new Blob([Uint8Array.from(atob(data.contentBase64),c=>c.charCodeAt(0))],{type:data.mimeType})
+    const link=document.createElement('a')
+    link.href=URL.createObjectURL(blob)
+    link.download=file.filename
+    link.click()
+    setTimeout(()=>URL.revokeObjectURL(link.href),30000)
+  }catch(e){toast(e.message,'error')}
+}
 let sequence=0
 async function read(id){
+  attachments(id)
   const seq=++sequence
   error.value=''
   loading.value=true
@@ -136,7 +214,7 @@ onMounted(()=>{if(!staff&&props.initial&&!creating.value)select(props.initial)})
       <div class="desk-bar">
         <t-input class="desk-search" v-model="q" clearable :placeholder="staff?'搜索主题、工单号或用户':'搜索主题、工单号或资源'"><template #prefix-icon><Glyph n="Search"/></template></t-input>
         <t-select style="width:145px" v-model="dep" clearable placeholder="全部部门" :options="options([...new Set([...cfg.departments,...tickets.map(t=>t.department)])])"/>
-        <t-select style="width:130px" v-model="urgency" clearable placeholder="全部优先级" :options="options(['低','普通','紧急'])"/>
+        <t-select style="width:130px" v-model="urgency" clearable placeholder="全部优先级" :options="options(['低','普通','高','紧急'])"/>
         <button v-if="q||dep||state||urgency" class="link" @click="reset">清除筛选</button>
         <div class="grow"/><span class="quiet">共 {{results.length}} 条</span>
       </div>
@@ -149,8 +227,9 @@ onMounted(()=>{if(!staff&&props.initial&&!creating.value)select(props.initial)})
               <td data-label="工单主题"><div><button class="link desk-subject" translate="no" @click="select(t.id)">{{ t.subject }}</button><small :title="t.id">{{ t.id }}</small></div></td>
               <td v-if="staff" data-label="客户"><button class="link" @click="emit('customer',t.userId)">{{ customers.get(t.userId)?.name||t.userId }}</button></td>
               <td data-label="受理部门">{{ t.department }}</td>
-              <td data-label="优先级"><span :class="{'ops-warn':t.urgency==='紧急'}">{{t.urgency}}</span></td>
-              <td data-label="状态"><span class="status" :class="{warning:t.status==='待处理',success:t.status==='已关闭'}">{{t.status}}</span></td>
+              <td data-label="优先级"><span :class="{late:t.urgency==='紧急'}">{{t.urgency}}</span></td>
+              <td data-label="状态"><span class="status" :class="{success:t.status==='已关闭'}">{{t.status}}</span>
+                <small v-if="staff&&sla[t.id]"><span class="sla" :class="{late:sla[t.id].breached,soon:sla[t.id].dueSoon}">{{slaLabel(sla[t.id])}}</span> {{owner(t)}}</small></td>
               <td data-label="最近更新">{{ time(t.updated) }}</td>
               <td data-label="操作"><button class="link" @click="select(t.id)">{{ staff && t.status!=='已关闭'?'处理':'查看' }} <Glyph n="ChevronRight"/></button></td>
             </tr></tbody>
@@ -163,6 +242,16 @@ onMounted(()=>{if(!staff&&props.initial&&!creating.value)select(props.initial)})
       <div class="service-pane">
         <div class="desk-bar"><h2 translate="no">{{current.subject}}</h2><span class="quiet">{{current.status}}</span></div>
         <button class="link" @click="copy(current.id)">{{current.id}} <Glyph n="Copy"/></button>
+        <div v-if="staff&&!props.preview&&current.status!=='已关闭'" class="ticketTools">
+          <span v-if="meta" class="sla" :class="{late:meta.breached,soon:meta.dueSoon}">{{slaLabel(meta)}}</span>
+          <span>受理人 · {{owner(current)}}</span>
+          <button class="link" @click="transfer">转派 / 调整优先级</button>
+          <div v-if="assigning" class="assignment">
+            <label>受理员工<ChoiceMenu label="受理员工" search="查找员工" v-model="assignedUid" :choices="assignees" v-slot="{item}">{{item.label}}</ChoiceMenu></label>
+            <label>优先级<ChoiceMenu label="优先级" v-model="priority" :choices="priorities" v-slot="{item}">{{item.label}}</ChoiceMenu></label>
+            <t-button :loading="busy" :disabled="!assignees.some(a=>a.id===assignedUid)" @click="assign">确认转派</t-button>
+          </div>
+        </div>
         <SectionTabs v-model="area" :items="current.status==='已关闭'?['沟通记录','工单信息']:['沟通记录','工单信息','补充回复']"/>
         <p v-if="error" role="alert">{{error}}</p>
         <template v-if="area===1">
@@ -173,7 +262,7 @@ onMounted(()=>{if(!staff&&props.initial&&!creating.value)select(props.initial)})
         </div>
         <div class="desk-bar" v-if="staff">
           <button class="link" @click="emit('customer', current.userId);close()">客户 · {{ customers.get(current.userId)?.email }}</button>
-          <span class="quiet">受理人 · {{current.assignee ? customers.get(current.assignee)?.name||'客服' : '未分配'}}</span>
+          <span class="quiet">受理人 · {{owner(current)}}</span>
         </div>
         <button v-if="current.related" class="link" @click="related(current)">关联{{current.related.startsWith('B')?'订单':'实例'}} · {{byId(current.related)?.name||current.related}} <Glyph n="ChevronRight"/></button>
         </template>
@@ -190,6 +279,18 @@ onMounted(()=>{if(!staff&&props.initial&&!creating.value)select(props.initial)})
           <p :translate="m.source==='event'?'yes':'no'">{{m.message}}</p>
         </div>
         </template>
+        <div v-if="!props.preview" class="ticketTools">
+          <span v-for="file in files" :key="file.id" class="fileChip">
+            <span translate="no">{{file.filename}}</span> · {{(file.sizeBytes/1024).toFixed(1)}} KiB {{file.internalOnly?'· 仅内部可见':''}}
+            <button class="link" @click="download(file)">下载</button>
+          </span>
+          <template v-if="current.status!=='已关闭'">
+            <input ref="picker" hidden type="file" :accept="types.join(',')" @change="upload">
+            <t-button variant="outline" theme="default" :loading="uploading" @click="picker.click()">上传附件</t-button>
+            <t-checkbox v-if="staff" v-model="internal" :disabled="uploading">仅内部可见</t-checkbox>
+            <small class="quiet">PNG / JPEG / WEBP / PDF / TXT · 最大 2 MiB</small>
+          </template>
+        </div>
         <div v-show="area===2" v-if="current.status!=='已关闭'" class="desk-form thread-editor">
           <div class="desk-bar">
             <t-radio-group v-if="staff" :value="note?'note':'reply'" @change="note=$event==='note'" :options="[{label:'公开回复',value:'reply'},{label:'内部备注',value:'note'}]"/>
@@ -204,3 +305,17 @@ onMounted(()=>{if(!staff&&props.initial&&!creating.value)select(props.initial)})
     </t-dialog>
   </template>
 </template>
+
+<style scoped>
+.ticketTools,.fileChip{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;max-width:100%;overflow-wrap:anywhere}
+.ticketTools:not(:empty){margin-block:12px}
+.fileChip,.sla{background:var(--soft);border-radius:10px;padding:6px 10px;font-size:12px}
+.sla{display:inline-block;color:var(--mint-link);font-weight:600;border-radius:20px;padding:3px 8px}
+.soon{color:#465978}
+.late{color:#bc2047}
+:root[theme-mode="dark"] .soon{color:#b4c7e7}
+:root[theme-mode="dark"] .late{color:#ff849a}
+.assignment{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) auto;align-items:end;gap:10px;width:100%}
+.assignment label{min-width:0}
+@media(max-width:600px){.assignment{grid-template-columns:minmax(0,1fr)}}
+</style>

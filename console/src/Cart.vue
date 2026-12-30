@@ -1,4 +1,6 @@
 <script setup>
+import CouponPicker from './CouponPicker.vue'
+import { listAmount } from './salesPrice'
 import Presentation from './Presentation.vue'
 import Pager from './Pager.vue'
 import { title, machineLabel, computeSize, selectedOptions } from './productInfo'
@@ -92,7 +94,10 @@ async function restore() {
   finally{restoring.value=false}
 }
 const selected = computed(() => eligible.value.filter(row => chosen.value.includes(row.cartId)))
+const coupon=ref(null),checking=ref(false)
 const bill = computed(() => ({
+  original:selected.value.reduce((sum,row)=>sum+listAmount(row),0),
+  rates:[...new Set(selected.value.map(row=>row.payRateBps||10000))],
   amount: selected.value.reduce((sum,row) => sum + row.amount, 0),
   quantity: selected.value.reduce((sum,row) => sum + row.quantity, 0),
   login: c.db.visitor && selected.value.some(row => isRain(row.offer)),
@@ -113,6 +118,7 @@ async function reconcile(lines,submit=false) {
   if(!lines.length || c.busy || restoring.value)return
   restoring.value=true
   notice.value=''
+  const applied=coupon.value
   const ids=[],confirmed=[]
   let changed=false
   try{
@@ -122,7 +128,7 @@ async function reconcile(lines,submit=false) {
       if(disposed)return
       if(!result.quoteId || result.quantity!==row.quantity || !(result.expiresAt>Date.now()))
         throw Error('请重新核对所选配置')
-      const different=result.amount!==row.amount || result.trafficPackGB!==row.trafficPackGB || (result.trafficPackAmount||0)!==(row.trafficPackAmount||0) || (result.dataDiskAmount||0)!==(row.dataDiskAmount||0)
+      const different=result.amount!==row.amount || listAmount(result)!==listAmount(row) || (result.payRateBps||10000)!==(row.payRateBps||10000) || result.trafficPackGB!==row.trafficPackGB || (result.trafficPackAmount||0)!==(row.trafficPackAmount||0) || (result.dataDiskAmount||0)!==(row.dataDiskAmount||0)
       const save=outdated(row)||different
       if(save){
         const id=await c.send('保存购物车',{quoteId:result.quoteId,cartId:row.cartId},'')
@@ -132,9 +138,9 @@ async function reconcile(lines,submit=false) {
       ids.push(row.cartId)
       confirmed.push(save?result.quoteId:row.quoteId)
     }
-    if(changed)notice.value='商品金额已更新，请核对后再结算。'
+    if(changed || (submit && applied!==coupon.value))notice.value='商品金额已更新，请核对后再结算。'
     else if(submit && !disposed){
-      const id=await c.send('购物车结算',{cartIds:ids,cartQuoteIds:confirmed},'')
+      const id=await c.send('购物车结算',{cartIds:ids,cartQuoteIds:confirmed,couponCode:coupon.value?.code},'')
       if(id)c.go('order/'+id)
     }
   }catch(e){
@@ -142,9 +148,17 @@ async function reconcile(lines,submit=false) {
     if(!disposed)await c.refresh(false)
   }finally{restoring.value=false}
 }
-onMounted(()=>reconcile(eligible.value.filter(outdated).slice(0,20)))
+onMounted(async ()=>{
+  const account=c.db.account
+  let rate
+  if(account && !c.db.visitor && !c.sandbox){
+    try { rate=(await c.pricing(account)).payRateBps } catch { /* Recheck every line at checkout. */ }
+  }
+  if(disposed || account!==c.db.account)return
+  await reconcile(eligible.value.filter(row=>outdated(row) || (rate!=null && (row.payRateBps||10000)!==rate)).slice(0,20))
+})
 async function checkout() {
-  if(!selected.value.length || bill.value.mixed || bill.value.quantity>20 || c.busy || restoring.value)return
+  if(checking.value || !selected.value.length || bill.value.mixed || bill.value.quantity>20 || c.busy || restoring.value)return
   if(bill.value.login){
     try{continueAfterLogin(c,selected.value)}catch(e){notice.value=e.message}
     return
@@ -207,11 +221,14 @@ async function checkout() {
         </Pager>
       </article>
       <aside class="panel shopSummary dockSummary">
+        <div v-if="bill.rates.some(rate=>rate<10000)" class="agentPrice">代理进货价 {{bill.rates.length===1?bill.rates[0]/100+'%':'按商品计价'}} · 原价 ¥{{money(bill.original)}}</div>
+        <CouponPicker v-if="!c.db.visitor && !c.sandbox" v-model="coupon" :subtotal-fen="bill.amount"
+          :list-subtotal-fen="bill.original" :disabled="restoring || c.busy || bill.mixed" @checking="checking=$event"/>
         <div class="configActions">
-          <div class="finalPrice" aria-live="polite">应付金额 <strong>¥{{ money(bill.amount) }}</strong></div>
+          <div class="finalPrice" aria-live="polite">应付金额 <strong>¥{{ money(coupon?.payableFen ?? bill.amount) }}</strong></div>
           <p v-if="notice" role="alert">{{notice}}</p>
           <div class="buyActions">
-            <t-button block :disabled="restoring || !bill.quantity || bill.mixed || bill.quantity>20 || c.busy" :loading="restoring || c.busy" @click="checkout">{{bill.login?"登录后结算":"去结算"}} ({{ bill.quantity }})</t-button>
+            <t-button block :disabled="checking || restoring || !bill.quantity || bill.mixed || bill.quantity>20 || c.busy" :loading="restoring || c.busy" @click="checkout">{{bill.login?"登录后结算":"去结算"}} ({{ bill.quantity }})</t-button>
           </div>
           <small v-if="bill.mixed" role="status">请将体验套餐与其他商品分开结算</small>
           <small v-else-if="bill.quantity>20" role="status">每单最多 20 项，请分开结算</small>
@@ -222,3 +239,7 @@ async function checkout() {
     </div>
   </main>
 </template>
+
+<style scoped>
+.agentPrice{font-size:13px;color:var(--choice-accent);font-weight:600}
+</style>

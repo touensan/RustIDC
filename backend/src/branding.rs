@@ -4,7 +4,7 @@ use std::sync::{OnceLock, RwLock};
 
 const KEY: &str = "site.brand";
 static BRAND: OnceLock<RwLock<Arc<Brand>>> = OnceLock::new();
-static WRITE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(super) static WRITE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 pub struct Brand { pub name: String, logo: Bytes, revision: String }
 
 fn parse_brand(v: &V) -> Result<Brand> {
@@ -26,7 +26,7 @@ fn parse_brand(v: &V) -> Result<Brand> {
 pub fn current()->Arc<Brand>{
     BRAND.get_or_init(||RwLock::new(Arc::new(parse_brand(&V::Null).unwrap()))).read().unwrap().clone()
 }
-fn set(b:Brand){
+pub(super) fn set(b:Brand){
     BRAND.get_or_init(||RwLock::new(current_default())).write().unwrap().clone_from(&Arc::new(b));
 }
 fn current_default()->Arc<Brand>{Arc::new(parse_brand(&V::Null).unwrap())}
@@ -41,9 +41,16 @@ pub fn info()->V {
 pub async fn update(db:&Pool,uid:&str,v:&V)->Result<V>{
     let _guard=WRITE.lock().await;
     let mut tx=db.begin().await?;
-    let old:Option<String>=scalar("SELECT body FROM config_store WHERE item=? FOR UPDATE")
-        .bind(KEY).fetch_optional(&mut *tx).await?;
-    let mut next=old.map(parse).transpose()?.unwrap_or(json!({}));
+    let b=stage(&mut tx,v).await?;
+    audit(&mut tx,uid,"修改站点品牌",KEY,&b.name).await?;
+    tx.commit().await?;
+    set(b);
+    Ok(info())
+}
+// The site editor and the logo editor share a single versioned brand record.
+// Hold WRITE through commit and only then publish the new in-memory value.
+pub(super) async fn stage(tx:&mut Tx<'_>,v:&V)->Result<Brand>{
+    let mut next=desk::locked(tx,KEY).await?;
     if v["revision"].as_str()!=Some(st(&next,"revision")) {return Err(conflict());}
     next["name"]=v["name"].clone();
     if let Some(logo)=v.get("logo") {
@@ -53,11 +60,8 @@ pub async fn update(db:&Pool,uid:&str,v:&V)->Result<V>{
     next["revision"]=json!(id("V"));
     let b=parse_brand(&next)?;
     next["name"]=json!(b.name);
-    save(&mut tx,KEY,&next).await?;
-    audit(&mut tx,uid,"修改站点品牌",KEY,&b.name).await?;
-    tx.commit().await?;
-    set(b);
-    Ok(info())
+    save(tx,KEY,&next).await?;
+    Ok(b)
 }
 pub async fn logo()->Response{
     let b=current();
@@ -71,7 +75,7 @@ pub async fn logo()->Response{
 pub async fn render(mut req:axum::extract::Request,next:axum::middleware::Next)->Response{
     let path=req.uri().path();
     if path.starts_with("/api/") || path.starts_with("/assets/") {return next.run(req).await;}
-    let meta=matches!(path,"/sitemap.xml"|"/robots.txt");
+    let meta=matches!(path,"/sitemap.xml"|"/robots.txt"|"/llms.txt");
     for key in [header::IF_MODIFIED_SINCE,header::IF_NONE_MATCH,header::RANGE] { req.headers_mut().remove(key); }
     let head=req.method()==Method::HEAD;
     if head {*req.method_mut()=Method::GET;}
@@ -83,12 +87,25 @@ pub async fn render(mut req:axum::extract::Request,next:axum::middleware::Next)-
     let Ok(data)=axum::body::to_bytes(body,4_194_304).await else{return StatusCode::INTERNAL_SERVER_ERROR.into_response()};
     let b=current();
     let site=endpoints::site().unwrap_or("https://idc.example.invalid");
-    let text=String::from_utf8_lossy(&data).replace("https://idc.example.invalid",site)
-        .replace("idc.example.invalid",site.trim_start_matches("https://"))
-        .replace("__SITE_LOGO__",&format!("/site-logo?v={}",b.revision))
-        .replace("__SITE_NAME__",&b.name);
+    let text=customize(&data,site,&b);
     parts.headers.remove(header::LAST_MODIFIED);
     parts.headers.insert(header::CACHE_CONTROL,"no-store".parse().unwrap());
     parts.headers.insert(header::CONTENT_LENGTH,text.len().into());
     Response::from_parts(parts,if head{axum::body::Body::empty()}else{text.into()})
+}
+
+fn customize(data:&[u8],site:&str,b:&Brand)->String {
+    String::from_utf8_lossy(data).replace("https://idc.example.invalid",site)
+        .replace("idc.example.invalid",site.trim_start_matches("https://"))
+        .replace("__SITE_LOGO__",&format!("/site-logo?v={}",b.revision))
+        .replace("__SITE_NAME__",&b.name)
+}
+
+#[test]
+fn metadata_uses_operator_origin_and_brand() {
+    let b=parse_brand(&json!({"name":"Example Shop","revision":"V1"})).unwrap();
+    let text=customize(b"# __SITE_NAME__\nhttps://idc.example.invalid/help/ idc.example.invalid __SITE_LOGO__",
+        "https://shop.example:8443",&b);
+    assert_eq!(text,"# Example Shop\nhttps://shop.example:8443/help/ shop.example:8443 /site-logo?v=V1");
+    assert!(parse_brand(&json!({"name":"Shop<script>"})).is_err());
 }

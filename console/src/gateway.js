@@ -1,3 +1,4 @@
+import { createPricing } from './salesPrice'
 import { titles } from './model'
 import { rank } from './selection'
 import { messages } from './service/desk'
@@ -28,13 +29,14 @@ async function quote({ offerId, version, period, options, ipCount, dataDisks, tr
   return api(path, { offerId, version, period, options, ipCount, dataDisks, trafficPackGB, quantity, name, instanceId })
 }
 function request(action, d) {
+  const coupon=d.couponCode?.trim() ? {couponCode:d.couponCode.trim()} : {}
   switch (action) {
     case '修改资源名称': return ['/instances/' + id(d.id) + '/name', { name:d.name }, 'PATCH']
     case '更新账户': return ['/me', { name: d.user.trim(), username:d.username, phone:d.phone }, 'PATCH']
     case '保存购物车': return ['/cart/lines', { quoteId: d.quoteId, cartId: d.cartId }]
     case '移出购物车': return ['/cart/lines/' + id(d.id), {}, 'DELETE']
-    case '下单': return ['/orders', { quoteId: d.quoteId }]
-    case '购物车结算': return ['/orders', { cartIds: d.cartIds, cartQuoteIds: d.cartQuoteIds }]
+    case '下单': return ['/orders', { quoteId: d.quoteId, ...coupon }]
+    case '购物车结算': return ['/orders', { cartIds: d.cartIds, cartQuoteIds: d.cartQuoteIds, ...coupon }]
     case '支付订单': return ['/orders/' + id(d.id) + '/pay', {}]
     case '取消订单': return ['/orders/' + id(d.id) + '/cancel', {}]
     case '自有实例续费': return ['/instances/'+id(d.id)+'/stock-renew',{before:d.before,rate:d.rate,confirmed:true}]
@@ -68,5 +70,12 @@ export function createGateway() {
     const snapshot = await load().catch(() => null)
     return { snapshot, result: response.id || true }
   }
-  return { load, execute, quote, metrics: async () => [] }
+  async function metrics(query) {
+    // Monitor consumes an instance time series. The runtime endpoint returns a snapshot.
+    try {
+      const snapshot = await api('/metrics')
+      return query?.id ? (Array.isArray(snapshot) ? snapshot : []) : snapshot
+    } catch { return query?.id ? [] : {} }
+  }
+  return { load, execute, quote, pricing:createPricing(), metrics }
 }

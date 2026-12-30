@@ -9,7 +9,7 @@ const track=ref(),handle=ref(),progress=ref(0),drag=ref(false),done=ref(false)
 const sliding=computed(()=>puzzle.value?.kind==='slider')
 let serial=0, pointer, offset, timer, expiry, expiresAt
 const preview=props.purpose==='preview'
-const guest=props.purpose.startsWith('auth/')
+const guest=props.purpose==='reset'||props.purpose.startsWith('auth/')
 const endpoint=guest?'/auth/challenge':'/me/challenge'
 function reset(){
   clearTimeout(timer);timer=undefined
@@ -132,6 +132,7 @@ function adjust(event){
       <button v-if="preview" type="button" class="link" @click="verify" :disabled="done||checking||answer.length!==puzzle.length">{{done?'验证通过':'测试验证'}}</button>
     </div>
     <span v-else-if="loading">正在加载验证码</span>
+    <small v-if="purpose==='auth/register-code' || purpose==='auth/login-code'" class="sendHint">请先完成人机验证再获取邮箱验证码</small>
     <p v-if="error" role="alert">{{error}} <button v-if="!puzzle" class="link" type="button" @click="refresh()">重试</button></p>
   </div>
 </template>
@@ -157,6 +158,7 @@ function adjust(event){
 .puzzleHandle .t-icon+.t-icon{margin-left:-11px}
 .puzzleRail.done{background:color-mix(in srgb,var(--good) 9%,var(--surface));color:var(--good);box-shadow:none}
 .puzzleRail.done:before{display:none}.puzzleRail.done span{padding:10px}
+.sendHint{color:var(--auth-muted);font-size:12px;line-height:1.5}
 .guest{min-height:68px;align-content:center;color:var(--label);--surface:var(--field);--ink:var(--auth-ink);--sub:var(--auth-muted)}
 .guest .codeGroup{gap:8px}
 .guest .codeGroup>span{font-size:14px;line-height:20px;font-weight:600}

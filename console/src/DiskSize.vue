@@ -68,7 +68,7 @@ function update(n) {
 .scale{justify-content:space-between;font-size:12px;color:var(--sub)}
 .diskSize p{color:var(--sub);font-size:12px;margin:6px 0 0}
 .sizeStepper{border:1px solid var(--stroke);border-radius:8px;background:var(--surface);font-weight:550}
-.sizeStepper button{width:33px;height:33px;font:18px/1 Arial;color:var(--ink);touch-action:manipulation}
+.sizeStepper button{width:33px;height:33px;font:18px/1 var(--td-font-family);color:var(--ink);touch-action:manipulation}
 .sizeStepper button:active:enabled{color:var(--rail);transform:scale(.88)}
 .sizeStepper button:disabled{color:var(--stroke)}
 .sizeStepper span{min-width:56px;text-align:center}

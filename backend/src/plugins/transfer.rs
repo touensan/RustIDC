@@ -21,7 +21,9 @@ pub async fn read(db:&Pool,order:Option<(&str,&str)>)->Result<V>{
     Ok(json!({"enabled":v["offline"]==true,"version":num(&v,"transferVersion"),"html":st(&v,"html"),"image":image,"contact":st(&v,"contact"),"qr":st(&v,"qr")}))
 }
 
-pub async fn configure(db:&Pool,admin:&str,v:&V)->Result<V>{
+pub async fn configure(s:&App,admin:&str,v:&V)->Result<V>{
+    auth::confirm_sensitive(s,admin,v).await?;
+    let db=&s.db;
     let enabled=v["enabled"].as_bool().ok_or_else(conflict)?;
     let html=st(v,"html").trim();
     let contact=st(v,"contact").trim();

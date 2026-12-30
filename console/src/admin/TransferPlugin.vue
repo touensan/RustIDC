@@ -1,4 +1,6 @@
 <script setup>
+import {OperatorFields,useVerification} from './StaffDesk.vue'
+const verification=useVerification()
 import SectionTabs from '../SectionTabs.vue'
 import {ref,onMounted} from 'vue'
 import {api} from '../api'
@@ -38,17 +40,32 @@ function upload(event){
     }finally{img.close()}
   })
 }
-function save(){
-  run(async()=>{
-    const result=await api('/admin/transfer-plugin',form.value,'PATCH')
+const confirming=ref(false)
+function cancel(){
+  confirming.value=false
+  verification.reset()
+}
+async function save(){
+  if(busy.value||!confirming.value)return
+  busy.value=true
+  try{
+    const result=await api('/admin/transfer-plugin',{...form.value,...verification.payload()},'PATCH')
+    cancel()
     emit('saved',result)
     emit('close')
-  })
+  }catch(e){verification.failed(e)}
+  finally{busy.value=false}
 }
 </script>
 <template>
-  <t-dialog visible header="人工转账插件" width="min(620px,94vw)" :footer="false" :close-on-overlay-click="false" @close="!busy&&emit('close')">
-    <form v-if="form" class="transferEditor" @submit.prevent="save">
+  <t-dialog visible :header="confirming?'确认保存收款设置':'人工转账插件'" placement="center"  width="min(620px,94vw)" :footer="false" :close-on-overlay-click="false" @close="!busy&&(confirming?cancel():emit('close'))">
+    <form v-if="confirming" @submit.prevent="save">
+      <b>{{form.enabled?'将启用人工转账，请确认收款人及收款说明无误。':'将关闭人工转账。'}}</b>
+      <OperatorFields :verification="verification"/>
+      <div class="confirmActions"><t-button type="button" theme="default" :disabled="busy" @click="cancel">返回编辑</t-button>
+        <t-button type="submit" :loading="busy">确认保存</t-button></div>
+    </form>
+    <form v-else-if="form" class="transferEditor" @submit.prevent="!busy&&(confirming=true)">
       <SectionTabs v-model="part" :items="['收款设置','自定义 HTML','用户端预览']"/>
       <div v-show="part===0" class="transferPart">
       <label class="enable"><input type="checkbox" v-model="form.enabled"/>启用人工转账</label>
@@ -81,5 +98,7 @@ input:not([type=checkbox]),textarea{box-sizing:border-box;min-width:0;width:100%
 summary{cursor:pointer}
 small{color:var(--sub);line-height:1.5}
 .transferGuide{background:var(--soft);border-radius:8px;padding:12px}
-[role=alert]{color:var(--td-error-color)}
+.confirmActions{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap}
+[role=alert]{color:#d54941}
+:root[theme-mode="dark"] [role=alert]{color:#f87171}
 </style>

@@ -72,10 +72,10 @@ async function submit(){
 .cashier h3,.channels button{display:flex;align-items:center;gap:10px}
 .cashier h3{font-size:15px}
 .channels{border:1px solid var(--stroke);border-radius:10px;overflow:hidden}
-.channels button{width:100%;padding:12px;text-align:left;min-height:55px;box-shadow:inset 3px 0 transparent}
+.channels button{width:100%;padding:12px;text-align:left;min-height:55px}
 .channels button+button{border-top:1px solid var(--edge)}
 .channels b{font-weight:550;font-size:14px}
-.channels button[aria-pressed=true]{box-shadow:inset 3px 0 var(--rail);background:var(--soft)}
+.channels button[aria-pressed=true]{background:var(--soft)}
 .channels button:disabled{color:var(--sub);cursor:not-allowed}
 .channels button span{font-size:12px;color:var(--sub);margin-left:auto}
 .channels button .t-icon{color:var(--rail)}

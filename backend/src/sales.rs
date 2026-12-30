@@ -107,7 +107,7 @@ async fn quote(t: &mut Tx<'_>, uid: &str, qid: &str) -> Result<V> {
     }
     Ok(a)
 }
-async fn valid(t: &mut Tx<'_>, s: &App, a: &V, issued: bool) -> Result<()> {
+async fn valid(t: &mut Tx<'_>, s: &App, a: &V, issued: bool) -> Result<V> {
     let o = parse(
         scalar("SELECT body FROM offers WHERE id=? LOCK IN SHARE MODE")
             .bind(st(a, "offerId"))
@@ -132,7 +132,7 @@ async fn valid(t: &mut Tx<'_>, s: &App, a: &V, issued: bool) -> Result<()> {
     {
         return Err(fail(409, "STALE", "配置或价格有变，请重新选择"));
     }
-    Ok(())
+    Ok(o)
 }
 async fn remove(t: &mut Tx<'_>, uid: &str, cid: &str) -> Result<()> {
     let qid: String = scalar("SELECT quote_id FROM cart_lines WHERE uid=? AND id=? FOR UPDATE")
@@ -175,6 +175,8 @@ async fn add(t: &mut Tx<'_>, s: &App, uid: &str, v: &V) -> Result<V> {
     Ok(json!({"id":cid}))
 }
 async fn order(t: &mut Tx<'_>, s: &App, uid: &str, v: &V) -> Result<V> {
+    let mut quantities = std::collections::BTreeMap::<String, (i64, i64)>::new();
+    let mut require_kyc = false;
     let oid = id("B");
     let mut ids = Vec::new();
     if !v["quoteId"].is_null() {
@@ -209,7 +211,8 @@ async fn order(t: &mut Tx<'_>, s: &App, uid: &str, v: &V) -> Result<V> {
     let mut rid = None;
     for qid in ids {
         let a = quote(t, uid, &qid).await?;
-        valid(t, s, &a, false).await?;
+        let offer = valid(t, s, &a, false).await?;
+        require_kyc |= offer["requireKyc"] == true;
         if let Some(i) = a["instanceId"].as_str() {
             let r = q("SELECT body,pending FROM instances WHERE id=? AND uid=? FOR UPDATE")
                 .bind(i)
@@ -240,22 +243,84 @@ async fn order(t: &mut Tx<'_>, s: &App, uid: &str, v: &V) -> Result<V> {
             .bind(uid)
             .execute(&mut **t)
             .await?;
+        let count = num(&a, "quantity");
+        if !(1..=20).contains(&count) || units + count > 20 {
+            return Err(bad("每单最多 20 台"));
+        }
+        if a["instanceId"].is_null() {
+            if !commerce_ops::visible(&offer, true) { return Err(missing()); }
+            let entry = quantities.entry(st(&offer, "id").to_owned())
+                .or_insert((0, num(&offer, "maxPerUser")));
+            entry.0 += count;
+        }
+        units += count;
         amount += num(&a, "amount");
-        let mut job_line = a.clone();
-        for index in 1..=num(&a, "quantity") {
-            if num(&a,"quantity") > 1 && a["_alias"].is_string() {
-                let stem: String = st(&a,"_alias").chars().take(61).collect();
-                job_line["_alias"] = json!(format!("{stem}-{index}"));
-            }
-            units += 1;
-            if units > 20 {
-                return Err(bad("每单最多 20 台"));
+        items.push(a);
+    }
+    enterprise_kyc::check_order_identity_gate(&s.db, uid, require_kyc).await?;
+    for (offer_id, (count, max)) in quantities {
+        commerce_ops::check_per_user_limit(t, uid, &offer_id, count, max).await?;
+    }
+    let code = match v.get("couponCode") {
+        None | Some(V::Null) => "",
+        Some(V::String(value)) => value.trim(),
+        _ => return Err(bad("优惠券码格式无效")),
+    };
+    let mut prices = Vec::new();
+    let mut list_total = 0;
+    let list_amount = |line: &V| {
+        num(line, "listAmount")
+            .max(num(line, "listPrice") * num(line, "quantity"))
+            .max(num(line, "amount"))
+    };
+    for line in &items {
+        let count = num(line, "quantity");
+        let subtotal = num(line, "amount");
+        let list = list_amount(line);
+        list_total += list;
+        for i in 0..count {
+            prices.push(subtotal / count + i64::from(i < subtotal % count));
+        }
+    }
+    let discount = if code.is_empty() {
+        0
+    } else {
+        coupons::redeem_in_tx(t, uid, &oid, code, amount, list_total).await?
+    };
+    let paid = coupons::allocate(&prices, discount)?;
+    amount -= discount;
+    let mut start = 0;
+    for line in &mut items {
+        let count = num(line, "quantity") as usize;
+        let end = start + count;
+        let subtotal = num(line, "amount");
+        let list = list_amount(line);
+        let line_paid = paid[start..end].iter().sum::<i64>();
+        line["amount"] = json!(line_paid);
+        line["listTotal"] = json!(list);
+        line["couponCode"] = json!(code);
+        line["discountFen"] = json!(subtotal - line_paid);
+        line["unitPricesFen"] = json!(&paid[start..end]);
+        for (index, price) in paid[start..end].iter().enumerate() {
+            pricing::guard_job(t,line,num(line,"_cost"),*price).await?;
+            let mut job_line = line.clone();
+            job_line["listPrice"] =
+                json!(list / count as i64 + i64::from((index as i64) < list % count as i64));
+            if count > 1 && line["_alias"].is_string() {
+                let stem: String = st(line, "_alias").chars().take(61).collect();
+                job_line["_alias"] = json!(format!("{stem}-{}", index + 1));
             }
             q("INSERT INTO jobs(id,order_id,uid,unit_no,price,cost,state,step,payload,receipt,updated,due) VALUES(?,?,?,?,?,?,'unpaid','待支付',?,'{}',?,?)")
- .bind(id("J")).bind(&oid).bind(uid).bind(units as i64).bind(num(&a,"unitRecurring")+num(&a,"unitSetup")).bind(num(&a,"_cost")).bind(job_line.to_string()).bind(now()).bind(now()).execute(&mut **t).await?;
+                .bind(id("J")).bind(&oid).bind(uid).bind((start+index+1) as i64).bind(*price).bind(num(line,"_cost"))
+                .bind(job_line.to_string()).bind(now()).bind(now()).execute(&mut **t).await?;
         }
-        items.push(a)
+        start = end;
     }
+    // invoices.order_id shares the order's immutable item body. Keep a single
+    // invoice snapshot in the first item without changing the array contract.
+    let invoice =
+        json!({"couponCode":code,"discountFen":discount,"listTotal":list_total,"total":amount});
+    items[0]["invoice"] = invoice.clone();
     if items.iter().any(|a| a["_merchant"]==rain::MERCHANT) {
         checkout::available(t,&items,false).await?;
         if !(1..=100_000_000).contains(&amount) {return Err(bad("请拆分订单后支付"));}
@@ -276,14 +341,16 @@ async fn order(t: &mut Tx<'_>, s: &App, uid: &str, v: &V) -> Result<V> {
         .execute(&mut **t)
         .await?;
     audit(t, uid, "提交订单", &oid, kind).await?;
-    Ok(json!({"id":oid}))
+    Ok(json!({"id":oid,"couponCode":code,"discountFen":discount,"listTotal":list_total,"total":amount}))
 }
 pub async fn cancel(t: &mut Tx<'_>, actor: &str, oid: &str, state: &str) -> Result<()> {
-    q("UPDATE orders SET state=? WHERE id=? AND state IN ('待支付','待核款','支付宝待付')")
+    let changed=q("UPDATE orders SET state=? WHERE id=? AND state IN ('待支付','待核款','支付宝待付')")
         .bind(state)
         .bind(oid)
         .execute(&mut **t)
         .await?;
+    if changed.rows_affected()!=1 {return Err(conflict());}
+    coupons::restore_in_tx(t,oid).await?;
     q("UPDATE invoices SET cancelled=total WHERE order_id=?")
         .bind(oid)
         .execute(&mut **t)
@@ -364,8 +431,11 @@ async fn change(t: &mut Tx<'_>, s: &App, uid: &str, oid: &str, pay: bool) -> Res
     Ok(json!({"id":oid}))
 }
 pub async fn write(s: &App, uid: &str, method: &str, p: &[&str], key: &str, v: &V) -> Result<V> {
+    if method=="POST" && matches!(p,["orders"] | ["instances",_,"stock-renew"]) {
+        site_ops::check_restriction(&s.db,uid,"order").await?;
+    }
     if matches!(p, ["admin","exchange",_,_] | ["admin","ownedMofang","assign"] | ["admin", "credits", ..] | ["admin","customers","change" | "create"] | ["admin","traffic",_] | ["admin","orders",_,"offline"] | ["admin","jobs",_,"manual"]) {
-        auth::confirm(s, uid, v).await?
+        auth::confirm_sensitive(s, uid, v).await?
     }
     if v.get("amount").is_some() && p != ["admin", "credits"]
         || ["price", "total", "cost", "unitRecurring", "unitSetup"]
@@ -377,10 +447,15 @@ pub async fn write(s: &App, uid: &str, method: &str, p: &[&str], key: &str, v: &
     let mut params = v.clone();
     if let Some(m) = params.as_object_mut() {
         m.remove("password");
+        m.remove("totpCode");
         m.remove("initialPassword");
     }
     let sig = hash(json!([method, p, params]).to_string());
     let mut t = s.db.begin().await?;
+    if method=="POST" && matches!(p,["orders"] | ["instances",_,"stock-renew" | "renew"]) {
+        site_ops::check_maintenance_in_tx(&mut t).await?;
+        site_ops::restriction_in_tx(&mut t,uid,"order").await?;
+    }
     q("INSERT INTO intents VALUES(?,?,?,'',?) ON DUPLICATE KEY UPDATE request_key=request_key")
         .bind(uid)
         .bind(key)

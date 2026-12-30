@@ -12,7 +12,7 @@
 .headlineLink:hover{border-color:var(--link)}
 .headlineLink i{width:7px;height:7px;border-radius:50%;background:var(--mint)}
 .headlineLink .icon{color:var(--muted)}
-.welcome h1{font-size:clamp(46px,4.35vw,76px);font-weight:760;letter-spacing:-.02em;line-height:1.28;margin-top:22px}
+.welcome h1{font-size:clamp(46px,4.35vw,76px);font-weight:700;letter-spacing:-.02em;line-height:1.28;margin-top:22px}
 .welcome h1 em{display:block;width:fit-content;overflow-wrap:anywhere;max-width:100%;font-style:normal;color:var(--accent);font-size:1.12em;line-height:1.25;letter-spacing:-.035em;font-weight:800;
   background:linear-gradient(104deg,#18caba,#008676);background-clip:text;-webkit-background-clip:text;-webkit-text-fill-color:transparent}
 [theme-mode="dark"] .welcome h1 em{background-image:linear-gradient(104deg,#73fadd,var(--mint))}
@@ -26,7 +26,6 @@
 .welcome .primary:hover{filter:brightness(.93)}
 .welcome .buttons>a:last-child:hover,.story .btn:hover{border-color:var(--electric);color:var(--link)}
 .overline{display:flex;align-items:center;gap:10px;font-size:14px;font-weight:580;color:var(--link);margin-bottom:13px}
-.overline:before{content:"";width:22px;height:2px;background:var(--electric)}
 .story h2,.sectionTitle h2{font-size:clamp(28px,2.7vw,40px);font-weight:680;line-height:1.4;letter-spacing:-.02em}
 .story p{font-size:16px;line-height:1.95;margin-top:18px;max-width:31em;text-wrap:pretty}
 .story .more{width:fit-content;gap:7px;color:var(--link)}
@@ -50,14 +49,14 @@
 .solutions{border-block:1px solid var(--line);padding:76px 0 64px;background:var(--page)}
 .sectionTitle{text-align:center}
 .sectionTitle .overline{justify-content:center}
-.sectionTitle .overline:after{content:'';width:22px;height:2px;background:var(--electric)}
-.sceneTabs{display:flex;justify-content:center;gap:clamp(30px,5vw,82px);margin-top:28px;border-bottom:1px solid var(--line)}
-.sceneTabs button{position:relative;padding:14px 5px 17px;font-size:17px;font-weight:540;white-space:nowrap;color:var(--body)}
-.sceneTabs button:focus-visible{outline:none;background:var(--tint)}
+.sceneTabs{display:flex;justify-content:center;gap:4px;margin:28px auto 0;max-width:680px;background:var(--paper);padding:4px;border:1px solid var(--line);border-radius:24px}
+.sceneTabs button{flex:1;border-radius:22px;padding:10px 5px;font-size:17px;font-weight:540;white-space:nowrap;color:var(--body)}
+.sceneTabs button:focus-visible{outline:2px solid var(--accent)}
+.sceneTabs button[aria-selected=true]{background:var(--surface);box-shadow:0 2px 6px #10253618,0 0 0 1px var(--line)}
+@media(prefers-reduced-motion:no-preference){.sceneTabs button{transition-property:background-color,box-shadow,color;transition-duration:200ms;transition-timing-function:cubic-bezier(.22,1,.36,1)} #scenes article{animation:scene 240ms cubic-bezier(.22,1,.36,1)}}
 .sceneTabs button:hover,.sceneTabs button[aria-selected=true]{color:var(--accent)}
-.sceneTabs button[aria-selected=true]:after{content:"";height:3px;position:absolute;inset:auto 0 -1px;background:var(--electric);border-radius:2px 2px 0 0}
 #scenes{touch-action:pan-y}
-#scenes article{display:grid;align-items:center;grid-template-columns:1.12fr 1fr;gap:7%;padding-top:46px;animation:scene .28s ease-out}
+#scenes article{display:grid;align-items:center;grid-template-columns:1.12fr 1fr;gap:7%;padding-top:46px}
 #scenes h3{font-size:27px}
 #scenes .story p{min-height:6em}
 #scenes .btn{border-radius:8px;font-size:14px;padding-inline:16px;min-height:40px}
@@ -65,7 +64,7 @@
 .blueprint{isolation:isolate;position:relative}
 .blueprint:before{content:"";position:absolute;inset:-2%;z-index:-1;background-image:radial-gradient(var(--muted) .82px,transparent 1px);
   background-size:14px 14px;opacity:.38;mask-image:radial-gradient(ellipse,black 30%,transparent 77%)}
-@keyframes scene{from{opacity:.4;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}
+@keyframes scene{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
 .estimate{padding-block:92px}
 .calculator{min-width:0;border-left:1px solid var(--line);padding:0 0 0 11%;font-variant-numeric:tabular-nums}
 .capacity{display:flex;justify-content:space-between;font-size:14px;color:var(--body);gap:10px}
@@ -131,7 +130,7 @@
   .benefits li+li:before{margin-inline:13px}
   .sky{object-position:80% 47%;top:auto;bottom:-4%;height:37%;width:100%;object-fit:cover;opacity:.95;mask-image:linear-gradient(transparent 7%,black 53%,transparent 88%)}
   .welcome .buttons{justify-content:center;margin-top:29px;gap:12px}
-  .welcome .btn{min-width:clamp(124px,37vw,162px);min-height:44px;padding-inline:12px;gap:6px}
+  .welcome .btn{min-width:clamp(124px,36vw,162px);min-height:44px}
   .about,.estimate{display:flex;flex-direction:column;align-items:stretch;gap:24px;padding:37px 0 44px}
   .about{padding-top:16px;gap:12px}
   .planet{order:1}

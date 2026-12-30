@@ -17,6 +17,7 @@ function siteAndLicenses() {
       writeFileSync(join(dir, 'index.html'), html)
       const notices = [
         'LICENSE-TDesign',
+        'LICENSE-Inter',
         'LICENSE-NotoSansSC',
         'src/i18n/flags/LICENSE',
         'node_modules/echarts/NOTICE',

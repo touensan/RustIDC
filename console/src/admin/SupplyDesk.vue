@@ -1,11 +1,12 @@
 <script setup>
 import { ref, shallowRef, computed, watch } from 'vue'
 import { api } from '../api'
-import { time } from './model'
+import { money, time, units, payRate } from './model'
+import LossWarning from './LossWarning.vue'
 import { unique, rank } from '../selection'
 import OwnedProvider from './OwnedProvider.vue'
 import ProductCards from './ProductCards.vue'
-const props=defineProps({ db:Object, preview:Boolean, busy:Boolean, users:Map, initial:String, local:Boolean, post:Function, refresh:Function })
+const props=defineProps({ db:Object, canPrice:Boolean, canResolve:Boolean, preview:Boolean, busy:Boolean, users:Map, initial:String, local:Boolean, post:Function, refresh:Function })
 const emit=defineEmits(['edit','go'])
 const selected=ref([]), current=ref('rainyun'), rain=shallowRef({}), primary=shallowRef([])
 const loading=ref(false), writing=ref(false), info=ref(''), error=ref(''), dialog=ref(''), form=ref({})
@@ -16,7 +17,7 @@ const offers=computed(()=>new Map(props.db.offers.map(o=>[o.pid,o])))
 const imported=computed(()=>new Set(offers.value.keys()))
 const sources=computed(()=>(!props.preview&&props.db.ownedMofang?['rainyun','primary','ownedMofang']:['rainyun','primary']).map(key=>{
   if(key==='ownedMofang')return {key,name:'魔方自有实例',configured:true,platform:'魔方财务'}
-  const data=key==='rainyun'?rain.value:props.db.provider
+  const data=key==='rainyun'?rain.value:(props.db.provider||{name:'魔方财务'})
   const profile=props.db.supplierProfiles?.[key]||{}
   const local=props.db.offers.filter(o=>(o.supplier||'primary')===key)
   return {...data,...profile,key,name:profile.name||(key==='rainyun'?'雨云':data.name),
@@ -29,43 +30,110 @@ const records=computed(()=>{
   const rows=rain.value.items||[]
   return props.preview?rows.slice().sort(rank):rows
 })
+const alerts=ref([]), alertError=ref(''), resolving=ref('')
+const supplierName=key=>sources.value.find(s=>s.key===key)?.name || props.db.supplierProfiles?.[key]?.name || key
+let alertRound=0
+async function loadAlerts(){
+  if(props.preview||props.local)return
+  const n=++alertRound
+  try{
+    const result=await api('/admin/suppliers/alerts')
+    if(n!==alertRound)return
+    alerts.value=result.alerts.filter(a=>a.status==='open')
+    alertError.value=''
+  }catch(e){
+    if(n!==alertRound)return
+    if(e.status===403)alerts.value=[]
+    alertError.value=e.status===403?'':'余额告警读取失败，请刷新重试。'
+  }
+}
+watch(()=>props.db,loadAlerts,{immediate:true})
+async function resolveAlert(id){
+  if(!props.canResolve||props.preview||pending.value||resolving.value)return
+  resolving.value=id
+  alertError.value=''
+  try{
+    await props.post('/admin/suppliers/alerts/'+encodeURIComponent(id)+'/resolve',{})
+    alertRound++
+    alerts.value=alerts.value.filter(a=>a.id!==id)
+    await props.refresh()
+  }catch(e){alertError.value=e.message}
+  finally{resolving.value=''}
+}
 let round=0
 async function read() {
   if(props.local)return
   const n=++round
   loading.value=true
   try {
-    const [r,m]=await Promise.all(props.preview?[props.db.rain,{items:props.db.catalog}]:
-      [api('/admin/rain'),props.db.provider.configured?api('/admin/catalog'):{items:[]}])
+    const [supplier,catalog]=await Promise.allSettled(props.preview?[props.db.rain,{items:props.db.catalog}]:
+      [api('/admin/rain'),props.db.provider?.configured?api('/admin/catalog'):{items:[]}])
     if(n!==round)return
-    rain.value=r||{};primary.value=m?.items||[]
+    const r=supplier.value
+    rain.value=r||{};primary.value=catalog.value?.items||[]
+    const failed=[supplier,catalog].find(x=>x.status==='rejected'&&x.reason.status!==403)
     if(current.value==='rainyun'&&!r?.configured&&!r?.items?.length)current.value='primary'
+    error.value=failed?failed.reason.message:''
   }catch(e){if(n===round)error.value='读取供应商失败，请刷新。'+e.message}
   finally{if(n===round)loading.value=false}
 }
 watch(()=>props.db,read,{immediate:true})
-watch(current,()=>{selected.value=[];info.value=error.value=''})
+watch(current,()=>{selected.value=[];info.value=error.value=''}, {flush:'sync'})
 const names=computed(()=>unique(props.db.offers.map(o=>o.category)))
 const groups=computed(()=>unique(props.db.offers.filter(o=>!form.value.category||o.category===form.value.category).map(o=>o.group)))
+const rateInput=ref(''), evaluation=shallowRef(null), warning=shallowRef(null), checking=ref(false)
+const upstreamMinRateBps=computed(()=>units(rateInput.value))
+const validRate=computed(()=>upstreamMinRateBps.value>=1000 && upstreamMinRateBps.value<=10000)
+const currentRisk=shallowRef(null)
+watch([current,()=>props.db],async ([key],_,onCleanup)=>{
+  currentRisk.value=null
+  if(props.preview||props.local||key==='ownedMofang')return
+  let stale=false
+  onCleanup(()=>{stale=true})
+  try{
+    const result=await props.post('/admin/pricing/check',{kind:'supplier',supplierKey:key})
+    if(!stale)currentRisk.value=result
+  }catch{ /* The manual check reports failures without blocking catalog access. */ }
+},{immediate:true})
+async function checkRisk(){
+  if(!validRate.value||checking.value||writing.value||props.preview)return
+  checking.value=true
+  error.value=''
+  evaluation.value=null
+  try{
+    evaluation.value=await props.post('/admin/pricing/check',{kind:'supplier',supplierKey:form.value.key,upstreamMinRateBps:upstreamMinRateBps.value})
+  }catch(e){error.value=e.message}
+  finally{checking.value=false}
+}
 function manage(){
   const s=source.value
   form.value={key:s.key,name:s.name,note:s.note||'',paused:!!s.paused,version:s.version||0}
+  rateInput.value=String((s.upstreamMinRateBps??10000)/100)
+  evaluation.value=currentRisk.value
+  error.value=''
   dialog.value='供应商设置'
 }
 function prepare(ids) {
-  const local=ids.map(pid=>offers.value.get(pid))
+  const local=props.local?ids.map(id=>props.db.offers.find(o=>o.id===id)):ids.map(pid=>offers.value.get(pid))
+  if(props.local){
+    if(local.some(o=>!o)){error.value='商品已变化，请重新选择';selected.value=[];return}
+    ids=local.map(o=>o.pid)
+  }
   const item=ids.length===1 ? local[0]||records.value.find(o=>o.pid===ids[0]) : null
   form.value={items:ids.map((pid,i)=>({pid,version:local[i]?.version})),category:item?.category||'',group:item?.group||'',fresh:local.filter(i=>!i).length}
   dialog.value=props.local?'批量调整分类':'选品导入'
 }
-async function run(kind){
-  if(pending.value||props.preview)return
+async function run(kind,lossConsent){
+  if(pending.value||props.preview||checking.value)return
+  if(kind==='供应商设置'&&!validRate.value)return
   writing.value=true
   info.value=error.value=''
   const key=current.value
   try{
     if(kind==='供应商设置'){
-      await props.post('/admin/providers/profile',form.value)
+      const result=await props.post('/admin/providers/profile',{...form.value,upstreamMinRateBps:upstreamMinRateBps.value,lossConsent})
+      currentRisk.value=result.lossEvaluation
+      warning.value=null
       info.value='已更新供应商资料'
     }else if(kind==='选品导入'||kind==='批量调整分类'){
       const {items,category,group,fresh}=form.value
@@ -86,6 +154,14 @@ async function run(kind){
     dialog.value=''
     if(kind!=='测试连接')await props.refresh()
   }catch(e){
+    if(kind==='供应商设置'){
+      if(e.code==='LOSS_RISK_CONFIRM_REQUIRED'&&e.details?.snapshotHash){
+        warning.value=evaluation.value=e.details
+        return
+      }
+      warning.value=null
+      if(e.status===400||e.status===422){error.value=e.message;return}
+    }
     error.value=e.message+(kind==='选品导入'?'。如涉及魔方商品，请刷新核对已导入草稿。':'')
     dialog.value=''
     await props.refresh()
@@ -93,17 +169,35 @@ async function run(kind){
 }
 </script>
 <template>
+  <section v-if="!local && (alerts.length || alertError)" class="panel balanceAlerts" aria-label="上游余额告警">
+    <div v-for="a in alerts" :key="a.id" class="balanceRow">
+      <div>
+        <b>{{supplierName(a.supplierKey)}}</b> · <strong class="vendorRisk">余额 {{money(a.balanceFen)}}</strong> / 预警阈值 {{money(a.thresholdFen)}}
+        <div>{{a.message}}</div>
+      </div>
+      <t-button v-if="canResolve" theme="default" variant="outline" :loading="resolving===a.id" :disabled="pending||!!resolving" @click="resolveAlert(a.id)">标记已处理</t-button>
+    </div>
+    <div v-if="alertError" role="alert" class="vendorRisk">{{alertError}}</div>
+  </section>
   <article v-if="!local" class="panel vendors">
     <div class="sectionHead"><h2>上游供应商</h2><span class="quiet">{{sources.filter(s=>s.configured).length}} 家已配置</span></div>
     <div class="vendorGrid">
       <button v-for="s in sources" :key="s.key" :aria-pressed="current===s.key" :disabled="writing" @click="current=s.key">
-        <span><Glyph :n="s.key==='rainyun'?'Internet':'Server'"/><b>{{s.name}}</b><small :class="s.configured&&!s.paused?'ops-good':'ops-warn'">{{s.paused?'已暂停':s.configured?'已配置':'待配置'}}</small></span>
+        <span><Glyph :n="s.key==='rainyun'?'Internet':'Server'"/><b>{{s.name}}</b><small :class="s.configured&&!s.paused?'vendorGood':'vendorIdle'">{{s.paused?'已暂停':s.configured?'已配置':'待配置'}}</small></span>
         <span v-if="s.key==='ownedMofang'">魔方财务　自有实例与商品目录</span><span v-else>目录 {{s.total??0}} 项　已对接 {{s.count}}　已上架 {{s.active}}</span>
       </button>
     </div>
     <div v-if="current!=='ownedMofang'" class="vendorSheet">
-      <div><b>{{source.platform}}</b>　<span :class="source.enabled?'ops-good':'ops-warn'">{{source.enabled?'已开放采购':'真实采购关闭'}}</span>
+      <div><b>{{source.platform}}</b>　<span :class="source.enabled?'vendorGood':'vendorIdle'">{{source.enabled?'已开放采购':'真实采购关闭'}}</span>
         <p>最近同步　{{preview?'体验环境':source.lastSync?time(source.lastSync):'暂无同步时间'}}<template v-if="source.history">　已跳过停售 {{source.history}} 项</template></p>
+        <p v-if="!preview">最低进货价比例 {{payRate(source.upstreamMinRateBps)}}
+          <t-tag v-if="currentRisk?.hasLossRisk" class="vendorRisk" variant="outline">可能亏本 · {{currentRisk.affectedCount}} 款</t-tag>
+          <t-tag v-else-if="currentRisk" class="vendorGood" variant="outline">未检测到亏本风险</t-tag>
+        </p>
+        <p v-if="source.lossConsent?.active"><t-tag class="vendorRisk" variant="outline">已确认风险</t-tag>
+          {{source.lossConsent.adminUid}} · {{time(source.lossConsent.created)}}
+          <span v-if="currentRisk && currentRisk.snapshotHash!==source.lossConsent.snapshotHash">（定价已变化）</span>
+        </p>
         <p v-if="source.note">{{source.note}}</p>
       </div>
       <div class="ops-actions">
@@ -116,9 +210,10 @@ async function run(kind){
       </div>
     </div>
   </article>
-  <div v-if="error||info" class="ops-message" :class="error?'ops-warn':'ops-good'" role="status">{{error||info}}</div>
+  <div v-if="error||info" class="ops-message" :class="error?'vendorRisk':'vendorGood'" role="status">{{error||info}}</div>
   <OwnedProvider :users="users" :refresh-list="refresh" v-if="!local&&current==='ownedMofang'" @busy="writing=$event"/>
   <ProductCards v-else :key="local?'offers':current" :rows="records" :section="local?'offers':'catalog'" :initial="initial"
+    :post="post" :can-price="canPrice" @priced="info='批量调价已应用';error='';refresh()"
     :vendor="source.name" :preview="preview" :busy="pending" :imported="imported" v-model="selected">
     <template #tools>
       <button v-if="selected.length" class="link" @click="selected=[]">清除所选</button>
@@ -146,20 +241,31 @@ async function run(kind){
       <dt>供应商名称</dt><dd>{{source.name}}</dd>
       <dt>接口类型</dt><dd>{{source.platform}}</dd>
       <dt>对接环境</dt><dd>{{preview?'免登录体验':source.internal?'内部联调':'正式接口'}}</dd>
-      <dt>同步和导入</dt><dd>{{source.paused?'已暂停':source.configured?'可用':'待配置'}}</dd>
+      <dt>同步和导入</dt><dd :class="source.configured&&!source.paused?'vendorGood':'vendorIdle'">{{source.paused?'已暂停':source.configured?'可用':'待配置'}}</dd>
       <dt>已同步商品</dt><dd>{{source.total??0}} 项</dd>
       <dt>待复核商品</dt><dd>{{review}} 项</dd>
       <dt>接口凭据</dt><dd>{{preview?'体验模式不读取凭据':'由服务器管理'}}</dd>
     </dl>
     <p class="quiet">{{current==='rainyun'?'云服务器、游戏云、裸金属及对象存储按所选配置询价。支持在线收款及人工开通，自动采购关闭。':'可测试商户余额与购物车状态。新商品导入后，需在商品与定价中确认上架。'}}</p>
   </t-dialog>
-  <t-dialog v-if="dialog" visible :header="dialog" placement="center" :footer="false" width="min(480px,94vw)" :close-on-overlay-click="false" :close-btn="!writing" @close="dialog=''">
+  <t-dialog v-if="dialog && !warning" visible :header="dialog" placement="center" :footer="false" width="min(480px,94vw)" :close-on-overlay-click="false" :close-btn="!writing&&!checking" @close="!writing&&!checking&&(dialog='')">
     <div class="formBody ops-form">
       <template v-if="dialog==='供应商设置'">
         <label>供应商名称<t-input v-model="form.name" :maxlength="40"/></label>
         <label>运营备注<t-input v-model="form.note" :maxlength="120" placeholder="如负责人或适用的商品线"/></label>
+        <label>我们在上游供应商的最大折扣比例 / 最低进货价比例 (%)
+          <t-input v-model="rateInput" :disabled="checking||writing" placeholder="10–100，最多两位小数" @change="evaluation=null"/>
+        </label>
+        <p class="quiet">填写您在上游拿到的最低进货价折率（如 75% 表示七五折进货，优惠 25%；未享折扣填 100%）。系统将结合本站代理最低折扣底线自动识别是否存在亏本定价。</p>
+        <span v-if="!validRate" class="vendorRisk">请输入 10 至 100 的比例，最多两位小数。</span>
+        <div><t-button variant="outline" :loading="checking" :disabled="!validRate||writing" @click="checkRisk">检测亏本风险</t-button></div>
+        <div v-if="evaluation" role="status" :class="evaluation.hasLossRisk?'vendorRisk':'vendorGood'">
+          代理最低折扣 {{payRate(evaluation.agentMinPayBps)}} · {{evaluation.summary}}
+          <template v-if="evaluation.hasLossRisk">。保存时需核对明细并手动确认。</template>
+        </div>
+        <p v-if="error" role="alert" class="vendorRisk">{{error}}</p>
         <label><t-switch v-model="form.paused"/> 暂停同步及导入</label>
-        <p class="quiet">此设置不影响已上架商品。接口凭据仅保存在服务端。</p>
+        <p class="quiet">暂停同步不影响已上架商品。接口凭据仅保存在服务端。</p>
       </template>
       <p v-else-if="dialog==='同步目录'">从{{source.name}}拉取最新目录，更新已对接商品的规格和库存。新商品需勾选导入，停售商品将停止展示。此操作不会采购。</p>
       <template v-else>
@@ -168,12 +274,25 @@ async function run(kind){
         <label>商品分组<t-select v-model="form.group" @create="v=>form.group=v" filterable creatable clearable :options="groups.map(value=>({value,label:value}))" placeholder="如香港一区、香港二区"/></label>
         <p class="quiet">输入新名称后按回车创建。留空时沿用原分类或供应商分组。</p>
       </template>
-      <div class="ops-actions"><t-button variant="outline" theme="default" :disabled="writing" @click="dialog=''">取消</t-button>
-        <t-button :loading="writing" @click="run(dialog)">确认{{dialog==='供应商设置'?'保存':dialog==='同步目录'?'同步':'应用'}}</t-button></div>
+      <div class="ops-actions"><t-button variant="outline" theme="default" :disabled="writing||checking" @click="dialog=''">取消</t-button>
+        <t-button :loading="writing" :disabled="checking||(dialog==='供应商设置'&&!validRate)" @click="run(dialog)">确认{{dialog==='供应商设置'?'保存':dialog==='同步目录'?'同步':'应用'}}</t-button></div>
     </div>
   </t-dialog>
+  <LossWarning :visible="!!warning" :evaluation="warning" :loading="writing" @close="warning=null" @confirm="run('供应商设置',$event)"/>
 </template>
 <style scoped>
+.balanceAlerts{display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+.balanceRow{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;color:var(--sub);overflow-wrap:anywhere;line-height:1.75}
+.balanceRow b{color:var(--ink)}
+.balanceRow+.balanceRow{border-top:1px solid var(--edge);padding-top:12px}
+.vendorIdle{background:var(--soft);color:var(--sub);padding:2px 7px;border-radius:6px}
+.vendorRisk.t-tag,.vendorGood.t-tag,.ops-form [role=status]{background:var(--surface);border:1px solid var(--edge)}
+.ops-form [role=status]{padding:10px 12px;border-radius:8px}
+.vendorRisk{color:#d54941}
+.vendorGood{color:var(--mint-solid)}
+:root[theme-mode="dark"] .vendorRisk{color:#f87171}
+:root[theme-mode="dark"] .vendorGood{color:var(--mint-link)}
+
 .vendorGrid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr));gap:12px;margin:12px 0 16px}
 .vendorGrid button {display:block;border-radius:10px;border:1px solid var(--stroke);padding:13px 15px;text-align:left;background:var(--surface);min-width:0}
 .vendorGrid button[aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 0 0 .45px var(--accent),0 2px 6px #161c2713;background:color-mix(in srgb,var(--accent) 3%,var(--surface))}
@@ -185,6 +304,7 @@ async function run(kind){
 .vendorSheet{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px}
 .vendorSheet b{font-weight:600}
 .vendorInfo{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 12px;color:var(--sub);margin:0 0 15px}
-.vendorInfo dd{color:var(--ink);text-align:right;overflow-wrap:anywhere;margin:0}
+.vendorInfo dd:not([class]){color:var(--ink)}
+.vendorInfo dd{text-align:right;overflow-wrap:anywhere;margin:0}
 @media(max-width:680px){.vendorGrid{grid-template-columns:1fr;gap:8px}.vendorGrid button{padding:10px 12px}.vendorSheet .ops-actions{width:100%;justify-content:space-between}}
 </style>

@@ -162,6 +162,14 @@ function plan(o){
   item.append(footer)
   return item
 }
+// Reserve only the visible extent when a shorter panel replaces a long one.
+function keepPosition(anchor,update){
+  const top=anchor.getBoundingClientRect().top
+  document.body.style.minHeight=scrollY ? Math.ceil(scrollY+innerHeight)+'px' : ''
+  update()
+  const delta=anchor.getBoundingClientRect().top-top
+  if(Math.abs(delta)>1)scrollBy({top:delta,behavior:'instant'})
+}
 const plans=get('#plans'),offers=get('#offerList'),regions=get('#regions'),pages=get('#pages')
 function display(rows){
   if(!rows.length){
@@ -173,7 +181,7 @@ function display(rows){
   const areas=['',...new Set(rows.map(region))]
   const requested=new URLSearchParams(location.search).get('region')
   if(areas.includes(requested))area=requested
-  const tabs=areas.map(key=>control(key||'全部地域',()=>{area=key;page=0;update()}))
+  const tabs=areas.map(key=>control(key||'全部地域',()=>keepPosition(regions,()=>{area=key;page=0;update()})))
   regions.replaceChildren(...tabs)
   if(area){
     const button=tabs[areas.indexOf(area)]
@@ -181,8 +189,7 @@ function display(rows){
   }
   function change(n){
     page+=n
-    update()
-    if(regions.getBoundingClientRect().top<64)plans.scrollIntoView()
+    keepPosition(regions,update)
   }
   function update(){
     tabs.forEach((tab,i)=>tab.setAttribute('aria-pressed',String(areas[i]===area)))

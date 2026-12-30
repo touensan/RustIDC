@@ -1,19 +1,25 @@
 <script setup>
-import {siteName} from '../brand.js'
-
+import {siteName as defaultSiteName} from '../brand.js'
 import InstanceStatus from '../InstanceStatus.vue'
 import HostSummary from '../HostSummary.vue'
-const cards=ref(false)
+import ChoiceMenu from '../ChoiceMenu.vue'
+import SectionTabs from '../SectionTabs.vue'
+import { api } from '../api'
+const cards=ref(0)
 import Pager from '../Pager.vue'
 import { computed, ref, watch } from 'vue'
-import { cells, columns, offerState, jobState, options } from './model'
+import { OperatorFields, useVerification } from './StaffDesk.vue'
+import { money, cells, columns, offerState, jobState, options } from './model'
 
 const props = defineProps({
-  section: String, rows: Array, users: Map, imported: Set, initial: String, busy: Boolean, preview: Boolean,
+  canCredit: Boolean, section: String, updated: Number, initialState: String, rows: {type:Array, default:()=>[]}, users: Map, imported: Set, initial: String, busy: Boolean, preview: Boolean,
 })
 const selected = defineModel({ type: Array, default: () => [] })
-const query = ref(props.initial || '')
-const filter = ref('')
+const kind = computed(() => props.section === 'bills' ? 'invoices' : props.section)
+const remote = computed(() => !props.preview && ['orders','invoices','ledger','credits','jobs','instances','audit'].includes(kind.value))
+const uid = ref(remote.value ? props.initial || '' : '')
+const query = ref(remote.value ? '' : props.initial || '')
+const filter = ref(props.initialState || '')
 const type = ref(''), source = ref('')
 const classes = computed(()=> options([...new Set(props.rows.map(o=>o.category).filter(Boolean))]))
 const group = ref('')
@@ -22,7 +28,7 @@ const groups = computed(() => options([...new Set(props.rows.map(r => r.group).f
 const page = ref(1)
 const size = ref(10)
 const sort = ref(-1), descending = ref(false)
-const display = row => cells(props.section, row, props.users.get(row.userId)?.email, props.imported)
+const display = row => cells(props.section, row, row.email || props.users.get(row.userId)?.email, props.imported)
 const collator = new Intl.Collator('zh-CN', { numeric: true })
 const selectable = computed(() => (catalog.value || props.section==='offers') && !props.preview)
 function changeSort(index) {
@@ -32,6 +38,8 @@ function changeSort(index) {
 }
 function reset() {
   type.value = source.value = group.value = filter.value = query.value = ''
+  uid.value = from.value = to.value = ''
+  ordering.value = 'newest'
   sort.value = -1
   descending.value = false
 }
@@ -93,7 +101,127 @@ const results = computed(() => {
     collator.compare(String(a.value ?? ''), String(b.value ?? ''))
   )).map(item => item.row)
 })
-function exportCsv() {
+const from = ref(''), to = ref(''), ordering = ref('newest')
+const items = ref([]), matches = ref(0), loading = ref(false), exporting = ref(false)
+const failure = ref(''), report = ref(''), truncated = ref(false)
+const orderStates = ['待支付','支付宝待付','待核款','待开通','已支付','处理中','部分交付','已交付','已完成','已取消','已关闭','待核对']
+const presets = {
+  orders:orderStates, invoices:orderStates,
+  jobs:['review','manual','ready','working','done','unpaid','cancelled','released','冻结超时','已付待交付'],
+  instances:['运行中','已激活','已关机','已暂停','已到期','已删除'],
+  ledger:['冻结','核销','释放','充值','赠送','冲正'], credits:['人工充值','赠送','冲正'],
+  audit:['创建管理员','修改管理员','创建角色','修改角色','删除角色']
+}
+const observed = ref(new Set())
+const states = computed(() => [{id:'',label:'全部状态 / 类型'},
+  ...[...new Set([...presets[kind.value], ...observed.value, filter.value])].filter(Boolean)
+    .map(id => ({id,label:kind.value==='jobs' ? jobState({status:id}) : id}))])
+const sorts = computed(() => [
+  {id:'newest',label:'时间从新到旧'}, {id:'oldest',label:'时间从旧到新'},
+  ...(['instances','audit'].includes(kind.value) ? [] : [{id:'amount_desc',label:'金额从高到低'},{id:'amount_asc',label:'金额从低到高'}])
+])
+const params = computed(() => ({
+  q:query.value.trim(), state:filter.value, uid:uid.value.trim(),
+  from:from.value ? new Date(from.value+'T00:00:00').getTime() : null,
+  to:to.value ? new Date(to.value+'T23:59:59.999').getTime() : null,
+  page:page.value, size:size.value, sort:ordering.value
+}))
+const endpoint = computed(() => '/admin/records/'+kind.value)
+watch([uid,from,to,ordering],()=>page.value=1)
+const revision = ref(0), draft = ref(null), saving = ref(false), notice = ref('')
+const verification = useVerification()
+const orderTools = computed(()=>props.canCredit && remote.value && kind.value==='orders')
+const paymentModes = [{id:'unpaid',label:'生成待支付订单'},{id:'wallet',label:'立即扣客户余额'},{id:'offline',label:'线下已收款'}]
+const titles = {'manual-create':'手工代客建单','adjust-price':'改价',void:'作废'}
+const unpaid = row => ['unpaid','待支付'].includes(row.state || row.status)
+function editOrder(op,row) {
+  if (saving.value) return
+  verification.reset()
+  notice.value = ''
+  draft.value = op ? {op,row,target:uid.value.trim(),title:'',quantity:1,periodDays:30,
+    pricing:'unit',amount:'',cost:'0',paymentMode:'unpaid',reason:'',uncertain:false} : null
+}
+const amountFen = computed(()=>{
+  const d=draft.value
+  return Math.round(Number(d.amount)*100)*(d.op==='manual-create' && d.pricing==='unit'?d.quantity:1)
+})
+async function submitOrder(){
+  const d=draft.value
+  if (!orderTools.value || saving.value || d.uncertain || !d.reason.trim()) return
+  const body={reason:d.reason.trim(),...verification.payload()}
+  const manual=d.op==='manual-create'
+  if (manual) {
+    const target=d.target.trim()
+    if (!target || !d.title.trim()) return
+    body[target.includes('@')?'email':/^\d+$/.test(target)?'accountNo':'uid']=target
+    if (amountFen.value<d.quantity || amountFen.value>100000000) {
+      verification.state.error='订单总额须保证每件至少 0.01 元，且合计不超过 100 万元'
+      return
+    }
+    Object.assign(body,{title:d.title.trim(),quantity:d.quantity,periodDays:d.periodDays,
+      amountFen:amountFen.value,costFen:Math.round(Number(d.cost)*100),
+      paymentMode:d.paymentMode,markPaid:d.paymentMode!=='unpaid'})
+  } else if (d.op==='adjust-price') body.newTotalFen=amountFen.value
+  saving.value=true
+  verification.state.error=''
+  try {
+    const result=await api('/admin/orders/'+(manual?'':encodeURIComponent(d.row.id)+'/')+d.op,body)
+    notice.value=titles[d.op]+'成功 · '+(result.orderId || d.row?.id || result.id)
+    verification.reset()
+    draft.value=null
+    if (manual) page.value=1
+    revision.value++
+  } catch(e) {
+    verification.failed(e)
+    if (!e.status || e.status>=500) {
+      d.uncertain=true
+      verification.state.error='提交结果未确认，请关闭弹窗并核对订单后再操作。'
+      revision.value++
+    }
+  } finally { saving.value=false }
+}
+watch([params,()=>props.updated,revision], ([body],previous,onCleanup) => {
+  if (!remote.value) return
+  report.value = failure.value = ''
+  items.value = []
+  if (from.value && to.value && from.value>to.value) {
+    failure.value='结束日期不能早于开始日期'
+    loading.value=false
+    matches.value=0
+    return
+  }
+  loading.value=true
+  let active=true
+  const delay=previous?.[0] && (previous[0].q!==body.q || previous[0].uid!==body.uid) ? 300 : 0
+  const timer=setTimeout(async()=>{
+    try {
+      const result=await api(endpoint.value,body)
+      if(!active)return
+      matches.value=result.total
+      const last=Math.max(1,Math.ceil(result.total/body.size))
+      if(body.page>last){page.value=last;return}
+      items.value=result.items
+      for(const row of result.items) observed.value.add(row.status || row.kind || row.action)
+    } catch(e) {
+      if(active){failure.value=e.message; matches.value=0}
+    } finally {if(active)loading.value=false}
+  },delay)
+  onCleanup(()=>{active=false;clearTimeout(timer)})
+},{immediate:true})
+async function exportCsv() {
+  if(remote.value){
+    const body=params.value
+    exporting.value=true
+    report.value=''
+    try {
+      const result=await api(endpoint.value+'/export',body)
+      download(result.csv,result.filename)
+      truncated.value=result.truncated
+      report.value='已导出 '+result.count+' / '+result.total+' 条'+(result.truncated?'，已达导出上限，请缩小日期范围分批导出。':'')
+    } catch(e) {truncated.value=true;report.value=e.message}
+    finally {exporting.value=false}
+    return
+  }
   const csvField = value => {
     let v = String(value ?? '')
     if (/^\s*[=+@-]|^[\t\r\n]/.test(v)) v = "'" + v
@@ -101,21 +229,25 @@ function exportCsv() {
   }
   const lines = [columns[props.section], ...results.value.map(display)]
     .map(row => row.map(v => csvField(Array.isArray(v) ? v.join(' / ') : v)).join(','))
-  const url = URL.createObjectURL(new Blob(['\ufeff', lines.join('\r\n')], {type:'text/csv;charset=utf-8'}))
+  download('\ufeff'+lines.join('\r\n'),(props.preview ? '体验-' : defaultSiteName + '-') + props.section + '-' + Date.now() + '.csv')
+}
+function download(csv,filename) {
+  const url = URL.createObjectURL(new Blob([csv], {type:'text/csv;charset=utf-8'}))
   const a = document.createElement('a')
   a.href = url
-  a.download = (props.preview ? '体验-' : siteName + '-') + props.section + '-' + Date.now() + '.csv'
+  a.download = filename
   a.click()
   setTimeout(() => URL.revokeObjectURL(url), 10000)
 }
-const visible = computed(() => results.value.slice((page.value - 1) * size.value, page.value * size.value))
+const total = computed(()=>remote.value ? matches.value : results.value.length)
+const visible = computed(() => remote.value ? items.value : results.value.slice((page.value - 1) * size.value, page.value * size.value))
 const available = computed(() => visible.value.map(row => row.pid))
 const count = computed(() => available.value.filter(pid => selected.value.includes(pid)).length)
 function toggle(ids, value) {
   selected.value = value ? [...new Set([...selected.value, ...ids])] : selected.value.filter(pid => !ids.includes(pid))
 }
 watch([query, type, source, filter, group, size, sort, descending], () => page.value = 1)
-watch(results, rows => page.value = Math.min(page.value, Math.ceil(rows.length / size.value) || 1))
+if (!remote.value) watch(results, rows => page.value = Math.min(page.value, Math.ceil(rows.length / size.value) || 1))
 </script>
 
 <template>
@@ -127,28 +259,39 @@ watch(results, rows => page.value = Math.min(page.value, Math.ceil(rows.length /
       <t-input class="ops-search" v-model="query" clearable :placeholder="catalog?'搜索商品名称或编号':'搜索名称、编号或关键词'" aria-label="搜索记录">
         <template #prefix-icon><Glyph n="Search" /></template>
       </t-input>
+      <div v-if="remote" class="recordFilters">
+        <t-input v-model="uid" clearable placeholder="客户编号 / UID" aria-label="客户编号或 UID"/>
+        <ChoiceMenu v-model="filter" :choices="states" label="状态或类型" search="查找状态" v-slot="{item}">{{item.label}}</ChoiceMenu>
+        <ChoiceMenu v-model="ordering" :choices="sorts" label="排序" v-slot="{item}">{{item.label}}</ChoiceMenu>
+        <label>开始日期<input type="date" v-model="from"></label>
+        <label>结束日期<input type="date" v-model="to"></label>
+      </div>
+      <template v-else>
       <t-select v-if="section==='offers'" v-model="source" clearable :options="[{label:'雨云',value:'rainyun'},{label:'魔方财务',value:'primary'}]" placeholder="全部供应商" aria-label="供应商"/>
       <t-select v-if="classes.length" v-model="type" filterable clearable :options="classes" placeholder="商品分类" aria-label="商品分类"/>
       <t-select v-if="catalog||section==='offers'" v-model="group" filterable clearable :options="groups" placeholder="全部分组" aria-label="商品分组" />
       <t-select v-model="filter" clearable :filterable="!catalog" :options="choices" :placeholder="catalog?'对接状态':section==='offers'?'上架状态':'全部分类'" aria-label="分类筛选" :style="catalog ? {} : {width:'136px'}" />
-      <button v-if="filter || type || source || group || query || sort >= 0" class="link" @click="reset">重置</button>
-      <span v-if="!catalog" class="quiet">共 {{ results.length }} 条</span>
+      </template>
+      <button v-if="uid || from || to || ordering!=='newest' || filter || type || source || group || query || sort >= 0" class="link" @click="reset">重置</button>
+      <span v-if="!catalog" class="quiet">共 {{ total }} 条</span>
       <div class="grow"></div>
-      <div v-if="section==='instances'" class="hostView" role="group" aria-label="实例视图">
-        <button type="button" :aria-pressed="!cards" @click="cards=false">表格</button>
-        <button type="button" :aria-pressed="cards" @click="cards=true">卡片</button>
-      </div>
+      <SectionTabs v-if="section==='instances'" v-model="cards" :items="['表格','卡片']"/>
       <slot name="tools" />
-      <t-button v-if="!catalog" theme="default" variant="outline" :disabled="!results.length" @click="exportCsv">
+      <t-button v-if="orderTools" :disabled="busy" @click="editOrder('manual-create')">手工代客建单</t-button>
+      <t-button v-if="!catalog" theme="default" variant="outline" :loading="exporting" :disabled="!total || loading || exporting" @click="exportCsv">
         <template #icon><Glyph n="Download" /></template>导出 CSV
       </t-button>
     </div>
-    <Pager v-model:page="page" v-model:size="size" :total="results.length">
-      <div v-if="section==='instances'&&cards&&visible.length" class="hostCards">
+    <p v-if="notice && orderTools" class="ops-good" role="status">{{notice}}</p>
+    <p v-if="report" role="status" :class="truncated?'ops-warn':'ops-good'">{{report}}</p>
+    <p v-if="failure" class="ops-warn" role="alert">{{failure}}</p>
+    <Pager v-else :disabled="loading" v-model:page="page" v-model:size="size" :total="total">
+      <div v-if="loading" class="empty" role="status">正在读取记录…</div>
+      <div v-else-if="section==='instances'&&cards&&visible.length" class="hostCards">
         <section v-for="r in visible" :key="r.id">
           <header><strong>{{r.name}}</strong><InstanceStatus :row="r"/></header>
           <div class="quiet">{{r.id}} · {{r.region}}</div>
-          <HostSummary :host="r" :owner="users.get(r.userId)?.email||r.userId"/>
+          <HostSummary :host="r" :owner="r.email||users.get(r.userId)?.email||r.userId"/>
           <div>{{r.spec}}</div>
           <div class="ops-actions"><slot name="action" :row="r"/></div>
         </section>
@@ -161,9 +304,9 @@ watch(results, rows => page.value = Math.min(page.value, Math.ceil(rows.length /
                 :disabled="busy || !available.length" @change="toggle(available, $event)">本页</t-checkbox>
             </th>
             <th v-for="(title,i) in columns[section]" :key="title" :aria-sort="sort !== i ? 'none' : descending ? 'descending' : 'ascending'">
-              <button class="ops-sort" @click="changeSort(i)">{{ title }}<i aria-hidden="true">{{ sort !== i ? '↕' : descending ? '↓' : '↑' }}</i></button>
+              <span v-if="remote">{{title}}</span><button v-else class="ops-sort" @click="changeSort(i)">{{ title }}<i aria-hidden="true">{{ sort !== i ? '↕' : descending ? '↓' : '↑' }}</i></button>
             </th>
-            <th v-if="$slots.action">操作</th>
+            <th v-if="$slots.action || orderTools">操作</th>
           </tr></thead>
           <tbody>
             <tr v-for="r in visible" :key="r.id ?? r.pid ?? r.orderId">
@@ -176,7 +319,12 @@ watch(results, rows => page.value = Math.min(page.value, Math.ceil(rows.length /
                 <div v-else-if="Array.isArray(v)">{{ v[0] || '—' }}<small>{{ v[1] || '—' }}</small></div>
                 <span v-else :class="{ 'ops-warn': ['需同步', '待核对', '核对中', '部分交付'].includes(v), 'ops-good': ['已上架', '已支付', '已对接','运行中','已激活'].includes(v) }">{{ v ?? '—' }}</span>
               </td>
-              <td v-if="$slots.action" data-label="操作"><div class="ops-actions"><slot name="action" :row="r" /></div></td>
+              <td v-if="$slots.action || orderTools" data-label="操作"><div class="ops-actions"><slot name="action" :row="r" />
+                <template v-if="orderTools && unpaid(r)">
+                  <button class="link" :disabled="busy" @click="editOrder('adjust-price',r)">改价</button>
+                  <button class="link orderDanger" :disabled="busy" @click="editOrder('void',r)">作废</button>
+                </template>
+              </div></td>
             </tr>
           </tbody>
         </table>
@@ -188,12 +336,55 @@ watch(results, rows => page.value = Math.min(page.value, Math.ceil(rows.length /
       </div>
     </Pager>
   </article>
+  <t-dialog v-if="draft && orderTools" visible :header="titles[draft.op]" placement="center" width="min(540px,94vw)"
+    :footer="false" :close-btn="!saving" :close-on-overlay-click="false" @close="editOrder()">
+    <form class="orderForm" autocomplete="off" @submit.prevent="submitOrder">
+      <fieldset :disabled="saving || draft.uncertain">
+        <template v-if="draft.op==='manual-create'">
+          <label class="orderSpan">客户 UID / 账号 / 邮箱<input required v-model.trim="draft.target" maxlength="190"></label>
+          <label class="orderSpan">商品名称<input required v-model.trim="draft.title" maxlength="96"></label>
+          <label>数量<input required type="number" min="1" max="20" v-model="draft.quantity"></label>
+          <label>周期（天）<input required type="number" min="1" max="3650" v-model="draft.periodDays"></label>
+          <div class="orderSpan"><ChoiceMenu label="计价方式" v-model="draft.pricing" :choices="[{id:'unit',label:'按单价录入'},{id:'total',label:'按总额录入'}]" v-slot="{item}">{{item.label}}</ChoiceMenu></div>
+          <label>{{draft.pricing==='unit'?'单价':'订单总额'}}（元）<input required type="number" min="0.01" max="1000000" step="0.01" v-model="draft.amount"></label>
+          <label>预估总成本（元）<input required type="number" min="0" max="1000000" step="0.01" v-model="draft.cost"></label>
+          <ChoiceMenu class="orderSpan" label="支付方式" v-model="draft.paymentMode" :choices="paymentModes" v-slot="{item}">{{item.label}}</ChoiceMenu>
+          <b class="orderSpan">订单总额 {{money(amountFen)}} {{draft.paymentMode==='wallet'?' · 将冻结客户余额':draft.paymentMode==='offline'?' · 请确认已收到款项':''}}</b>
+        </template>
+        <template v-else>
+          <div class="orderSpan">订单 {{draft.row.id}} · {{draft.row.email || draft.row.userId}}<br>原总额 {{money(draft.row.amount)}}</div>
+          <label class="orderSpan" v-if="draft.op==='adjust-price'">新总额（元）<input required type="number" min="0.01" max="1000000" step="0.01" v-model="draft.amount"></label>
+          <b v-else class="orderSpan orderDanger">作废后该订单将无法继续支付。</b>
+        </template>
+        <label class="orderSpan">操作原因<input required maxlength="300" v-model.trim="draft.reason"></label>
+        <OperatorFields class="orderSpan" :verification="verification"/>
+      </fieldset>
+      <footer>
+        <t-button type="button" theme="default" variant="outline" :disabled="saving" @click="editOrder()">取消</t-button>
+        <t-button type="submit" :theme="draft.op==='void'?'danger':'primary'" :loading="saving"
+          :disabled="draft.uncertain || !draft.reason || draft.op==='manual-create' && (!draft.target || !draft.title)">
+          确认{{draft.op==='manual-create'?'建单':titles[draft.op]}}
+        </t-button>
+      </footer>
+    </form>
+  </t-dialog>
 </template>
 
 <style scoped>
-.hostView{display:inline-flex;background:var(--soft);border:1px solid var(--stroke);border-radius:8px;padding:3px}
-.hostView button{padding:4px 14px;border-radius:5px;color:var(--sub)}
-.hostView button[aria-pressed=true]{background:var(--surface);color:var(--ink);box-shadow:0 1px 3px #0002;font-weight:600}
+.orderForm{max-height:72dvh;overflow:auto;overflow-wrap:anywhere;color:var(--ink)}
+.orderForm fieldset{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;border:0;padding:2px;margin:0;min-width:0}
+.orderForm .orderSpan{grid-column:1/-1}
+.orderForm label{display:grid;gap:5px;min-width:0}
+.orderForm input{box-sizing:border-box;min-width:0;width:100%;border:1px solid var(--stroke);border-radius:8px;padding:9px;color:inherit;background:var(--surface)}
+.orderForm footer{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:10px;padding:14px 0 2px}
+.orderDanger,.ops-warn{color:#d54941}
+:root[theme-mode="dark"] :is(.orderDanger,.ops-warn){color:#f87171}
+
+.recordFilters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));align-items:center;gap:8px;flex:1 1 800px;min-width:0}
+.recordFilters label{display:grid;gap:3px;color:var(--sub);font-size:12px;min-width:0}
+.recordFilters input{min-width:0;width:100%;box-sizing:border-box;background:var(--surface);color:var(--ink);border:1px solid var(--stroke);border-radius:7px;padding:6px}
+:root[theme-mode="dark"] .recordFilters input{color-scheme:dark}
+@media(max-width:600px){.recordFilters{grid-template-columns:repeat(2,minmax(0,1fr))}.recordFilters>:first-child{grid-column:1/-1}}
 .hostCards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));gap:16px}
 .hostCards section{border:1px solid var(--stroke);border-radius:10px;display:flex;flex-direction:column;gap:10px;padding:16px;min-width:0;overflow-wrap:anywhere}
 .hostCards header{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}

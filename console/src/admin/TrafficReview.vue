@@ -1,4 +1,6 @@
 <script setup>
+import {OperatorFields,useVerification} from './StaffDesk.vue'
+const verification=useVerification()
 import Pager from '../Pager.vue'
 const page=ref(1),size=ref(10)
 import { ref } from 'vue'
@@ -6,17 +8,17 @@ import { api } from '../api'
 import { money,time } from './model'
 defineProps({rows:Array})
 const emit=defineEmits(['refresh'])
-const target=ref(''), delivered=ref(''), reason=ref(''), password=ref(''), busy=ref(false), error=ref('')
+const target=ref(''), delivered=ref(''), reason=ref(''),  busy=ref(false)
 function select(id){
-  target.value=id;reason.value='';password.value='';error.value='';delivered.value=''
+  target.value=id;reason.value='';verification.reset();delivered.value=''
 }
 async function resolve(){
   if(!delivered.value || busy.value || !reason.value.trim())return
   busy.value=true
   try{
-    await api('/admin/traffic/'+target.value,{delivered:delivered.value==='done',reason:reason.value,password:password.value})
+    await api('/admin/traffic/'+target.value,{delivered:delivered.value==='done',reason:reason.value,...verification.payload()})
     select('');emit('refresh')
-  }catch(e){error.value=e.message}finally{busy.value=false;password.value=''}
+  }catch(e){verification.failed(e)}finally{busy.value=false}
 }
 </script>
 <template>
@@ -30,9 +32,8 @@ async function resolve(){
           <small>流水 {{r.id}} · 客户 {{r.userId}}</small>
           <t-select v-model="delivered" placeholder="选择核对结果" :options="[{value:'done',label:'已到账，扣除冻结金额'},{value:'released',label:'未交付且未扣款，解冻返还'}]"/>
           <t-input v-model="reason" placeholder="填写凭证号与核对说明" :maxlength="160"/>
-          <t-input v-model="password" type="password" placeholder="管理员密码" autocomplete="off"/>
-          <p v-if="error" role="alert">{{error}}</p>
-          <div><t-button :loading="busy" :disabled="!password||!delivered||!reason.trim()" type="submit">确认{{delivered==='done'?'扣款':delivered?'解冻':'处理'}}</t-button></div>
+          <OperatorFields :verification="verification"/>
+          <div><t-button :loading="busy" :disabled="!verification.state.password||!delivered||!reason.trim()" type="submit">确认{{delivered==='done'?'扣款':delivered?'解冻':'处理'}}</t-button></div>
         </form>
       </div>
     </Pager>

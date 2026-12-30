@@ -16,6 +16,16 @@ export function units(input) {
   const n = Number(match[1] + (match[2] || '').padEnd(2, '0'))
   return Number.isSafeInteger(n) ? n : null
 }
+export function pricingUnits(input, mode) {
+  const text = String(input).trim()
+  if ((mode === 'markup' || mode === 'add') && /^-\d/.test(text)) {
+    const n = units(text.slice(1))
+    return n === null ? null : -n
+  }
+  return units(text)
+}
+export const payRate = bps => Number.isInteger(bps) ? bps / 100 + '%' + (bps === 7500 ? '（七五折）' : '') : '—'
+export const applyRate = (fen, bps) => Math.ceil(fen * bps / 10000)
 export function price(cost, mode, value) {
   if (![cost, value].every(Number.isSafeInteger)) return null
   if (mode === 'retail') return cost

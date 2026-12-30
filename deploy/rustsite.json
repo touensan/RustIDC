@@ -1,6 +1,6 @@
 {
   "entry": "rustidc",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "health": "/health/ready",
   "app": {
     "schema": 1,

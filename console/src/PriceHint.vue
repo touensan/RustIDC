@@ -54,7 +54,7 @@ onBeforeUnmount(hide)
 <style scoped>
 .priceHint{position:relative;display:inline-flex;vertical-align:middle;line-height:1;font-size:12px}
 .priceHint button{display:grid;place-items:center;width:30px;height:30px;touch-action:manipulation;color:var(--mute)}
-.priceHint button span{display:grid;place-items:center;width:15px;height:15px;border-radius:50%;border:1.4px solid currentColor;font:bold 11px/1 Arial}
+.priceHint button span{display:grid;place-items:center;width:15px;height:15px;border-radius:50%;border:1.4px solid currentColor;font:bold 11px/1 var(--td-font-family)}
 .priceHint button:is(:hover,[aria-expanded=true]){color:var(--pick)}
 .explanation{position:absolute;z-index:25;top:100%;left:0;display:block;width:min(278px,100vw - 24px);color:var(--surface);background:var(--ink);padding:11px 13px;border-radius:10px;box-shadow:0 6px 24px #121e312b;font-weight:400;line-height:1.7;text-align:left;white-space:normal;overflow-wrap:anywhere}
 .explanation.above{top:auto;bottom:100%}

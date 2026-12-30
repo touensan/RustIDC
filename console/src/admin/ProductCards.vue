@@ -1,14 +1,16 @@
 <script setup>
-import {siteName} from '../brand.js'
-
+import {siteName as defaultSiteName} from '../brand.js'
 import { localizedMatch } from "../i18n"
+import ChoiceMenu from '../ChoiceMenu.vue'
+import LossWarning from './LossWarning.vue'
+import { copy } from '../cloud'
 import Pager from '../Pager.vue'
 import { computed, ref, watch } from 'vue'
-import { cells, columns, offerState, options, money, rule } from './model'
+import { cells, columns, offerState, options, money, rule, pricingUnits } from './model'
 import { unique } from '../selection'
 
 const props = defineProps({
-  section:String, rows:Array, vendor:String, imported:Set, initial:String, busy:Boolean, preview:Boolean,
+  post:Function, canPrice:Boolean, section:String, rows:Array, vendor:String, imported:Set, initial:String, busy:Boolean, preview:Boolean,
 })
 const selected = defineModel({ type:Array, default:()=>[] })
 const catalog = computed(()=>props.section==='catalog')
@@ -67,12 +69,13 @@ function exportCsv() {
   const url = URL.createObjectURL(new Blob(['\ufeff', lines.join('\r\n')], {type:'text/csv;charset=utf-8'}))
   const a = document.createElement('a')
   a.href = url
-  a.download = (props.preview ? '体验-' : siteName + '-') + props.section + '-' + Date.now() + '.csv'
+  a.download = (props.preview ? '体验-' : defaultSiteName + '-') + props.section + '-' + Date.now() + '.csv'
   a.click()
   setTimeout(() => URL.revokeObjectURL(url), 10000)
 }
 const visible = computed(() => results.value.slice((page.value - 1) * size.value, page.value * size.value))
-const available = computed(() => visible.value.map(row => row.pid))
+const rowKey = row => catalog.value ? row.pid : row.id
+const available = computed(() => visible.value.map(rowKey))
 const count = computed(() => available.value.filter(pid => selected.value.includes(pid)).length)
 function toggle(ids, value) {
   selected.value = value ? [...new Set([...selected.value, ...ids])] : selected.value.filter(pid => !ids.includes(pid))
@@ -80,6 +83,57 @@ function toggle(ids, value) {
 watch([query, type, source, filter, group, size, sort, descending], () => page.value = 1)
 watch(results, rows => page.value = Math.min(page.value, Math.ceil(rows.length / size.value) || 1))
 const icon = r => ({rgs:'Gamepad',ros:'HardDiskStorage',ssl:'Certificate',domain:'Earth',ai:'App',rca:'Layers'})[r.family] || 'Server'
+const emit=defineEmits(['priced'])
+const copyLink = row => copy(location.origin+location.pathname+'#/create/rcs/buy/'+encodeURIComponent(row.id))
+const batch=ref(null), impact=ref(null), warning=ref(null), saving=ref(false), priceError=ref('')
+const fields=[['新购','mode','value'],['续费','renewMode','renewValue']]
+const priceModes=[
+  {id:'markup',label:'比例加价'}, {id:'add',label:'固定加价'},
+  {id:'fixed',label:'固定售价'}, {id:'retail',label:'跟随标准价'},
+]
+function openBatch(){
+  batch.value={offerIds:[...selected.value],mode:'markup',value:'',renewMode:'markup',renewValue:''}
+  impact.value=warning.value=null
+  priceError.value=''
+}
+function changeMode(mode,value,id){
+  if(batch.value[mode]===id)return
+  batch.value[mode]=id
+  batch.value[value]=id==='retail'?'0':''
+}
+async function priceBatch(dryRun,lossConsent){
+  if(saving.value||props.busy||!props.canPrice||props.preview||!batch.value||(!dryRun&&!impact.value))return
+  const body={...batch.value,dryRun,lossConsent}
+  priceError.value=''
+  for(const [label,key,field] of fields){
+    const mode=body[key], units=pricingUnits(body[field],mode)
+    if(units===null || Math.abs(units)>1000000000 || (mode==='fixed' && !units) ||
+      (mode==='markup' && (units < -9999 || units > 1000000))){
+      priceError.value=label+(mode==='markup'?'加价比例须在 -99.99% 至 10000% 之间':'金额无效，请填写有效金额，最多两位小数')
+      return
+    }
+    body[field]=units
+  }
+  saving.value=true
+  try{
+    const result=await props.post('/admin/offers/batch-price',body)
+    if(dryRun){
+      if(result.preview?.length!==body.offerIds.length)throw Error('预演结果不完整，请刷新后重新选择商品')
+      impact.value=result
+      return
+    }
+    batch.value=impact.value=warning.value=null
+    selected.value=[]
+    emit('priced')
+  }catch(e){
+    if(!dryRun && e.status===409 && e.code==='LOSS_RISK_CONFIRM_REQUIRED' && e.details?.snapshotHash){
+      warning.value=e.details
+    }else{
+      warning.value=impact.value=null
+      priceError.value=e.message
+    }
+  }finally{saving.value=false}
+}
 </script>
 <template>
   <div :class="catalog?'catalog-list':'offers-list'">
@@ -108,20 +162,24 @@ const icon = r => ({rgs:'Gamepad',ros:'HardDiskStorage',ssl:'Certificate',domain
           :disabled="busy || !available.length" @change="toggle(available,$event)">全选本页</t-checkbox>
         <button class="link" v-if="filtered" @click="reset">重置</button>
         <div class="grow"></div>
+        <t-button v-if="!catalog && !preview && canPrice" :disabled="busy || !selected.length || selected.length>200" @click="openBatch">批量调价</t-button>
         <slot name="tools"/>
       </div>
       <p v-if="selected.length>200" class="ops-warn">每次最多处理 200 项，请减少所选商品。</p>
     </article>
     <Pager v-model:page="page" v-model:size="size" :total="results.length">
       <div v-if="visible.length" class="product-grid">
-        <article v-for="r in visible" :key="r.pid" class="panel product-card" :class="{chosen:selected.includes(r.pid)}" :data-pid="r.pid">
+        <article v-for="r in visible" :key="rowKey(r)" class="panel product-card" :class="{chosen:selected.includes(rowKey(r))}" :data-pid="r.pid">
           <div class="product-head">
-            <t-checkbox v-if="!preview" :checked="selected.includes(r.pid)" :disabled="busy" :aria-label="'选择 '+r.name" @change="toggle([r.pid],$event)"/>
+            <t-checkbox v-if="!preview" :checked="selected.includes(rowKey(r))" :disabled="busy" :aria-label="'选择 '+r.name" @change="toggle([rowKey(r)],$event)"/>
             <Glyph v-else :n="icon(r)"/>
             <h3>{{r.name}}</h3>
             <span class="product-state" :class="{'ops-good':['已上架','已对接'].includes(state(r)),'ops-warn':!catalog&&(r.stale||r.unavailable)}">{{state(r)}}</span>
           </div>
           <div class="product-id">{{catalog?vendor:vendors[r.supplier==='rainyun'?0:1].label}} · {{r.pid}}<template v-if="!catalog && r.version!=null"> · v{{r.version}}</template></div>
+          <div v-if="!catalog && r.visibility==='unlisted'" class="product-meta directLink">
+            <span>仅直链</span><button class="link" @click="copyLink(r)">复制直购链接</button>
+          </div>
           <div class="product-spec">
             <b><Glyph :n="icon(r)"/> {{r.category||'云服务器'}}</b>
             <span v-if="r.group || r.region">{{unique([r.group,r.region]).join(' · ')}}</span>
@@ -145,9 +203,69 @@ const icon = r => ({rgs:'Gamepad',ros:'HardDiskStorage',ssl:'Certificate',domain
         <button v-if="filtered" class="link" @click="reset">清除筛选</button>
       </div>
     </Pager>
+    <t-dialog v-if="batch && !warning" visible header="批量调价" placement="center" width="min(720px,94vw)"
+      :footer="false" :close-on-overlay-click="false" :close-btn="!saving" :close-on-esc-keydown="!saving" @close="!saving && (batch=null)">
+      <div class="batchBody">
+        <b>已选 {{batch.offerIds.length}} 款商品</b>
+        <template v-if="!impact">
+          <div v-for="[label,key,field] in fields" :key="key" class="batchRate">
+            <div>{{label}}定价
+              <ChoiceMenu :model-value="batch[key]" :label="label+'定价'" :choices="priceModes" :disabled="saving" @update:model-value="changeMode(key,field,$event)">
+                <template #default="{item}">{{item.label}}</template>
+              </ChoiceMenu>
+            </div>
+            <label v-if="batch[key]!=='retail'">{{batch[key]==='markup'?'加价比例（%）':batch[key]==='fixed'?'售价（元）':'加价（元）'}}
+              <t-input v-model="batch[field]" :disabled="saving" placeholder="最多两位小数"/>
+            </label>
+            <span v-else>仅适用于雨云商品</span>
+          </div>
+        </template>
+        <template v-else>
+          <div>新购 {{rule(batch.mode,pricingUnits(batch.value,batch.mode))}} · 续费 {{rule(batch.renewMode,pricingUnits(batch.renewValue,batch.renewMode))}}</div>
+          <div class="impactList" tabindex="0">
+            <table aria-label="新购价格预演">
+              <thead><tr><th>商品</th><th>原价</th><th>调后价</th><th>成本</th><th>毛利</th></tr></thead>
+              <tbody><tr v-for="row in impact.preview" :key="row.offerId">
+                <td>{{row.name || row.offerId}}</td><td>{{money(row.oldPriceFen)}}</td><td>{{money(row.newPriceFen)}}</td>
+                <td>{{money(row.costFen)}}</td><td :class="{priceRisk:row.marginFen<0}">{{money(row.marginFen)}}</td>
+              </tr></tbody>
+            </table>
+          </div>
+          <div v-if="impact.lossEvaluation?.hasLossRisk" class="priceRisk">{{impact.lossEvaluation.summary}}，应用时需手动确认。</div>
+        </template>
+        <div v-if="priceError" role="alert" class="priceRisk">{{priceError}}</div>
+        <div class="batchActions">
+          <t-button theme="default" variant="outline" :disabled="saving" @click="impact ? impact=null : batch=null">{{impact?'返回修改':'取消'}}</t-button>
+          <t-button :loading="saving" :disabled="busy" @click="priceBatch(!impact)">{{impact?'应用批量调价':'预演价格影响'}}</t-button>
+        </div>
+      </div>
+    </t-dialog>
+    <LossWarning :visible="!!warning" :evaluation="warning" :loading="saving" @close="warning=null" @confirm="priceBatch(false,$event)"/>
   </div>
 </template>
 <style scoped>
+.directLink.product-meta{margin-top:0}
+.directLink span{background:var(--soft);color:var(--sub);padding:3px 8px;border-radius:6px}
+.batchBody{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;color:var(--ink);overflow-wrap:anywhere}
+.batchRate{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:end;gap:12px;line-height:2}
+.batchRate span{color:var(--sub)}
+.batchBody,.product-batch{--td-brand-color:var(--mint-solid);--action-text:white;--td-brand-color-hover:var(--mint-hover);--td-brand-color-active:var(--mint-active)}
+:root[theme-mode="dark"] :is(.batchBody,.product-batch){--td-brand-color:var(--mint);--action-text:var(--surface);--td-brand-color-hover:var(--mint-link);--td-brand-color-active:var(--mint)}
+.batchActions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
+.impactList{max-height:42dvh;overflow:auto;border:1px solid var(--edge);border-radius:8px}
+.impactList table{width:100%;table-layout:fixed;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.impactList :is(th,td){padding:8px;text-align:right;white-space:normal;overflow-wrap:anywhere}
+.impactList :is(th,td):first-child{width:30%;text-align:left}
+.impactList th{position:sticky;top:0;z-index:2;background:var(--soft);color:var(--sub)}
+.impactList tr+tr{border-top:1px solid var(--edge)}
+.priceRisk{color:#d54941}
+:root[theme-mode="dark"] .priceRisk{color:#f87171}
+@media(max-width:540px){
+  .batchRate{grid-template-columns:minmax(0,1fr);gap:4px}
+  .impactList table{font-size:12px}
+  .impactList :is(th,td){padding:6px 2px}
+  .impactList :is(th,td):first-child{width:22%}
+}
 .catalog-list,.offers-list{margin-top:var(--g);min-width:0}
 .product-tools small,.product-id{font-size:12px;font-weight:400;color:var(--mute)}
 .product-tools small{margin-left:5px;white-space:nowrap}

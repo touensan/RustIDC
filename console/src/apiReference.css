@@ -32,7 +32,7 @@
 .apiOps svg{color:var(--api-muted)}
 .apiRef .verb{padding:2px 6px;font:700 12px/1.6 ui-monospace,Consolas,monospace;letter-spacing:.02em;border-radius:5px;flex:none;width:48px;text-align:center}
 .verb.get{background:#def6f0;color:#08735e}
-.verb.post{background:#fff0d9;color:#9e4e00}
+.verb.post{background:var(--soft);color:var(--sub)}
 .apiOperation[hidden]{display:none}
 .apiOperation:target{scroll-margin:20px}
 .apiOperation+.apiOperation:not([hidden]){margin-top:0}
@@ -71,3 +71,8 @@
   .apiPath code{font-size:14px}
   .apiBody dl div{grid-template-columns:1fr;gap:4px}
 }
+.apiRules a{color:var(--api-link);text-decoration:underline;text-underline-offset:3px}
+.apiCodes{grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr))}
+.apiCodes span{align-items:baseline}
+.apiRef .apiCheck{margin-top:12px}
+.apiRef .verb.post{background:var(--api-active);color:var(--api-link)}

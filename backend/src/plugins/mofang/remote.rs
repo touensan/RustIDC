@@ -184,6 +184,7 @@ pub(super) fn power_state(reply: &Value) -> &'static str {
 
 pub async fn run(p: &Provider, action: &str, input: &Value) -> Result<Value> {
     match action {
+        "lookup_create" => lookup_create(p, input).await,
         "invoice" => verified_bill(p, input).await,
         "create" => place(p, input).await,
         "settle" => settle(p, input).await,
@@ -278,6 +279,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn lookup_create_matches_only_recent_exact_invoices() {
+        let input = json!({"created":1800000000500_i64,"pid":"12","cost":990});
+        let row = json!({"id":81,"status":"Paid","create_time":1800000001,"pid":12,"subtotal":"9.90"});
+        let until = 1800000002000_i64;
+        assert_eq!(recent_invoice(&row,&input,until).unwrap().as_deref(),Some("81"));
+        for (k,v) in [("pid",json!(13)),("subtotal",json!("9.91")),("create_time",json!(1799999999)),("create_time",json!(1800000003))] {
+            let mut wrong = row.clone();
+            wrong[k]=v;
+            assert!(recent_invoice(&wrong,&input,until).unwrap().is_none());
+        }
+        let item = json!({"invoiceId":"81","hostId":"42","paid":true,"status":"Paid"});
+        assert_eq!(lookup_result(vec![],false)["ambiguous"],false);
+        let single = lookup_result(vec![item.clone()],false);
+        assert_eq!(single["found"],false);
+        assert_eq!(single["candidates"][0]["hostId"],"42");
+        let truncated = lookup_result(vec![item.clone()],true);
+        assert_eq!(truncated["ambiguous"],true);
+        assert_eq!(truncated["incomplete"],true);
+        let multiple = lookup_result(vec![item,json!({"invoiceId":"82"})],false);
+        assert_eq!(multiple["found"],false);
+        assert_eq!(multiple["ambiguous"],true);
+        assert_eq!(multiple["candidates"].as_array().unwrap().len(),2);
+    }
+
+    #[test]
     fn bill_evidence() {
         let mut data = json!({"invoices":[{"id":7,"status":"Unpaid","subtotal":"12.3"}]});
         assert_eq!(
@@ -324,6 +350,13 @@ mod tests {
 }
 
 // Merchant-side calls use only state written by the worker. Never forward a client path or body.
+#[cfg(not(feature = "lab"))]
+pub async fn merchant_id(p: &Provider) -> Result<String> {
+    let page = read(p, "/cart/check_page", &[]).await?;
+    ensure!(page["user_login"] == true, "REVIEW 商户登录失效");
+    required(&page["user_info"], "id")
+}
+
 pub async fn preflight(p: &Provider, cost: i64) -> Result<Value> {
     let cart = read(p, "/cart/get_shop_data", &[]).await?;
     let page = read(p, "/cart/check_page", &[]).await?;
@@ -546,9 +579,77 @@ fn confirm_detail(data: &mut Value, details: &Value, host: &str, i: &Value) -> R
     data["currency"] = details["currency"].clone();
     Ok(())
 }
+fn recent_invoice(row: &Value, input: &Value, until: i64) -> Result<Option<String>> {
+    let start = input["created"].as_i64().filter(|n| *n > 0 && *n <= until)
+        .context("REVIEW 缺少采购时间")?;
+    let timestamp = ["create_time", "created", "date", "createtime"].iter()
+        .find_map(|k| row.get(*k)).context("REVIEW 缺少账单时间")?;
+    let time = scalar(timestamp)?.parse::<i64>()?;
+    let in_window = match time {
+        1_000_000_000..=9_999_999_999 => (start / 1000..=until / 1000).contains(&time),
+        1_000_000_000_000..=9_999_999_999_999 => (start..=until).contains(&time),
+        _ => bail!("REVIEW 账单时间单位不明"),
+    };
+    if !in_window || !matches!(row["status"].as_str(), Some("Paid" | "Unpaid")) {
+        return Ok(None);
+    }
+    if let Some(amount) = row.get("subtotal").or_else(|| row.get("amount")) {
+        if cents(amount)? != expected(input)? { return Ok(None); }
+    }
+    if let Some(pid) = row.get("productid").or_else(|| row.get("pid")) {
+        if id(pid)? != required(input, "pid")? { return Ok(None); }
+    }
+    Ok(Some(required(row, "id")?))
+}
+
+fn lookup_result(candidates: Vec<Value>, incomplete: bool) -> Value {
+    json!({"found":false,"ambiguous":incomplete || candidates.len()>1,
+        "incomplete":incomplete,"candidates":candidates})
+}
+
+// GET only. Never infer uniqueness from an incomplete page or failed detail read.
+async fn lookup_create(p: &Provider, input: &Value) -> Result<Value> {
+    let until = crate::now();
+    let mut candidates = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut expected_total = None;
+    for page in 1..=10 {
+        let data = read(p, "/invoices", &[("page".into(),page.to_string()),("limit".into(),"100".into())]).await?;
+        let rows = ["invoices","list","rows"].iter().find_map(|k| data[*k].as_array())
+            .context("REVIEW 缺少账单列表")?;
+        let total = data.get("count").or_else(||data.get("total"))
+            .map(|v| scalar(v)?.parse::<usize>().context("REVIEW 账单数量无效")).transpose()?;
+        for row in rows {
+            if !seen.insert(required(row,"id")?) { return Ok(lookup_result(candidates,true)); }
+            let Some(bill) = recent_invoice(row,input,until)? else { continue };
+            let mut request = input.clone();
+            request["invoiceId"] = json!(bill);
+            if let Some(mut item) = check_bill(p,&request,true).await? {
+                item["hostId"] = item["externalId"].clone();
+                item["status"] = json!(if item["paid"] == true {"Paid"} else {"Unpaid"});
+                candidates.push(item);
+            }
+        }
+        if total.is_none() || (expected_total.is_some() && total != expected_total) {
+            return Ok(lookup_result(candidates, page > 1 || rows.len() >= 100));
+        }
+        expected_total = total;
+        if total == Some(seen.len()) { return Ok(lookup_result(candidates,false)); }
+        if rows.is_empty() || total < Some(seen.len()) { break; }
+    }
+    Ok(lookup_result(candidates,true))
+}
+
 async fn verified_bill(p: &Provider, i: &Value) -> Result<Value> {
+    check_bill(p,i,false).await?.context("REVIEW 账单关联主机不符")
+}
+
+async fn check_bill(p: &Provider, i: &Value, searching: bool) -> Result<Option<Value>> {
     let bill = required(i, "invoiceId")?;
     let mut data = read(p, &format!("/invoices/{bill}"), &[]).await?;
+    if searching && cents(&one(&data["invoices"])?["subtotal"])? != expected(i)? {
+        return Ok(None);
+    }
     let host = bill_host(&data, i)?;
     if data["currency"].is_null() && one(&data["invoices"])?["currency"].is_null() {
         let detail = read(p, "/get_invoices_detail", &[("id".into(), bill.clone())]).await?;
@@ -557,6 +658,9 @@ async fn verified_bill(p: &Provider, i: &Value) -> Result<Value> {
     let mut out = invoice(&data, &bill, i)?;
     let h = read(p, "/host/product", &[("host_id".into(), host.clone())]).await?;
     let product = one(&h["host_data"])?;
+    if searching && required(product,"productid")? != required(i,"pid")? {
+        return Ok(None);
+    }
     ensure!(
         host_id(product)? == host
             && required(product, "productid")? == required(i, "pid")?
@@ -572,7 +676,7 @@ async fn verified_bill(p: &Provider, i: &Value) -> Result<Value> {
     if !product["ordernum"].is_null() {
         out["orderId"] = json!(id(&product["ordernum"])?);
     }
-    Ok(out)
+    Ok(Some(out))
 }
 async fn pay(p: &Provider, i: &Value) -> Result<Value> {
     let b = required(i, "invoiceId")?;

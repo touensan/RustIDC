@@ -13,8 +13,8 @@ const description = computed(() => breakdown.value.map((x) => x.name + ' ' + mon
 const ring = computed(() => ({
   animation: false,
   color: c.dark
-    ? ['#dadde2', '#a8afb9', '#d2a268', '#797f88', '#ece1d1', '#99958e', '#696d74', '#baad98', '#5c6169']
-    : ['#303740', '#757d87', '#bd8a4d', '#aeb4bc', '#dbdfe4', '#847969', '#8e9299', '#c4b397', '#535b65'],
+    ? ['#dadde2', '#a8afb9', '#5be3cf', '#797f88', '#bfcee2', '#879ab5', '#696d74', '#86bdb7', '#5c6169']
+    : ['#303740', '#757d87', '#007c70', '#aeb4bc', '#dbdfe4', '#587ab0', '#8e9299', '#7abdb5', '#535b65'],
   tooltip: {
     trigger: 'item', appendTo: 'body', borderWidth: 0,
     backgroundColor: '#23262bf5', textStyle: { fontSize: 13, color: '#fff' },

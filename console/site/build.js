@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { apiReference } from '../src/apiReference.js'
+import { endpoints } from '../src/openApi.js'
 import { products, guides } from './content.js'
 import { cloudSky, landPoints, diagram } from './art.js'
 
@@ -40,6 +41,38 @@ const icon=n=>`<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="no
 const escape=text=>String(text).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const doc=g=>help+g.key+'/'
 const link=(href,title,cls='')=>`<a class="${cls}" href="${href}">${title}</a>`
+const inlinePattern=/\[([^\]]+)\]\((\/[\w/#-]*)\)/g
+const plain=copy=>copy.replace(inlinePattern,'$1')
+const inline=copy=>escape(copy).replace(inlinePattern,(_,label,url)=>link(url,label,'stepLink'))
+// The annotated PNGs are captured with synthetic accounts. These captions also feed search.
+const illustrations={
+  'start-1':'在云服务器的在售配置中找到目标套餐，点「选择配置」。',
+  'choose-1':'框内的 4 GB 是内存容量，右侧 60 GB 是硬盘容量。',
+  'network-1':'规格末尾的 40 Mbps 表示带宽。',
+  'website-1':'在「购买设置」中填写资源名称，例如 web-test。',
+  'storage-1':'框内的 20 GB 是存储容量，右侧 20 Mbps 是带宽。',
+  'game-server-1':'规格首项「容器」标明了这款游戏云的开服方式。',
+  'recharge-1':'选好付款方式，核对到账金额，再点右下角「去支付」。',
+  'renew-nav':'展开「我的产品」，进入「全部资源」。',
+  'renew-1':'核对实例编号和到期日，点同一行「管理」旁的「续费」。',
+  'renew-2':'选好续费时长，核对账单明细后点「提交续费订单」。',
+  'market-1':'展开「筛选」，在价格区间下方勾选「仅看可续费」。',
+  'support-3':'在「关联实例或订单」中核对资源名称和编号。',
+  'account-2':'账户设置中的用户名用于登录，用户昵称用于展示。',
+  'api-1':'在访问密钥区域点「开通 API」。',
+  'api-2':'已开通后点「查看密钥」，按提示验证绑定邮箱。',
+}
+const sharedSteps={
+  'start-2':['website-1'],'start-4':['renew-nav'],
+  'choose-3':['game-server-1'],'choose-4':['storage-1'],
+  'support-1':['renew-nav'],'renew-1':['renew-nav','renew-1'],
+}
+function imageKeys(g,i){
+  const step=g.key+'-'+(i+1)
+  return sharedSteps[step]??(illustrations[step]?[step]:[])
+}
+const apiKeywords=endpoints.map(([verb,path,scope,description,body])=>[verb,path,scope,description,body].join(' ')).join(' ')
+const indexText=g=>g.sections.map(([title,copy],i)=>[title,plain(copy),...imageKeys(g,i).map(key=>illustrations[key])].join(' ')).join(' ')+(g.key==='api'?' '+apiKeywords+' Bearer IDC_TOKEN Authorization Idempotency-Key REQUEST_ID X-RustIDC cURL 401 402 403 404 409 422 429 requestId':'')
 const button=(href,label)=>link(href,label+icon('arrow'),'btn primary')
 const tag=(title,desc)=>`<div><h3>${title}</h3><p>${desc}</p></div>`
 const guideLink=g=>link(doc(g),icon(g.icon)+`<span>${g.title}</span>`+icon('right'),'guideLink')
@@ -57,8 +90,24 @@ export function generateSite(dir,consolePage){
     write(join(dir,file),content)
     return file
   }
+  const figures=new Map(Object.keys(illustrations).map(key=>{
+    const file='site/guide-images/'+key+'.png'
+    const bytes=readFileSync(file)
+    if(bytes.toString('hex',0,8)!=='89504e470d0a1a0a'||bytes.toString('ascii',12,16)!=='IHDR')throw Error('Invalid PNG '+file)
+    const width=bytes.readUInt32BE(16),height=bytes.readUInt32BE(20)
+    const src=asset('guide-'+key,'png',bytes)
+    const caption=escape(illustrations[key])+(/^(start|choose|network|website|storage|game-server)-1$|^renew-2$/.test(key)?'价格以实际报价为准。':'')
+    return [key,`<figure class="walkthrough">
+      <a href="${src}" target="_blank" rel="noopener" aria-label="在新窗口查看原图 · ${caption}">
+        <img src="${src}" width="${width}" height="${height}" alt="${caption}" decoding="async">
+      </a><figcaption>操作示例 · ${caption}<span>点击图片放大</span></figcaption></figure>`]
+  }))
+  const stepMarkup=g=>g.sections.map(([title,copy],i)=>`<section class="guideStep" id="s${i+1}">
+    <h2><span>${String(i+1).padStart(2,'0')}</span>${escape(title)}</h2>
+    <p>${inline(copy)}</p>${imageKeys(g,i).map(key=>figures.get(key)).join('')}</section>`).join('')
   write(join(dir,'console/index.html'),consolePage)
-  const css=asset('site','css',readFileSync('src/brand.css','utf8')+readFileSync('site/site.css','utf8'))
+  const fonts=['base','sc','tc','jp','kr'].map(name=>readFileSync('src/fonts/'+name+'.css','utf8')).join('\n')
+  const css=asset('site','css',fonts+readFileSync('src/brand.css','utf8')+readFileSync('site/site.css','utf8'))
   const js=asset('site','js',readFileSync('site/site.js'))
   const entry=asset('entry','js',readFileSync('site/entry.js'))
   const logo='__SITE_LOGO__'
@@ -140,6 +189,12 @@ export function generateSite(dir,consolePage){
       schema.push({'@type':'Organization','@id':publisher,name:'__SITE_NAME__',url,logo:origin+logo,description})
     }
     if(type.endsWith('Article')) Object.assign(schema[0],{headline:crumbs.at(-1)[0],author:{'@type':'Organization',name:'__SITE_NAME__',url:origin+'/'}})
+    const guide=guides.find(g=>doc(g)===path)
+    if(guide) Object.assign(schema[0],{
+      isPartOf:{'@type':'CollectionPage',url:origin+help,name:'__SITE_NAME__ 帮助中心'},
+      articleSection:guide.group,
+      hasPart:guide.sections.map(([name,copy],i)=>({'@type':'WebPageElement',name,text:plain(copy),url:url+'#s'+(i+1)})),
+    })
     if(crumbs.length) schema.push({'@type':'BreadcrumbList',itemListElement:[['首页','/'],...crumbs].map(([name,href],i)=>({'@type':'ListItem',position:i+1,name,item:origin+href}))})
     write(join(dir,path,'index.html'),`<!doctype html>
 <html lang="zh-CN">
@@ -313,7 +368,7 @@ export function generateSite(dir,consolePage){
       <div class="hot">常用文档 ${['start','recharge','api'].map(k=>link(help+k+'/',({start:'云服务器选购',recharge:'余额充值',api:'API 对接'})[k])).join('')}</div>
     </div></section>
     <section class="wrap block"><h2>帮助文档</h2><div class="indexGrid">
-     ${groups.map(group=>`<section class="topic"><h3>${group}</h3>${docsGroup(group).map(g=>link(doc(g),icon(g.icon)+`<span>${g.title}<small>${g.summary}</small><span hidden>${escape(g.sections.flat().join(' '))}</span></span>`+icon('right'),'guideLink')).join('')}</section>`).join('')}
+     ${groups.map(group=>`<section class="topic"><h3>${group}</h3>${docsGroup(group).map(g=>link(doc(g),icon(g.icon)+`<span>${g.title}<small>${g.summary}</small><span hidden>${escape(indexText(g))}</span></span>`+icon('right'),'guideLink')).join('')}</section>`).join('')}
     </div><p id="noResult" class="notice" role="status" hidden>没有找到相关文档，换个关键词或${link(panel+'tickets','提交工单')}。</p></section>`,
     'CollectionPage',[['帮助中心',help]])
   for(const g of guides){
@@ -323,12 +378,13 @@ export function generateSite(dir,consolePage){
         `<div class="apiPage"><div class="wrap"><div class="heading"><div><h1>API 对接文档</h1>
           <p>查询账户与云资源，接入实例控制、交易和续费。</p></div>
           ${link(panel+'developer',icon('code')+'管理访问密钥','btn primary')}</div>
+          <article class="keyGuide">${stepMarkup(g)}</article>
           ${apiReference(origin)}</div></div>`,
         'TechArticle',[['帮助中心',help],[g.title,path]])
       continue
     }
-    const sections=g.sections.map(([t,d],i)=>`<h2 id="s${i+1}">${t}</h2><p>${d}</p>`).join('')
-    page(path,g.title+' - __SITE_NAME__ 帮助中心',g.summary+' '+g.sections[0][1].slice(0,84),
+    const sections=stepMarkup(g)
+    page(path,g.title+' - __SITE_NAME__ 帮助中心',g.summary+' '+plain(g.sections[0][1]).slice(0,84),
       `<div class="wrap crumb">${link('/','首页')}${icon('right')}${link(help,'帮助中心')}${icon('right')}${g.group}</div>
       <div class="wrap reader"><aside><nav aria-label="帮助文档导航">${groups.map(group=>`<h3>${group}</h3>${docsGroup(group).map(a=>link(doc(a),a.title,a===g?'current':'')).join('')}`).join('')}</nav></aside>
       <article><h1>${g.title}</h1><p class="summary">${g.summary}</p>
@@ -342,5 +398,13 @@ export function generateSite(dir,consolePage){
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 ${[...paths].map(path=>`  <url><loc>${origin+path}</loc></url>`).join('\n')}
 </urlset>\n`)
+  write(join(dir,'llms.txt'),[
+    '# __SITE_NAME__ 帮助中心','',
+    '> 云产品选购、实例管理、交易、账户与开放 API 的公开操作文档。价格、库存和账户权限以控制台为准。','',
+    '- [帮助中心]('+origin+help+')','- [网站地图]('+origin+'/sitemap.xml)',
+    ...groups.flatMap(group=>['','## '+group,'',...docsGroup(group).map(g=>'- ['+g.title+']('+origin+doc(g)+') '+g.summary)]),
+    '','## 开放 API 接口','',
+    ...endpoints.map(([verb,path,scope,description])=>'- ['+verb+' /api/v1/open/'+path+']('+origin+apiPath+'#api-'+path.replaceAll('/','-').replaceAll(/[{}]/g,'')+') '+scope+' · '+description),'',
+  ].join('\n'))
   write(join(dir,'robots.txt'),`User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: ${origin}/sitemap.xml\n`)
 }

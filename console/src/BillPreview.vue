@@ -89,7 +89,7 @@ header span,.billItem span,.entry div{font-size:12px;color:var(--sub)}
 .entries{display:grid;gap:13px;padding:15px 0 2px}
 .entry{display:grid;grid-template-columns:1fr auto;gap:2px 6px}
 .entry>span{font-weight:550}
-.entry b{font:600 14px/1.5 'Segoe UI',Arial,sans-serif;font-variant-numeric:tabular-nums}
+.entry b{font:700 14px/1.5 var(--td-font-family);font-variant-numeric:tabular-nums}
 .entry div{grid-column:1/-1}
 .billPending{display:grid;gap:10px;padding-top:16px}
 .billPending i{background:var(--edge);height:12px;width:80%}
@@ -97,7 +97,7 @@ header span,.billItem span,.entry div{font-size:12px;color:var(--sub)}
 .expandCost{display:none;align-items:center;font-size:12px;gap:3px;color:var(--rail);margin-left:auto}
 .expandCost[aria-expanded=true] svg{transform:rotate(180deg)}
 @media(min-width:901px) and (max-height:1050px){
-  header{position:sticky;top:0;background:var(--surface);z-index:1;flex-wrap:wrap}
+  header{position:sticky;top:0;background:var(--surface);z-index:2;flex-wrap:wrap}
   .billItem{gap:3px;padding:10px 0}
   .entries{gap:8px;padding:10px 0 0}
   .many header{justify-content:start}
@@ -115,7 +115,8 @@ header span,.billItem span,.entry div{font-size:12px;color:var(--sub)}
   .billPreview{min-height:0;overflow:auto;overscroll-behavior:contain}
 }
 @media(max-width:900px){
-  .billPreview{display:none;order:-1;flex:0 0 100%;max-height:55dvh;overflow:auto;overscroll-behavior:contain;padding:7px 0 14px;border-bottom:1px solid var(--edge);margin-bottom:5px}
+  .billPreview header{padding-top:7px}
+  .billPreview{display:none;order:-1;flex:0 0 100%;max-height:55dvh;overflow:auto;overscroll-behavior:contain;padding:0 0 14px;border-bottom:1px solid var(--edge);margin-bottom:5px}
   .billPreview.expanded{display:block}
 }
 </style>

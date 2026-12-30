@@ -139,7 +139,7 @@ mod tests {
         collect(&json!({"name":"深圳 BGP","options":[{"values":[{"id":"标识","label":"高防 IP"}]}],
             "networkTags":["三网"],"account":{"name":"顾客"},"note":"备注","password":"密码","price":150}), &mut words);
         assert_eq!(words, HashSet::from(["深圳".into(),"高防".into(),"三网".into()]));
-        for term in ["", "任意文本:123", "id","张三@example.com","/en/"] {
+        for term in ["", "任意文本:123", "id","示例@example.com","/en/"] {
             assert!(requested(&json!({"terms":[term]})).is_err());
         }
     }

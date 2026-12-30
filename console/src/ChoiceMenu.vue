@@ -6,7 +6,7 @@ const emit=defineEmits(['update:modelValue'])
 const open=ref(false),query=ref(''),toggle=ref(),listId=useId()
 const current=computed(()=>props.choices.find(v=>v.id===props.modelValue))
 const results=computed(()=>props.choices.filter(v=>localizedMatch(v.label,query.value)))
-const root=ref(),menu=ref(),above=ref(false),room=ref(300)
+const root=ref(),menu=ref(),scroller=ref(),above=ref(false),room=ref(300)
 function close(restore=true){
   open.value=false
   query.value=''
@@ -27,11 +27,11 @@ async function navigate(event){
   const i=items.indexOf(event.target),delta=event.key==='ArrowDown'?1:-1
   const next=items[i<0?(delta===1?0:items.length-1):(i+delta+items.length)%items.length]
   next.focus({preventScroll:true})
-  const bounds=menu.value.getBoundingClientRect(), item=next.getBoundingClientRect()
-  const top=bounds.top+(menu.value.querySelector('input')?.offsetHeight||0)
-  if(next.tagName==='INPUT')menu.value.scrollTop=0
-  else if(item.top<top)menu.value.scrollTop+=item.top-top
-  else if(item.bottom>bounds.bottom)menu.value.scrollTop+=item.bottom-bounds.bottom
+  const box=scroller.value
+  const bounds=box.getBoundingClientRect(), item=next.getBoundingClientRect()
+  if(next.tagName==='INPUT')box.scrollTop=0
+  else if(item.top<bounds.top)box.scrollTop+=item.top-bounds.top
+  else if(item.bottom>bounds.bottom)box.scrollTop+=item.bottom-bounds.bottom
 }
 function position(){
   if(!toggle.value)return
@@ -75,10 +75,12 @@ watch(open,(visible,_,cleanup)=>{
     <div v-if="open" :id="listId" ref="menu" class="choiceList" role="group" :aria-label="label"
       :class="{above,systemList:kind==='systems'}" :style="{maxHeight:room+'px'}">
       <input v-if="search && choices.length>7" type="search" :placeholder="search" :aria-label="search" v-model="query">
-      <button v-for="v in results" :key="v.id" type="button" :disabled="v.disabled" :aria-pressed="modelValue===v.id" @click="choose(v)">
-        <slot :item="v" :trigger="false"/><Glyph v-if="modelValue===v.id" :n="kind==='pageSize'?'Check':'CheckCircle'" class="menuTick"/>
-      </button>
-      <p v-if="!results.length">未找到匹配项</p>
+      <div ref="scroller" class="choiceOptions">
+        <button v-for="v in results" :key="v.id" type="button" :disabled="v.disabled" :aria-pressed="modelValue===v.id" @click="choose(v)">
+          <slot :item="v" :trigger="false"/><Glyph v-if="modelValue===v.id" :n="kind==='pageSize'?'Check':'CheckCircle'" class="menuTick"/>
+        </button>
+        <p v-if="!results.length">未找到匹配项</p>
+      </div>
     </div>
   </div>
 </template>
@@ -91,10 +93,10 @@ watch(open,(visible,_,cleanup)=>{
 .choiceMenu .choiceTrigger:is(:focus-visible,[aria-expanded=true]){outline:none;border-color:var(--rail);box-shadow:0 0 0 2px color-mix(in srgb,var(--rail) 14%,transparent)}
 .choiceTrigger[aria-expanded=true] .menuArrow{transform:rotate(180deg)}
 .choiceList.above{top:auto;bottom:calc(100% + 5px)}
-.choiceList{position:absolute;inset-inline:0;top:calc(100% + 5px);z-index:15;border:1px solid var(--stroke);border-radius:9px;overflow:auto;overscroll-behavior:contain;background:var(--surface);box-shadow:0 6px 22px #13254b1e}
-.choiceList input{position:sticky;top:0;width:100%;height:42px;padding:0 12px;border:0;border-bottom:1px solid var(--edge);background:var(--surface);color:var(--ink);font:inherit}
+.choiceList{position:absolute;inset-inline:0;top:calc(100% + 5px);z-index:15;border:1px solid var(--stroke);border-radius:9px;display:flex;flex-direction:column;overflow:hidden;padding:0;background:var(--surface);box-shadow:0 6px 22px #13254b1e}
+.choiceList input{flex:none;width:100%;height:42px;padding:0 12px;border:0;border-bottom:1px solid var(--edge);background:var(--surface);color:var(--ink);font:inherit}
 .choiceList input:focus{outline:none;box-shadow:inset 0 -1px var(--focus-soft)}
-.choiceList:has(input) button{scroll-margin-top:44px}
+.choiceOptions{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:5px;scrollbar-width:thin}
 .choiceList button:focus-visible{outline-offset:-3px}
 .choiceList button:enabled:is(:hover,[aria-pressed=true]){background:var(--soft);color:var(--rail)}
 .choiceList p{padding:10px}
@@ -107,7 +109,7 @@ watch(open,(visible,_,cleanup)=>{
 .pageSize .choiceTrigger:disabled{color:var(--mute);cursor:default}
 .pageSize .menuArrow{color:var(--sub)}
 .pageSize.open .menuArrow{color:var(--rail)}
-.pageSize .choiceList{inset-inline:auto 0;min-width:118px;padding:4px;border-color:var(--edge);box-shadow:var(--panel-shadow),0 8px 22px #13254b14}
+.pageSize .choiceList{inset-inline:auto 0;min-width:118px;border-color:var(--edge);box-shadow:var(--panel-shadow),0 8px 22px #13254b14}
 .pageSize .choiceList button{border-radius:5px}
 .pageSize .choiceList button[aria-pressed=true]{color:var(--rail);background:var(--soft)}
 @media(pointer:coarse){.pageSize button{min-height:40px}}

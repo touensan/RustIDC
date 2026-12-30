@@ -20,7 +20,7 @@ const periods = [
   { label: '24 小时', value: 1 },
   { label: '7 天', value: 7 },
 ]
-const colors = computed(() => c.dark ? ['#d3d5da', '#e7aa65'] : ['#393f48', '#b57934'])
+const colors = computed(() => c.dark ? ['#d3d5da', '#5be3cf'] : ['#393f48', '#007c70'])
 const last = computed(() => points.value.at(-1))
 const summary = computed(() => labels.value.map((title, i) =>
   title + ' ' + last.value?.[i ? 'b' : 'a'] + ' ' + unit.value).join('，'))

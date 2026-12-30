@@ -5,8 +5,9 @@
   --nav-row: clamp(30px, 4.65vh, 35px);
   --nav-group: clamp(27px, 4.4vh, 33px);
   font-family: var(--td-font-family);
-  font-size: 13px;
-  line-height: 20px;
+  font-size: 14px;
+  font-weight: 450;
+  line-height: 22px;
   display: block;
   min-height: 100vh;
   background: var(--page);
@@ -39,9 +40,7 @@
 }
 .top .brand {
   height: 100%;
-  width: auto;
-  flex: none;
-  white-space: nowrap;
+  width: clamp(144px, 10.1vw, 168px);
   padding-left: 16px;
   justify-content: flex-start;
   gap: 7px;
@@ -49,7 +48,7 @@
 }
 .ops .top .brand { width: auto; flex: none; }
 .brand img { object-fit: contain; width: 29px; height: 29px; }
-.brand b { max-width:clamp(94px,13vw,224px); overflow:hidden; text-overflow:ellipsis; font-size: 18px; letter-spacing: -.025em; font-weight: 750; line-height: 1; }
+.brand b { max-width:clamp(94px,13vw,224px); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size: 18px; letter-spacing: -.025em; font-weight: 750; line-height: 1; }
 .brand span { font-size: 13px; margin-left: 5px; color: var(--sub); }
 .top svg.t-icon { font-size: 18px; }
 .productNav, .support, .cartEntry { gap: 5px; height: 100%; }
@@ -70,7 +69,7 @@
 }
 .top .globalSearch svg { font-size: 16px; }
 .globalSearch kbd {
-  font: 11px/16px Arial;
+  font: 11px/16px var(--td-font-family);
   color: var(--sub);
   margin-left: auto;
   border: 1px solid var(--stroke);
@@ -85,7 +84,7 @@
   position: absolute;
   background: #d83a4a;
   color: white;
-  font: 600 10px/14px Arial;
+  font: 600 10px/14px var(--td-font-family);
   border-radius: 8px;
   padding: 0 4px;
   min-width: 14px;
@@ -94,15 +93,51 @@
   box-shadow: 0 0 0 1.5px var(--header);
 }
 .top .cartEntry i { right: -8px; top: 3px; background: var(--td-brand-color); color: var(--action-text); }
-.user { gap: 7px; }
-.user > span:not(.t-avatar) { max-width: 96px; text-overflow: ellipsis; overflow: hidden; }
-.user .t-avatar, .profileBar .t-avatar {
+.top .user {
+  gap: 7px;
+  padding: 3px 11px 3px 4px;
+  border-radius: 999px;
   background: var(--soft);
   border: 1px solid var(--edge);
-  color: var(--ink);
-  font-weight: 600;
-  flex: none;
+  transition: border-color .15s;
 }
+.top .user:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--edge)); }
+.top .logoutBtn {
+  --logout-color: #d54941;
+  position: relative;
+  flex: none;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid var(--edge);
+  background: var(--surface);
+  color: var(--sub);
+  font-size: 13px;
+  font-weight: 500;
+  box-shadow: 0 1px 2px rgba(15,23,42,.04);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: all .15s;
+}
+:root[theme-mode="dark"] .top .logoutBtn { --logout-color: #f87171; }
+.top .logoutBtn::before {
+  content: "";
+  position: absolute;
+  left: calc(-1px - clamp(5px, .575vw, 9px));
+  width: 1px;
+  height: 16px;
+  background: var(--edge);
+  pointer-events: none;
+}
+.top .logoutBtn svg { width: 14px; height: 14px; font-size: 14px; }
+.top .logoutBtn:enabled:hover {
+  color: var(--logout-color);
+  border-color: color-mix(in srgb, currentColor 50%, var(--edge));
+  background: color-mix(in srgb, currentColor 6%, var(--surface));
+}
+.top .logoutBtn:enabled:active { transform: translateY(1px); box-shadow: none; }
+.user > span:not(.userAvatar) { max-width: 96px; text-overflow: ellipsis; overflow: hidden; }
 .sidebar.t-layout__sider {
   position: fixed;
   top: var(--top);
@@ -198,7 +233,7 @@
   .t-button.t-size-m { height: 28px; padding-inline: 12px; font-size: 13px; }
   .t-button.t-button--shape-square { width: 28px; padding-inline: 0; }
   .t-input.t-size-m { height: 28px; }
-  .tabsRow { gap: 20px; margin-bottom: 12px; }
+  .tabsRow { margin-bottom: 12px; }
   .toolbar { gap: 10px; margin-bottom: 12px; }
   .pageHead { margin-bottom: 9px; }
   .billingInfo { margin-top: 12px; padding-top: 12px; }
@@ -218,7 +253,7 @@
   .productGrid .productMark { width: 29px; height: 29px; }
   .productCaption { font-size: 13px; }
   .productCount b { font-size: 20px; }
-  .newsHead button:not(.link) { height: 38px; padding-bottom: 9px; font-size: 14px; }
+  .newsHead button:not(.link) { height: 38px; font-size: 14px; }
   .newsHead button.selected:not(.link) { font-size: 15px; }
   .newsHead .link { height: 28px; }
   .newsItems { grid-auto-rows: minmax(26px, 1fr); padding-top: 4px; }
@@ -321,7 +356,7 @@
   .brand img { width: 26px; height: 26px; }
   .brand b { font-size: 17px; }
   .globalSearch, .top .cartEntry { padding: 0; width: 26px; background: none; border: 0; }
-  .globalSearch span, .user > span:not(.t-avatar), .brand span { display: none; }
+  .globalSearch span, .user > span:not(.userAvatar), .brand span { display: none; }
 }
 @media (max-width: 349px) {
   .top.t-layout__header { gap: 4px; padding: 0 6px; }
@@ -329,7 +364,10 @@
   .top .support { font-size:12px; }
 }
 @media (max-width:650px) {
-  .shell .top button:is(.menuToggle,.globalSearch,.cartEntry,.ico,.user) { min-width:30px; min-height:38px; }
+  .shell .top button:is(.menuToggle,.globalSearch,.cartEntry,.ico) { min-width:30px; min-height:38px; }
+  .top .user, .top .logoutBtn { width:32px; height:32px; padding:0; flex:none; }
+  .top .logoutBtn { margin-left:6px; }
+  .top .logoutBtn::before, .top .logoutBtn span { display:none; }
   .shell .pageHead .t-button, .emptyInventory .t-button { min-height:36px; }
   .emptyInventory { min-height:clamp(245px,39dvh,360px); }
   .shell .top .support { padding-inline:1px; }
@@ -337,7 +375,7 @@
   .shell .workspace:has(.configActions) { padding-bottom:0; }
 }
 @media (max-width:374px) {
-  .shell:not(.ops):not(.visiting) .top:has(.support + .support) .globalSearch { display:none; }
+  .shell:not(.ops):not(.visiting) .top:has(.support + .logoutBtn) .globalSearch { display:none; }
 }
 @keyframes shell-arrive { from { opacity:0; transform:translate3d(0,10px,0); } }
 @keyframes action-enter { from { opacity:.6; transform:translateY(3px); } }

@@ -1,12 +1,11 @@
 <script setup>
-import {siteName, siteLogo} from './brand.js'
-
+import {siteName as defaultSiteName, siteLogo} from './brand.js'
 defineEmits(['retry'])
 </script>
 
 <template>
   <main class="startupError" role="alert">
-    <img :src="siteLogo" width="46" height="46" :alt="siteName">
+    <img :src="siteLogo" width="46" height="46" :alt="defaultSiteName">
     <h1>暂时无法打开控制台</h1>
     <p>请检查网络连接，或稍后重试。</p>
     <t-button theme="primary" @click="$emit('retry')">

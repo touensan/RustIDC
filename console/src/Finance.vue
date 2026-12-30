@@ -1,6 +1,5 @@
 <script setup>
-import {siteName} from './brand.js'
-
+import {siteName as defaultSiteName} from './brand.js'
 import OrderRows from './OrderRows.vue'
 import {localizedMatch} from './i18n'
 import Pager from './Pager.vue'
@@ -27,13 +26,19 @@ const months = computed(() => {
   return list.sort().reverse().map(v => ({label: v, value: v}))
 })
 const month = ref(monthKey(now))
-const entries = computed(() => c.db.flows.filter(f => monthKey(f.time) === month.value))
+const kindLabels={佣金:'佣金转入余额',二手出售:'交易出售净收入',二手购买:'交易购买支出',
+  commission_transfer:'佣金转入余额',exchange_fee:'交易手续费',exchange_proceeds:'交易出售净收入'}
+const flows=computed(()=>c.db.flows.map(row=>({
+  ...row,kind:kindLabels[row.kind]||row.kind,
+  name:row.kind==='二手出售'?row.name.replace(/exchange_fee_fen=(\d+)$/,(_,fee)=>'已扣手续费 ¥'+money(Number(fee))):row.name,
+})))
+const entries = computed(() => flows.value.filter(f => monthKey(f.time) === month.value))
 const groups = computed(() => expenseGroups(entries.value, c.db.orders))
 const total = (list) => list.reduce((sum,o) => sum + o.amount,0)
 const charges = computed(() => entries.value.filter(f => f.amount < 0 && f.kind !== '冲正'))
 const cost = computed(() => Math.abs(total(charges.value)))
 const deposits = computed(() => total(entries.value) + cost.value)
-const data = computed(() => props.orders ? c.orderHistory.filter(o=>category.value==='all'||!!o.recharge===(category.value==='recharge')) : props.billing ? charges.value : c.db.flows)
+const data = computed(() => props.orders ? c.orderHistory.filter(o=>category.value==='all'||!!o.recharge===(category.value==='recharge')) : props.billing ? charges.value : flows.value)
 const options = computed(() => {
   const labels = props.orders ? [...new Set(['全部','待支付', ...data.value.map(o => o.status)])]
     : props.billing ? [...new Set(['全部', ...data.value.map(o => o.kind)])] : ['全部','支出','入账','冻结','释放']
@@ -66,7 +71,7 @@ function exportRows() {
       return '"' + String(safe ?? '').replaceAll('"','""') + '"'
     }).join(',')).join('\r\n')
   const link = document.createElement('a')
-  link.download = siteName + '-' + title.value + '-' + (props.billing ? month.value : date(c.updated)) + '.csv'
+  link.download = defaultSiteName + '-' + title.value + '-' + (props.billing ? month.value : date(c.updated)) + '.csv'
   link.href = URL.createObjectURL(new Blob(['\ufeff',csv],{type:'text/csv;charset=utf-8'}))
   link.click()
   setTimeout(() => URL.revokeObjectURL(link.href), 1000)

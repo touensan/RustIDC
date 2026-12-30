@@ -20,6 +20,7 @@ pub async fn options(s: &App, uid: &str, rid: &str) -> Result<V> {
     Ok(data)
 }
 pub async fn charge(s: &App, uid: &str, rid: &str, key: &str, v: &V) -> Result<V> {
+    site_ops::check_restriction(&s.db,uid,"order").await?;
     if !enabled(s) {
         return Err(fail(403, "OFF", "流量加购尚未开放"));
     }
@@ -42,6 +43,8 @@ pub async fn charge(s: &App, uid: &str, rid: &str, key: &str, v: &V) -> Result<V
     }
     let request = rain::traffic::TrafficCharge::prepare(&local, gb)?;
     let mut t = s.db.begin().await?;
+    site_ops::check_maintenance_in_tx(&mut t).await?;
+    site_ops::restriction_in_tx(&mut t,uid,"order").await?;
     let body=scalar::<_,String>("SELECT body FROM instances WHERE id=? AND uid=? AND external_id=? AND pending IS NULL FOR UPDATE")
         .bind(rid).bind(uid).bind(st(&local,"externalId")).fetch_optional(&mut *t).await?.ok_or_else(conflict)?;
     if parse(body)? != local {

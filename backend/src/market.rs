@@ -170,17 +170,17 @@ pub async fn import(s: &App, uid: &str, pid: &str) -> Result<V> {
     t.commit().await?;
     display(o, true)
 }
-fn price(cost: i64, mode: &str, value: i64) -> Result<i64> {
-    if !(1..=1_000_000_000).contains(&cost) || !(0..=1_000_000_000).contains(&value) {
+pub(crate) fn raw_price(cost: i64, mode: &str, value: i64) -> Result<i64> {
+    if !(1..=1_000_000_000).contains(&cost) || !(-1_000_000_000..=1_000_000_000).contains(&value) {
         return Err(bad("金额超出范围"));
     }
     let p = match mode {
         "add" => cost + value,
         "fixed" => value,
-        "markup" if value <= 1000000 => (cost * (10000 + value) + 9999) / 10000,
+        "markup" if (-9999..=1000000).contains(&value) => (cost * (10000 + value) + 9999) / 10000,
         _ => return Err(bad("定价方式无效")),
     };
-    if p < cost || p > 1_000_000_000 {
+    if !(1..=1_000_000_000).contains(&p) {
         return Err(fail(409, "PRICE_CHANGED", "此配置的售价需要商家复核"));
     }
     Ok(p)
@@ -194,7 +194,7 @@ pub(crate) fn rate(o: &V, c: i64, renew: bool) -> Result<i64> {
     } else {
         ("mode", "value")
     };
-    price(
+    raw_price(
         c,
         st(o, mode),
         o[value].as_i64().ok_or_else(|| bad("请填写完整价格"))?,
@@ -263,7 +263,25 @@ pub(crate) fn display(mut o: V, admin: bool) -> Result<V> {
     }
     Ok(o)
 }
+pub(crate) async fn public_display(s: &App, mut o: V) -> Result<V> {
+    let mut allowed = Vec::new();
+    for period in vals(&o["periods"])? {
+        let cost = num(period,"price");
+        if let Ok(sale) = rate(&o,cost,false) {
+            if sale < cost && !pricing::verify_runtime_loss_consent(&s.db,pricing::supplier(&o),Some(st(&o,"id")),cost,sale).await? {
+                continue;
+            }
+        }
+        allowed.push(period.clone());
+    }
+    o["periods"] = json!(allowed);
+    display(o,false)
+}
+
 pub async fn offers(s: &App, admin: bool) -> Result<Vec<V>> {
+    offer_rows(s, admin, None).await
+}
+pub async fn offer_rows(s: &App, admin: bool, direct: Option<&str>) -> Result<Vec<V>> {
     let mut out = vec![];
     let specs=setting(&s.db,"rain.facts").await?;
     let entries=setting(&s.db,"rain.entry").await?;
@@ -273,7 +291,8 @@ pub async fn offers(s: &App, admin: bool) -> Result<Vec<V>> {
     {
         let mut o = parse(b)?;
         if (o["merchant"] == s.merchant || o["merchant"] == rain::MERCHANT)
-            && (admin || (o["active"] == true && o["stale"] == false))
+            && direct.is_none_or(|id| o["id"] == id)
+            && (admin || commerce_ops::visible(&o, direct.is_some()))
         {
             let detail=&specs[st(&o,"pid")];
             let entry=&entries[st(&o,"pid")];
@@ -281,7 +300,7 @@ pub async fn offers(s: &App, admin: bool) -> Result<Vec<V>> {
                 && o["periods"][0]["code"]=="monthly" && entry.is_object() {
                 o["periods"][0]["price"]=entry["price"].clone();
             }
-            let mut item=display(o, admin)?;
+            let mut item = if admin { display(o,true)? } else { public_display(s,o).await? };
             if item["supplier"]==rain::MERCHANT && detail.is_object() {
                 item["hardware"]=detail.clone();
                 for key in ["ipRates","gpu","cores","memoryGB"] {
@@ -351,6 +370,10 @@ pub async fn edit(t: &mut Tx<'_>, merchant: &str, uid: &str, oid: &str, v: &V) -
     for r in [true, false] {
         rate(&o, num(&o, "cost"), r)?;
     }
+    let eval = pricing::offer_in_tx(t,&o).await?;
+    pricing::enforce_loss_consent(t,uid,"offer",oid,st(&o,"merchant"),&eval,&v["lossConsent"]).await?;
+
+    commerce_ops::apply_offer_metadata(&mut o, v)?;
     o["active"] = json!(active);
     if active {
         if o["unavailable"] == true {
@@ -371,7 +394,7 @@ pub async fn edit(t: &mut Tx<'_>, merchant: &str, uid: &str, oid: &str, v: &V) -
         ),
     )
     .await?;
-    Ok(json!({"message":"商品已更新"}))
+    Ok(json!({"message":"商品已更新","lossEvaluation":eval}))
 }
 pub async fn fetch(s: &App, oid: &str) -> Result<V> {
     parse(
@@ -396,7 +419,7 @@ pub async fn preview_quote(s: &App, v: &V) -> Result<V> {
     calculate(s, None, v, None).await
 }
 async fn calculate(s: &App, customer: Option<&str>, v: &V, rid: Option<&&str>) -> Result<V> {
-    if ["amount", "unitRecurring", "unitSetup", "price", "cost", "dataDiskEstimate", "dataDiskSummary", "dataDiskAmount", "charges", "dataDiskMonthly", "trafficPackAmount", "trafficPackPrice", "trafficPackFee"]
+    if ["listPrice", "listAmount", "listPriceFen", "payRateBps", "agentTier", "amount", "unitRecurring", "unitSetup", "price", "cost", "dataDiskEstimate", "dataDiskSummary", "dataDiskAmount", "charges", "dataDiskMonthly", "trafficPackAmount", "trafficPackPrice", "trafficPackFee"]
         .iter()
         .any(|k| v.get(k).is_some())
     {
@@ -404,17 +427,20 @@ async fn calculate(s: &App, customer: Option<&str>, v: &V, rid: Option<&&str>) -
     }
     let oid = field(v, "offerId", 40)?;
     let mut o = fetch(s, oid).await?;
+    if rid.is_none() && !commerce_ops::visible(&o, true) { return Err(missing()); }
     let count = num(v, "quantity");
     if !(1..=10).contains(&count) || rid.is_some() && count != 1 {
         return Err(bad("数量不正确"));
     }
     let mut a = json!({"name":field(v,"name",64)?,"offerId":oid,"version":o["version"],"period":field(v,"period",22)?,"options":v["options"],"quantity":count,"type":"rcs","offerName":o["name"],"region":o["region"],"spec":o["spec"]});
+    let mut rain_renewal = None;
     if let Some(i) = rid {
         let old = views::instance(&s.db, customer.ok_or_else(missing)?, i).await?;
         if old["policy"]["renew"]==false || !vals(&old["capabilities"])?.iter().any(|x| x == "renew")
             || old["offerId"] != oid
             || old["options"] != v["options"]
-            || old["merchant"] != s.merchant
+            || old["merchant"] != o["merchant"]
+            || (old["merchant"] != s.merchant && old["merchant"] != rain::MERCHANT)
         {
             return Err(conflict());
         }
@@ -422,6 +448,11 @@ async fn calculate(s: &App, customer: Option<&str>, v: &V, rid: Option<&&str>) -
         a["externalId"] = old["externalId"].clone();
         a["before"] = old["expires"].clone();
         a["name"] = old["name"].clone();
+        if old["_alias"].is_string() { a["_alias"] = old["_alias"].clone(); }
+        if old["merchant"] == rain::MERCHANT {
+            a["_pid"] = o["pid"].clone();
+            rain_renewal = Some(rain::renewal_price(s, &o, &old, v, &mut a).await?);
+        }
     }
     // Keep the private label outside the supplier request. Lab fault injection
     // uses a synthetic name to choose a simulated supplier response.
@@ -434,12 +465,32 @@ async fn calculate(s: &App, customer: Option<&str>, v: &V, rid: Option<&&str>) -
             else { json!(format!("by-{:08x}",rand::random::<u32>())) };
         Some(label)
     };
-    let plugins::UnitPrice {cost, setup, recurring: unit} =
-        plugins::price(s, &mut o, v, &mut a).await?;
+    let plugins::UnitPrice {cost, setup, recurring: list_recurring} =
+        match rain_renewal {
+            Some(price) => price,
+            None => plugins::price(s, &mut o, v, &mut a).await?,
+        };
+    if a["family"].is_string() { a["type"] = a["family"].clone(); }
     if let Some(label) = alias { a["_alias"] = label; }
     if !(0..=1_000_000_000).contains(&setup) {
         return Err(bad("初装费超出允许范围"));
     }
+    let rates = match customer {
+        Some(uid) => pricing::customer_pricing(&s.db,uid).await?,
+        None => json!({"payRateBps":10000,"discountSource":"none"}),
+    };
+    let pay_rate_bps = num(&rates,"payRateBps");
+    // Data disks and one-off fees are pass-through amounts. Jobs settle per machine.
+    let disk = num(&a,"dataDiskAmount") / count;
+    let mut unit = pricing::apply_rate_bps(list_recurring - disk,pay_rate_bps) + disk;
+    if unit < cost && !pricing::verify_runtime_loss_consent(&s.db,pricing::supplier(&o),Some(oid),cost,unit).await? {
+        unit = cost;
+    }
+    a["listPrice"] = json!(list_recurring + setup);
+    a["listAmount"] = json!((list_recurring + setup) * count);
+    a["payRateBps"] = json!(pay_rate_bps);
+    a["agentTier"] = rates["tierCode"].clone();
+    a["discountSource"] = rates["discountSource"].clone();
     let mut names = vec![];
     for op in vals(&o["options"])? {
         let k = st(op, "key");
@@ -538,9 +589,11 @@ mod tests {
     }
     #[test]
     fn rules() {
-        assert_eq!(price(990, "markup", 3000).unwrap(), 1287);
-        assert_eq!(price(990, "add", 300).unwrap(), 1290);
-        assert!(price(1990, "fixed", 1590).is_err());
-        assert!(price(-1, "fixed", 1500).is_err())
+        assert_eq!(raw_price(990, "markup", 3000).unwrap(), 1287);
+        assert_eq!(raw_price(990, "add", 300).unwrap(), 1290);
+        assert_eq!(raw_price(1990, "fixed", 1590).unwrap(),1590);
+        assert!(raw_price(100, "add", -100).is_err());
+        assert!(raw_price(100, "markup", -10000).is_err());
+        assert!(raw_price(-1, "fixed", 1500).is_err())
     }
 }

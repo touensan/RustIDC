@@ -1,5 +1,5 @@
 <script setup>
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch, nextTick } from 'vue'
 import { useCloud } from './cloud'
 import { money, time } from './model'
 import { ipPrice, perGB, packRule, diskRule } from './productInfo'
@@ -12,7 +12,8 @@ import { availableVariant } from './planChoices'
 import { api } from './api'
 import { isRain, isLive, soldOut, hasRoom } from './selection'
 import ShopHead from './ShopHead.vue'
-import { useSalesPrice } from './salesPrice'
+import CouponPicker from './CouponPicker.vue'
+import { useSalesPrice, listAmount } from './salesPrice'
 import { continueAfterLogin } from './purchaseIntent'
 import SystemPicker from './SystemPicker.vue'
 import NumberField from './NumberField.vue'
@@ -86,6 +87,21 @@ function applyPreset(preset) {
 const selectedPreset = preset => Object.entries(preset).every(([key,v])=>form.options[key]===String(v))
 const retry=ref(0), placing=ref(false), actionError=ref(''), renewal=ref(null)
 let pending=0
+let anchor
+function anchorSelection(event){
+  const row=event.target.closest('.buyRow,.paging,.familyTabs')
+  anchor=row && {row,top:row.getBoundingClientRect().top}
+}
+function restoreSelection(){
+  if(!anchor)return
+  const {row,top}=anchor
+  anchor=null
+  nextTick(()=>{
+    if(!row.isConnected)return
+    const delta=row.getBoundingClientRect().top-top
+    if(Math.abs(delta)>1)window.scrollBy({top:delta,behavior:'instant'})
+  })
+}
 function browse(o) {
   ++pending
   mediaNotice.value=''
@@ -224,10 +240,14 @@ const pricing=computed(()=>{
   const {offerId,version,options,ipCount}=request.value
   return {offerId,version,options,ipCount}
 })
-const {prices,details,termRow,current,total,failed,error:priceError}=useSalesPrice(pricing,periods,computed(()=>form.period),computed(()=>form.quantity),retry)
+const {prices,lists,payRateBps,details,termRow,current,total,failed,error:priceError}=useSalesPrice(pricing,periods,computed(()=>form.period),computed(()=>form.quantity),retry,c)
 const direct=computed(()=>existing || !restricted.value)
 const err=computed(()=>problem.value||actionError.value||priceError.value)
 const amount=computed(()=>direct.value?renewal.value?.amount:total.value==null?null:total.value+extras(period.value))
+const coupon=ref(null),checking=ref(false)
+const rate=computed(()=>direct.value?renewal.value?.payRateBps:payRateBps.value)
+const original=computed(()=>direct.value?listAmount(renewal.value):(lists.value[form.period]||0)*form.quantity+extras(period.value))
+watch([amount,original],()=>{coupon.value=null},{flush:'sync'})
 // Keep a coherent display-only snapshot while recalculating. Never attach a
 // previous price to new options or use this preview to authorize checkout.
 const preview=computed(previous=>{
@@ -246,7 +266,7 @@ const preview=computed(previous=>{
   }
   return {bill,amount:amount.value,terms}
 })
-const ready=computed(()=>problem.value==='' && !err.value && !placing.value && !c.busy &&
+const ready=computed(()=>problem.value==='' && !err.value && !placing.value && !checking.value && !c.busy &&
   (direct.value?!!renewal.value:current.value!=null))
 watch([()=>JSON.stringify(request.value),problem,retry],([body],_,cleanup)=>{
   actionError.value=''
@@ -261,19 +281,20 @@ watch([()=>JSON.stringify(request.value),problem,retry],([body],_,cleanup)=>{
 },{immediate:true,flush:'sync'})
 async function place(cart) {
   if(!ready.value)return
+  const applied=coupon.value
   const serial=pending, body=JSON.stringify(request.value), snapshot=JSON.parse(body)
   placing.value=true
   try{
     if(!cart && c.db.visitor && restricted.value){continueAfterLogin(c,[snapshot]);return}
     const result=direct.value?renewal.value:await c.quote(snapshot)
-    if(serial!==pending || JSON.stringify(request.value)!==body)return
+    if(serial!==pending || JSON.stringify(request.value)!==body || (!cart && applied!==coupon.value))return
     if(result.expiresAt<=Date.now() || !result.quoteId || result.quantity!==form.quantity ||
-        result.amount!==amount.value || (result.trafficPackAmount||0)!==packCost.value ||
+        result.amount!==amount.value || listAmount(result)!==original.value || (result.trafficPackAmount||0)!==packCost.value ||
         result.trafficPackGB!==form.trafficPackGB || (result.dataDiskAmount||0)!==diskCost(period.value)) {
       actionError.value='价格已更新，请刷新后核对'
       return
     }
-    const id=await c.send(cart?'保存购物车':'下单',{quoteId:result.quoteId,cartId:editing?.cartId},'')
+    const id=await c.send(cart?'保存购物车':'下单',{quoteId:result.quoteId,cartId:editing?.cartId,couponCode:cart?undefined:coupon.value?.code},'')
     if(id)c.go(cart?'cart':'order/'+id)
   }catch(e){if(serial===pending)actionError.value=e.message}
   finally{placing.value=false}
@@ -289,7 +310,7 @@ async function place(cart) {
     <div class="shopColumns">
       <div class="shopBody">
         <template v-if="!existing">
-          <article v-for="group in (groupOptions[1].length ? [0,1] : [0])" :key="group" class="panel choosePlan">
+          <article v-for="group in (groupOptions[1].length ? [0,1] : [0])" :key="group" class="panel choosePlan" @click.capture="anchorSelection" @click="restoreSelection">
           <div class="shopSection"><h2>{{ group ? '存储与网络' : '区域与套餐' }}</h2><span v-if="!group && !plan.line">{{ plan.group }}</span></div>
           <PlanPicker v-if="!group" :plan="plan" :plans="plans" :selected="selecting || form.offerId"
             :storage-price="plan.family==='ros' && form.period==='monthly' ? current : undefined" @choose="choose" @switch-model="switchModel" @browse="browse" />
@@ -404,6 +425,9 @@ async function place(cart) {
           <div class="buyRow" v-if="!existing"><label>购买数量</label>
             <div class="inlineInfo"><Quantity :value="form.quantity" :stock="plan.stock" @change="v => form.quantity = v" /></div>
           </div>
+          <div v-if="amount!=null && rate<10000" class="agentPrice">代理进货价 {{rate/100}}% · 原价 ¥{{money(original)}}</div>
+          <CouponPicker v-if="!c.db.visitor && !c.sandbox && canBuy && !editing && !renewPending"
+            v-model="coupon" :subtotal-fen="amount" :list-subtotal-fen="original" :disabled="placing || c.busy" @checking="checking=$event"/>
           <div class="numbering" v-if="!existing && form.quantity>1">名称后自动添加编号，分别为 -1 至 -{{form.quantity}}</div>
         </article>
         <div v-if="unavailable" class="configActions noSelection" role="status"><b>尚未选择套餐</b><p>请选择有货的套餐</p></div>
@@ -416,7 +440,7 @@ async function place(cart) {
               {{expanded?'收起明细':'账单明细'}}<Glyph n="ChevronDown"/>
             </button>
             <span class="payLabel">{{canBuy?'应付金额':'参考价格'}}</span>
-            <strong v-if="preview.amount!=null && !err && !configError">¥{{money(preview.amount)}}</strong>
+            <strong v-if="preview.amount!=null && !err && !configError">¥{{money(coupon?.payableFen ?? preview.amount)}}</strong>
             <i v-else-if="!err && !configError" class="termLoading"></i>
           </div>
           <p v-if="configError" role="alert">{{configError}} <button class="link" @click="choose(failedSelection.offer,failedSelection.initial)">重试</button></p>
@@ -438,6 +462,7 @@ async function place(cart) {
   </main>
 </template>
 <style scoped>
+.agentPrice{margin-top:10px;font-size:13px;color:var(--choice-accent);font-weight:600}
 .inlineInfo > input { width:110px; color:inherit; background:transparent; border:1px solid var(--stroke); border-radius:6px; padding:6px }
 .planGrid button, .shopSummary dd { overflow-wrap:anywhere; white-space:normal }
 .optionName{display:flex;align-items:center;color:var(--sub);font-weight:500;line-height:1.4;align-self:start;white-space:nowrap}
@@ -479,7 +504,7 @@ async function place(cart) {
 .termRow button:focus-visible{outline:1px solid var(--focus-soft);outline-offset:3px}
 .termRow button span{display:flex;width:100%;align-items:center;justify-content:space-between;font-size:13px;font-weight:500;line-height:19px}
 .termRow button svg{width:16px;height:16px}
-.termRow button b{font:600 16px/1.4 'Segoe UI',Arial,sans-serif;color:var(--ink);font-variant-numeric:tabular-nums;overflow-wrap:anywhere;max-width:100%}
+.termRow button b{font:700 16px/1.4 var(--td-font-family);color:var(--ink);font-variant-numeric:tabular-nums;overflow-wrap:anywhere;max-width:100%}
 .termRow button:hover{border-color:var(--sub)}
 .termRow button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--surface)}
 .termRow button[aria-pressed=true] b{color:inherit}

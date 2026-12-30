@@ -154,7 +154,7 @@ const hint = computed(()=>props.plan.family==='ros'?'存储空间与带宽按套
   </div>
   <div v-if="!choices.length" class="pickPages">当前筛选没有匹配项 <button class="link" @click="query='';stock=false">清除筛选</button></div>
   <Pager v-model:page="page" v-model:size="count" :total="results.length" :sizes="[6,12,24,48]">
-    <div class="offerGrid">
+    <div class="offerGrid" :key="JSON.stringify([plan.category,plan.region,plan.group,plan.charge,page])">
       <article v-for="card in choices" :key="card.key" class="offerCard"
         :class="{active:card.item.id===selected && !soldOut(card.item),sold:soldOut(card.item)}">
         <div class="planHeader">

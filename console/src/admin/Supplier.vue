@@ -1,13 +1,13 @@
 <script setup>
 import { computed, ref } from 'vue'
-import { time } from './model'
+import { time, payRate } from './model'
 import { live } from '../model'
 
 const props = defineProps({ db: Object, preview: Boolean, busy: Boolean, compact: Boolean })
 const emit = defineEmits(['go', 'test', 'sync'])
 const details = ref(false)
 const confirmSync = ref(false)
-const source = computed(() => props.db.provider)
+const source = computed(() => ({...props.db.provider,...props.db.supplierProfiles?.primary}))
 const instances = computed(() => {
   const ids = new Set(props.db.offers.map(o => o.id))
   return props.db.instances.filter(r => ids.has(r.offerId))
@@ -24,20 +24,25 @@ const counts = computed(() => [
   <article class="panel supplier" :class="{ 'supplier-compact':compact }">
     <header>
       <h2>{{ source.name || '上游供应商' }}</h2>
-      <span class="status" :class="{ success: source.configured }">{{ source.configured ? '已配置' : '待配置' }}</span>
+      <span class="status" :class="source.configured?'supplierGood':'supplierIdle'">{{ source.configured ? '已配置' : '待配置' }}</span>
       <div class="grow" />
       <button class="link" v-if="compact" @click="emit('go','catalog')">上游管理 <Glyph n="ChevronRight" /></button>
       <button class="link" v-else @click="details=true">接口详情 <Glyph n="ChevronRight" /></button>
     </header>
     <div class="supplier-meta">
-      <span :class="source.enabled ? 'ops-good' : 'ops-warn'">{{ source.trial ? '仅指定验收订单可支付' : source.enabled ? '真实采购已开启' : '真实采购关闭' }}</span>
+      <span :class="source.enabled ? 'supplierGood' : 'supplierIdle'">{{ source.trial ? '仅指定验收订单可支付' : source.enabled ? '真实采购已开启' : '真实采购关闭' }}</span>
       <span>{{ preview ? '体验目录' : source.lastSync ? '最近同步 ' + time(source.lastSync) : '尚未同步' }}</span>
+    </div>
+    <div v-if="!preview && source.upstreamMinRateBps" class="supplier-meta">
+      <span>最低进货价比例 {{payRate(source.upstreamMinRateBps)}}</span>
+      <span v-if="source.lossConsent?.active" class="supplierRisk">已确认风险 · {{source.lossConsent.adminUid}} · {{time(source.lossConsent.created)}}</span>
+      <button v-if="!compact" class="link" @click="emit('go','catalog')">供应商设置与风险检测 <Glyph n="ChevronRight"/></button>
     </div>
     <dl v-if="!compact" class="supplier-counts">
       <div v-for="[label,value] in counts" :key="label"><dt>{{ label }}</dt><dd>{{ value }}</dd></div>
     </dl>
     <div v-if="!compact" class="supplier-tools">
-      <button class="link" @click="emit('go','offers')">商品与定价 <span v-if="review" class="ops-warn">{{review}} 项待复核</span><Glyph n="ChevronRight" /></button>
+      <button class="link" @click="emit('go','offers')">商品与定价 <span v-if="review" class="supplierIdle">{{review}} 项待复核</span><Glyph n="ChevronRight" /></button>
       <div class="grow"/>
       <template v-if="!preview">
         <t-button theme="default" variant="outline" :disabled="busy || !source.configured" @click="emit('test')">测试连接</t-button>
@@ -45,8 +50,8 @@ const counts = computed(() => [
       </template>
       <span v-else class="quiet">体验模式仅可查看</span>
     </div>
-    <p v-if="!source.configured" class="ops-warn">请先在服务器配置上游接口，后台不接收凭据。</p>
-    <p v-if="source.error" class="ops-warn">{{ source.error }}</p>
+    <p v-if="!source.configured" class="supplierIdle">请先在服务器配置上游接口，后台不接收凭据。</p>
+    <p v-if="source.error" class="supplierIdle">{{ source.error }}</p>
     <t-dialog v-if="details" visible header="供应商接口详情" width="min(440px,94vw)" placement="center" :footer="false" @close="details=false">
       <dl class="supplier-fields">
         <div><dt>供应商名称</dt><dd>{{source.name}}</dd></div>
@@ -65,6 +70,14 @@ const counts = computed(() => [
   </article>
 </template>
 <style scoped>
+.supplierIdle{color:var(--sub)}
+.status.supplierIdle{background:var(--soft);border-radius:6px;padding:2px 7px}
+.supplierRisk{background:var(--surface);border:1px solid var(--edge);border-radius:6px;padding:3px 7px}
+.supplierRisk{color:#d54941}
+.supplierGood{color:var(--mint-solid)}
+:root[theme-mode="dark"] .supplierRisk{color:#f87171}
+:root[theme-mode="dark"] .supplierGood{color:var(--mint-link)}
+
 .supplier header,.supplier .supplier-tools,.supplier-meta { display:flex; flex-wrap:wrap; gap:8px; align-items:center }
 .supplier .supplier-tools { justify-content:space-between }
 .supplier-meta { color:var(--mute); margin-top:7px; column-gap:18px; font-size:12px }

@@ -56,7 +56,11 @@ pub async fn snapshot(db: &Pool, uid: Option<&str>) -> Result<V> {
             row.as_object_mut().unwrap().remove("assignee");
         }
     }
-    Ok(json!({"plugins":plugins,"tickets":tickets,"items":items,"read":read}))
+    let unread = match uid {
+        Some(user) => messages::unread_count(db,user).await.unwrap_or(0),
+        None => 0,
+    };
+    Ok(json!({"unreadMessages":unread,"plugins":plugins,"tickets":tickets,"items":items,"read":read}))
 }
 
 pub async fn thread(db: &Pool, uid: Option<&str>, tid: &str) -> Result<V> {
@@ -223,6 +227,7 @@ pub async fn open(t: &mut Tx<'_>, uid: &str, v: &V) -> Result<V> {
     let at = now();
     q("INSERT INTO service_cases(id,uid,subject,department,urgency,related_id,state,revision,created,updated) VALUES(?,?,?,?,?,?,'待处理',1,?,?)")
       .bind(&tid).bind(uid).bind(subject).bind(dep).bind(urgency).bind(related).bind(at).bind(at).execute(&mut **t).await?;
+    ticket_pro::ensure_sla_in_tx(t, &tid, urgency).await?;
     append(t, &tid, "user", body, at).await?;
     audit(t, uid, "提交工单", &tid, dep).await?;
     Ok(json!({"id":tid}))
@@ -241,7 +246,7 @@ fn transition(status: &str, staff: bool, action: &str) -> Result<&'static str> {
 pub async fn act(t: &mut Tx<'_>, uid: &str, tid: &str, staff: bool, v: &V) -> Result<V> {
     let action = field(v, "action", 12)?;
     let r = q(
-        "SELECT state,revision,assignee FROM service_cases WHERE id=? AND (? OR uid=?) FOR UPDATE",
+        "SELECT state,revision,assignee,uid,subject FROM service_cases WHERE id=? AND (? OR uid=?) FOR UPDATE",
     )
     .bind(tid)
     .bind(staff)
@@ -274,6 +279,15 @@ pub async fn act(t: &mut Tx<'_>, uid: &str, tid: &str, staff: bool, v: &V) -> Re
         };
         if action == "reply" {
             append(t, tid, source, field(v, "message", 3000)?, at).await?;
+            if staff {
+                ticket_pro::mark_first_response_in_tx(t, tid).await?;
+                let customer: &str = r.get("uid");
+                let email: String = scalar("SELECT email FROM users WHERE id=?")
+                    .bind(customer).fetch_one(&mut **t).await?;
+                let key = format!("ticket_replied:{tid}:{}", r.get::<i64,_>("revision"));
+                crate::notify::enqueue_event_in_tx(t, &key, "ticket_replied", customer, &email,
+                    &json!({"ticketId":tid,"subject":r.get::<&str,_>("subject")})).await?;
+            }
         } else {
             let actor = if staff { "客服" } else { "用户" };
             append(t, tid, "event", &format!("{actor} · {label}"), at).await?;

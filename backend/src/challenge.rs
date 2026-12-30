@@ -56,7 +56,7 @@ fn login_binding(h: &HeaderMap) -> Result<String> {
 pub async fn issue_login(db: &Pool, h: &HeaderMap, v: &V) -> Result<Response> {
     auth::throttle(format!("login-image:{}",header_value(h,"x-real-ip")),30)?;
     let purpose = st(v, "purpose");
-    if !matches!(purpose, "auth/login" | "auth/register" | "auth/qq/login" | "auth/qq/register") {
+    if !matches!(purpose, "reset" | "auth/login" | "auth/register" | "auth/register-code" | "auth/login-code" | "auth/qq/login" | "auth/qq/register") {
         return Err(bad("验证码用途无效"));
     }
     let raw = browser(h).map(str::to_owned).unwrap_or_else(|| id(""));
@@ -153,7 +153,11 @@ fn validate(h:&HeaderMap,v:&V,purpose:&str,policy:&V)->Result<()> {
 }
 pub async fn check(db:&Pool,h:&HeaderMap,v:&V,purpose:&str)->Result<V>{
     let p=policy(db).await?;
-    validate(h,v,purpose,&p)?;
+    if purpose == "reset" {
+        check_login(db, h, v, "reset").await?;
+    } else {
+        validate(h,v,purpose,&p)?;
+    }
     Ok(p)
 }
 
@@ -193,6 +197,12 @@ pub async fn change_email(s:&App,uid:&str,h:&HeaderMap,v:&V)->Result<V>{
     let result=q("UPDATE users SET email=? WHERE id=? AND email=?")
         .bind(&to).bind(uid).bind(&from).execute(&mut *t).await?;
     if result.rows_affected()!=1{return Err(conflict());}
+    avatars::sync_email_in_tx(&mut t, uid, &to).await?;
+    let at = now();
+    q("INSERT INTO user_security(uid,email_verified_at,password_changed_at,updated) VALUES(?,?,NULL,?)
+       ON DUPLICATE KEY UPDATE email_verified_at=VALUES(email_verified_at),updated=VALUES(updated)")
+        .bind(uid).bind(at).bind(at).execute(&mut *t).await?;
+    auth::invalidate_codes(&mut t, uid).await?;
     q("UPDATE customer_profiles SET contact_email=?,revision=revision+1 WHERE uid=?").bind(&to).bind(uid).execute(&mut *t).await?;
     q("DELETE FROM sessions WHERE uid=? AND token<>?").bind(uid).bind(&session).execute(&mut *t).await?;
     audit(&mut t,uid,"更换登录邮箱",uid,"其他会话已注销").await?;
@@ -225,7 +235,7 @@ mod tests{
         };
         let login = "auth/login";
         assert!(consume_proof(&session, &json!({}), login).is_err());
-        for path in [login, "auth/register", "auth/qq/login", "auth/qq/register"] {
+        for path in ["reset", login, "auth/register", "auth/register-code", "auth/login-code", "auth/qq/login", "auth/qq/register"] {
             let req = issue(path, "digits");
             assert!(consume_proof(&binding(&id("")), &req, path).is_err());
             assert!(consume_proof(&auth::token(&h), &req, path).is_err());
@@ -287,4 +297,17 @@ mod tests{
         assert_eq!(consume("active","new","123456").unwrap(),"old");
         assert!(consume("active","new","123456").is_err());
     }
+}
+
+#[cfg(test)]
+pub(crate) async fn fixture_proof(db: &Pool, purpose: &str) -> Result<(String,V)> {
+    let raw = id("");
+    let image = make(binding(&raw),purpose,&policy(db).await?)?;
+    let key = st(&image,"id");
+    let answer = match &PUZZLES.lock().unwrap()[key].answer {
+        Answer::Text(text) => text.clone(),
+        Answer::Position(x) => x.to_string(),
+        Answer::Solved => unreachable!(),
+    };
+    Ok((format!("{LOGIN_COOKIE}={raw}"),json!({"id":key,"answer":answer})))
 }

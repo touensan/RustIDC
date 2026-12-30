@@ -82,7 +82,7 @@ pub async fn list(db: &Pool, v: &V) -> Result<V> {
     let sql = format!(
         "SELECT * {from} ORDER BY {sort} {dir},created DESC,origin,source,id LIMIT ? OFFSET ?"
     );
-    let rows = views::many(
+    let mut rows = views::many(
         q(&sql)
             .bind(query)
             .bind(query)
@@ -93,6 +93,15 @@ pub async fn list(db: &Pool, v: &V) -> Result<V> {
         "origin source id name email role status phone identityState",
         "created balance frozen instances orders spent disabled points revision legacyId accountNo",
     )?;
+    let users = rows.iter().map(|r| {
+        let uid = if r["origin"] == "legacy" {
+            format!("legacy:{}:{}", st(r,"source"), st(r,"id"))
+        } else { st(r,"id").to_owned() };
+        (uid, st(r,"email").to_owned())
+    }).collect::<Vec<_>>();
+    for (row, avatar) in rows.iter_mut().zip(avatars::for_users(&mut tx, &users).await?) {
+        row["avatar"] = avatar;
+    }
     let stats = if v["stats"] == false {
         V::Null
     } else {
@@ -238,6 +247,8 @@ pub async fn detail(s: &App, v: &V) -> Result<V> {
     t.commit().await?;
     let mut out = json!({"memo":memo,"entries":points,"events":events});
     if let Some(u) = uid {
+        let email: String = scalar("SELECT email FROM users WHERE id=?").bind(&u).fetch_one(&s.db).await?;
+        out["avatar"] = avatars::for_user(&s.db, &u, &email, true).await?;
         out["identity"] = identity::status(s, &u).await?;
         out["orders"] = json!(views::order_rows(&s.db, Some(&u), None, false).await?);
         out["instances"] = json!(views::instance_rows(&s.db, Some(&u), false).await?);
@@ -250,6 +261,12 @@ pub async fn detail(s: &App, v: &V) -> Result<V> {
                 .await?
                 > 0
         );
+    } else {
+        let email: String = scalar("SELECT COALESCE(p.contact_email,c.email,'') FROM legacy_customers c
+            LEFT JOIN customer_profiles p ON p.legacy_source=c.source AND p.legacy_id=c.client_id
+            WHERE c.source=? AND c.client_id=?")
+            .bind(st(v,"source")).bind(st(v,"id")).fetch_one(&s.db).await?;
+        out["avatar"] = avatars::fallback(&k, &email);
     }
     Ok(out)
 }
@@ -286,10 +303,11 @@ pub async fn change(s: &App, t: &mut Tx<'_>, actor: &str, v: &V) -> Result<V> {
                     .await?;
                 if old != email {
                     unique_email(t, &email).await?;
-                    q("DELETE FROM sessions WHERE uid=?")
-                        .bind(u)
-                        .execute(&mut **t)
-                        .await?;
+                    avatars::sync_email_in_tx(t, u, &email).await?;
+                    auth::delete_sessions(t, u, None, None).await?;
+                    auth::invalidate_codes(t, u).await?;
+                    q("UPDATE user_security SET email_verified_at=NULL,updated=? WHERE uid=?")
+                        .bind(now()).bind(u).execute(&mut **t).await?;
                     changed = " · 登录邮箱已更换，会话已撤销".into();
                 }
                 q("UPDATE users SET name=?,email=? WHERE id=?")
@@ -317,10 +335,8 @@ pub async fn change(s: &App, t: &mut Tx<'_>, actor: &str, v: &V) -> Result<V> {
                 .execute(&mut **t)
                 .await?;
             if let Some(u) = uid {
-                q("DELETE FROM sessions WHERE uid=?")
-                    .bind(u)
-                    .execute(&mut **t)
-                    .await?;
+                auth::delete_sessions(t, u, None, None).await?;
+                auth::invalidate_codes(t, u).await?;
                 q("DELETE FROM qq_flows WHERE owner_id=?")
                     .bind(u)
                     .execute(&mut **t)
@@ -439,7 +455,7 @@ async fn create_account(s: &App, t: &mut Tx<'_>, v: &V) -> Result<String> {
 
 pub async fn create(s: &App, t: &mut Tx<'_>, actor: &str, v: &V) -> Result<V> {
     if v.as_object().is_none_or(|fields| fields.keys().any(|k| {
-        !matches!(k.as_str(), "email" | "name" | "phone" | "memo" | "password" | "initialPassword")
+        !matches!(k.as_str(), "email" | "name" | "phone" | "memo" | "password" | "initialPassword" | "totpCode")
     })) {
         return Err(bad("新增用户仅支持普通客户资料"));
     }
@@ -454,4 +470,64 @@ pub async fn create(s: &App, t: &mut Tx<'_>, actor: &str, v: &V) -> Result<V> {
         .await?;
     audit(t, actor, "新增用户", &uid, "普通用户").await?;
     Ok(json!({"id":uid}))
+}
+
+async fn lock_customer(t: &mut Tx<'_>, target_uid: &str) -> Result<String> {
+    let row = q("SELECT id,role_code FROM users WHERE id=? FOR UPDATE")
+        .bind(target_uid).fetch_optional(&mut **t).await?.ok_or_else(missing)?;
+    if row.get::<String,_>(1) == "admin" {
+        return Err(fail(403, "ADMIN_PROTECTED", "请通过管理员安全设置维护管理账户"));
+    }
+    Ok(row.get(0))
+}
+
+pub async fn admin_reset_password(
+    s: &App, admin_uid: &str, target_uid: &str, v: &V,
+) -> Result<V> {
+    use rand::{distributions::Alphanumeric, rngs::OsRng, Rng};
+    auth::confirm_sensitive(s, admin_uid, v).await?;
+    let mut t = s.db.begin().await?;
+    let uid = lock_customer(&mut t, target_uid).await?;
+    let password = match v.get("newPassword") {
+        None | Some(V::Null) => String::new(),
+        Some(V::String(value)) => value.clone(),
+        _ => return Err(bad("请输入有效密码")),
+    };
+    let password = if password.is_empty() {
+        OsRng.sample_iter(Alphanumeric).take(14).map(char::from).collect::<String>()
+    } else {
+        password
+    };
+    let digest = auth::new_digest(s, &password).await?;
+    auth::replace_password(&mut t, &uid, &digest, None, false).await?;
+    crate::messages::push_system_in_tx(&mut t, &uid, "security", "登录密码已重置",
+        "管理员已重置您的登录密码，所有登录会话已注销。请尽快修改密码，如有疑问请联系客服。", &uid).await?;
+    audit(&mut t, admin_uid, "重置客户密码", &uid, "已注销全部会话").await?;
+    t.commit().await?;
+    Ok(json!({"ok":true,"temporaryPassword":password}))
+}
+
+pub async fn admin_sessions(db: &Pool, target_uid: &str) -> Result<V> {
+    let role: String = scalar("SELECT role_code FROM users WHERE id=?")
+        .bind(target_uid).fetch_optional(db).await?.ok_or_else(missing)?;
+    if role == "admin" {
+        return Err(fail(403, "ADMIN_PROTECTED", "请通过管理员安全设置维护管理账户"));
+    }
+    auth::list_sessions(db, target_uid, &HeaderMap::new()).await
+}
+
+pub async fn admin_revoke_sessions(
+    s: &App, admin_uid: &str, target_uid: &str, v: &V,
+) -> Result<V> {
+    let only = match v.get("sessionId") {
+        Some(_) => Some(auth::session_id(v)?),
+        None if v["all"] == true => None,
+        None => return Err(bad("请指定会话或确认撤销全部会话")),
+    };
+    let mut t = s.db.begin().await?;
+    let uid = lock_customer(&mut t, target_uid).await?;
+    let n = auth::delete_sessions(&mut t, &uid, only, None).await?;
+    audit(&mut t, admin_uid, "撤销客户会话", &uid, &format!("已撤销 {n} 个会话")).await?;
+    t.commit().await?;
+    Ok(json!({"ok":true,"revoked":n}))
 }

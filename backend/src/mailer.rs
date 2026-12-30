@@ -33,7 +33,7 @@ fn domain(s: &str) -> bool {
     })
 }
 
-fn address(s: &str) -> bool {
+pub(super) fn address(s: &str) -> bool {
     s.len() <= 254 && s.split_once('@').is_some_and(|(local, host)| {
         (1..=64).contains(&local.len()) && !local.starts_with('.') && !local.ends_with('.')
             && !local.contains("..") && local.bytes().all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b))
@@ -123,7 +123,9 @@ type SmtpStream = BufReader<tokio_rustls::client::TlsStream<Box<dyn Transport>>>
 
 async fn deliver(c: &Config, payload:&str) -> Result<SmtpStream> {
     let roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let tls = ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+    #[expect(deprecated, reason = "The locked SMTP stack enables only ring, which lacks post-quantum key exchange")]
+    let provider = rustls::crypto::ring::default_provider();
+    let tls = ClientConfig::builder_with_provider(Arc::new(provider))
         .with_safe_default_protocol_versions().map_err(|_| smtp_error())?
         .with_root_certificates(roots).with_no_client_auth();
     let name = ServerName::try_from(c.smtp_host.clone()).map_err(|_| smtp_error())?;
@@ -157,10 +159,30 @@ pub(super) async fn account_mail(to:&str,code:Option<&str>)->Result<()> {
     c.test_recipient=to.to_owned();
     let (title,html)=match code {
         Some(pin)=>("__SITE_NAME__ · 验证新邮箱",format!("<h2>__SITE_NAME__ · 更换登录邮箱</h2><p>验证码 / Verification code</p><h1>{pin}</h1><p>5 分钟内有效，请勿告诉他人。如非本人操作，请忽略此邮件。</p><p>Expires in 5 minutes. Never share this code.</p>")),
-        None=>("__SITE_NAME__ · 登录邮箱已更改",String::from("<h2>__SITE_NAME__ · 登录邮箱已更改</h2><p>如非本人操作，请立即联系 __SITE_NAME__ 客服。</p><p>Your sign-in address has changed. If this was not you, contact support immediately.</p>"))
+        None=>("__SITE_NAME__ · 登录邮箱已更改",String::from("<h2>__SITE_NAME__ · 登录邮箱已更改</h2><p>如非本人操作，请立即联系__SITE_NAME__客服。</p><p>Your sign-in address has changed. If this was not you, contact support immediately.</p>"))
     };
-    let html=html.replace("__SITE_NAME__",&branding::current().name);
-    let mut io=timeout(Duration::from_secs(20),deliver(&c,&mime(&c,title,html.as_bytes()))).await.map_err(|_|smtp_error())??;
+    send_html(&c, title, &html.replace("__SITE_NAME__", &branding::current().name)).await
+}
+
+pub async fn send_notice_email(
+    _s: &App, to_email: &str, subject: &str, heading: &str, lines: &[String],
+) -> Result<bool> {
+    let Some(mut c) = config() else { return Ok(false) };
+    if !address(to_email) { return Err(bad("请输入有效邮箱")); }
+    c.test_recipient = to_email.to_owned();
+    fn escape(text: &str) -> String {
+        text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+    }
+    let mut html = format!("<h2>{}</h2>", escape(heading));
+    for line in lines {
+        html.push_str(&format!("<p>{}</p>", escape(line)));
+    }
+    send_html(&c, subject, &html).await?;
+    Ok(true)
+}
+
+async fn send_html(c: &Config, title: &str, html: &str) -> Result<()> {
+    let mut io=timeout(Duration::from_secs(20),deliver(c,&mime(c,title,html.as_bytes()))).await.map_err(|_|smtp_error())??;
     let _=timeout(Duration::from_secs(1),command(&mut io,"QUIT\r\n",&[221])).await;
     Ok(())
 }
@@ -311,4 +333,41 @@ mod tests {
             assert!(reply(&mut input.as_bytes(), &[250]).await.is_err());
         }
     }
+}
+
+#[cfg(test)]
+pub(super) static TEST_MAIL: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String,String>>> =
+    std::sync::LazyLock::new(Default::default);
+
+pub(super) async fn auth_code(s: &App, mail: &str, code: &str, register: bool) -> Result<()> {
+    #[cfg(test)]
+    if cfg!(test) {
+        if mail == "fail@example.test" { return Err(smtp_error()); }
+        TEST_MAIL.lock().unwrap().insert(mail.to_owned(), code.to_owned());
+        return Ok(());
+    }
+    let title = if register { "注册邮箱验证码" } else { "登录邮箱验证码" };
+    if !send_notice_email(s, mail, &format!("__SITE_NAME__ · {title}"), title, &[
+        format!("您的 6 位数字验证码为 {code}"),
+        "10 分钟内有效，请勿将验证码告诉任何人。如非本人操作，请忽略此邮件。".into(),
+    ]).await? {
+        return Err(fail(503,"MAIL_DISABLED","邮件通道未启用或配置无效"));
+    }
+    Ok(())
+}
+
+pub(super) async fn developer_code(s: &App, mail: &str, code: &str) -> Result<()> {
+    #[cfg(test)]
+    if cfg!(test) {
+        if mail == "fail@example.test" { return Err(smtp_error()); }
+        TEST_MAIL.lock().unwrap().insert(mail.to_owned(), code.to_owned());
+        return Ok(());
+    }
+    if !send_notice_email(s, mail, "__SITE_NAME__ · 查看 API 密钥", "查看 API 密钥", &[
+        format!("您的 6 位数字验证码为 {code}"),
+        "仅用于本次查看 API 密钥，5 分钟内有效。请勿告诉他人。如非本人操作，请检查账户安全。".into(),
+    ]).await? {
+        return Err(fail(503,"MAIL_DISABLED","邮件通道未启用或配置无效"));
+    }
+    Ok(())
 }

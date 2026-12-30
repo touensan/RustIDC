@@ -1,0 +1,5 @@
+CREATE TABLE IF NOT EXISTS developer_vault (
+ uid VARCHAR(40) PRIMARY KEY,
+ digest CHAR(64) NOT NULL,
+ sealed VARBINARY(128) NOT NULL
+) ENGINE=InnoDB;

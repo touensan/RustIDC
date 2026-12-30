@@ -103,7 +103,11 @@ impl SupplyPlugin for Rainyun {
         let k=st(o,"family");
         if !matches!(k,"rcs"|"rgs"|"rbm"|"ros") {
             let cost=num(o,"cost");
-            return Ok(UnitPrice{cost, setup:0, recurring:market::rate(o,cost,false)?});
+            let recurring = market::rate(o,cost,false)?;
+            if recurring < cost && !pricing::verify_runtime_loss_consent(&s.db,MERCHANT,Some(st(o,"id")),cost,recurring).await? {
+                return Err(fail(409,"PRICE_CHANGED","此配置的售价需要商家复核"));
+            }
+            return Ok(UnitPrice{cost, setup:0, recurring});
         }
         let mut query=parameters(o,a,months)?;
         let mut create=query.clone();
@@ -138,13 +142,18 @@ impl SupplyPlugin for Rainyun {
         let cost=cents(&cost?["price"]);
         let public=public?;
         let standard=cents(&public["price"]);
-        if !(1..=1_000_000_000).contains(&cost) || !(cost..=1_000_000_000).contains(&standard) {
+        if !(1..=1_000_000_000).contains(&cost) || !(1..=1_000_000_000).contains(&standard) {
             return Err(unavailable());
         }
         let unit=if o["mode"]=="retail" {
             a["charges"]=split(&public,base.as_ref(),standard);
             standard
         } else { market::rate(o,cost,false)? };
+        if unit < cost
+            && !pricing::verify_runtime_loss_consent(&s.db,MERCHANT,Some(st(o,"id")),cost,unit).await?
+        {
+            return Err(fail(409,"PRICE_CHANGED","此配置的售价需要商家复核"));
+        }
         Ok(UnitPrice { cost:cost+fee, setup:once, recurring:unit+fee })
     }
 }

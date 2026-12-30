@@ -1,10 +1,10 @@
 <script setup>
-import { computed, onMounted, onUnmounted, provide, ref } from 'vue'
+import { computed, watch, onMounted, onUnmounted, provide, ref } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { api, uuid } from '../api'
 import { toast } from '../cloud'
 import { titles } from '../model'
-import { simulate } from './desk'
+import { simulate, privateInbox } from './desk'
 import TicketDesk from './TicketDesk.vue'
 import HelpArticles from './HelpArticles.vue'
 import Library from './Library.vue'
@@ -42,7 +42,24 @@ async function write(path,body,label){
     if(e.status===409)await props.refresh()
   }finally{busy.value=false}
 }
-provide('services',{props,desk,busy,write,go})
+const privateRows=ref([]),privateError=ref(''),loadingInbox=ref(false)
+const canRead=computed(()=>props.page==='messages' && !props.staff && !props.preview && !props.db.visitor && !!props.db.account)
+watch([canRead,desk,()=>props.db.account],async ([allowed,current,account],old,cleanup)=>{
+  if(account!==old?.[2])privateRows.value=[]
+  let stale=false
+  cleanup(()=>{stale=true})
+  privateError.value=''
+  if(!allowed || !current){privateRows.value=[];return}
+  loadingInbox.value=true
+  try {
+    const result=await privateInbox()
+    if(stale)return
+    privateRows.value=result.items
+    current.unreadMessages=result.unread
+  }catch(e){if(!stale)privateError.value=e.message}
+  finally{if(!stale)loadingInbox.value=false}
+},{immediate:true})
+provide('services',{props,desk,busy,write,go,canRead,privateRows,privateError,loadingInbox})
 let timer
 onMounted(()=>{
   if(!props.staff && !props.preview) {

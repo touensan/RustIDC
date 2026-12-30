@@ -25,7 +25,7 @@ export const live = (r) => ['已激活', '运行中', '已连接', '已签发', 
 export const color = (r) => (live(r) ? 'success' : r.status === '待验证' ? 'warning' : 'default')
 export const field = (label, value) => ({ label, value })
 export const titles = {
-  exchange:'交易市场',developer:'API 管理',
+  promotion:'推广中心',exchange:'交易市场',developer:'API 管理',
   home: '控制台概览',
   all: '全部资源',
   rcs: '云服务器',
@@ -49,7 +49,7 @@ export const titles = {
   cart: '购物车',
 }
 export const icons = {
-  exchange:'Cart',developer:'Secured',
+  promotion:'Share',exchange:'Cart',developer:'Secured',
   home: 'Dashboard',
   all: 'Layers',
   rcs: 'Server',

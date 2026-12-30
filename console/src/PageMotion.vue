@@ -1,3 +1,12 @@
+<script>
+// Keep the bottom of the viewport in range while short or async lists replace long ones.
+export function reserveViewport(event){
+  if(event.type==='keydown' && !['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return
+  if(!event.target.closest('button,input,[role="tab"]'))return
+  const canvas=event.currentTarget
+  canvas.style.minHeight=scrollY ? Math.ceil(innerHeight-canvas.getBoundingClientRect().top)+'px' : ''
+}
+</script>
 <script setup>
 import { onBeforeUnmount, watch } from 'vue'
 
@@ -8,6 +17,13 @@ const reduce = matchMedia('(prefers-reduced-motion: reduce)')
 const running = new Set()
 let previous = '', backwards = false, depthChange = false
 let entry = window.navigation?.currentEntry?.index
+const moduleOf = path => {
+  const [base,sub] = path.split('/')
+  if (['account','finance'].includes(base)) return 'account'
+  if (['tickets','messages','help'].includes(base)) return 'support'
+  return base === 'admin' ? 'admin/'+sub : base
+}
+let sameModule = false, offset = 0
 const level = path => {
   const [base, sub] = path.split('/')
   if (base === 'home' || !base || path === 'admin/overview') return 0
@@ -17,6 +33,8 @@ const level = path => {
 }
 watch(() => props.path, (to, from) => {
   for (const anim of running) anim.finish()
+  sameModule = moduleOf(from) === moduleOf(to)
+  offset = window.scrollY
   const index = window.navigation?.currentEntry?.index
   const delta = level(to) - level(from)
   backwards = index < entry || delta < 0 || (!delta && to === previous)
@@ -33,6 +51,7 @@ function play(el, frames, options, done) {
   anim.finished.then(finish, finish)
 }
 function leave(el, done) {
+  if (!props.panel && sameModule) return done()
   const rect = el.getBoundingClientRect()
   el.inert = true
   el.setAttribute('aria-hidden', 'true')
@@ -44,6 +63,11 @@ function leave(el, done) {
     {duration:130,easing:'cubic-bezier(.36,0,.65,.82)',fill:'forwards'}, done)
 }
 function enter(el, done) {
+  if (!props.panel && sameModule) {
+    if (offset) el.style.minHeight = Math.ceil(offset + innerHeight - (el.getBoundingClientRect().top + scrollY))+'px'
+    if (Math.abs(scrollY-offset)>1) window.scrollTo({top:offset,behavior:'instant'})
+    return play(el,[{opacity:0},{opacity:1}],{duration:200,easing:'cubic-bezier(.22,1,.36,1)'},done)
+  }
   if (!props.panel) window.scrollTo({top:0,behavior:'instant'})
   const dx = (backwards ? -1 : 1) * (depthChange ? 26 : 10)
   play(el, [

@@ -38,7 +38,7 @@
   color: var(--sub);
 }
 .accountSummary .amountValue {
-  font: 600 clamp(28px, 2.4vw, 36px)/1.15 'Segoe UI', Arial, sans-serif;
+  font: 700 clamp(28px, 2.4vw, 36px)/1.15 var(--td-font-family);
   letter-spacing: -.5px;
   overflow-wrap: anywhere;
   max-width: 100%;
@@ -125,7 +125,7 @@
   color: var(--sub);
 }
 .todoList strong {
-  font: 600 26px/30px 'Segoe UI', Arial, sans-serif;
+  font: 650 26px/30px var(--td-font-family);
   color: var(--ink);
 }
 .todoList strong.urgent { color: var(--warning); }
@@ -192,29 +192,11 @@
 }
 .productCount b {
   color: var(--ink);
-  font: 600 22px/26px 'Segoe UI', Arial, sans-serif;
+  font: 650 22px/26px var(--td-font-family);
 }
 .productGrid button:hover :is(.productCaption, .productCount b) { color: var(--accent); }
-.newsHead {
-  display: flex;
-  gap: 22px;
-  align-items: flex-start;
-  border-bottom: 1px solid var(--edge);
-}
-.newsHead button:not(.link) {
-  height: 45px;
-  padding-bottom: 12px;
-  border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
-  color: var(--sub);
-  font-size: 15px;
-}
-.newsHead button.selected:not(.link) {
-  color: var(--ink);
-  border-color: var(--accent);
-  font-size: 16px;
-  font-weight: 600;
-}
+.newsHead { display: flex; align-items: center; }
+.newsHead button:not(.link) { min-height: 35px; font-size: 15px; }
 .newsHead .link {
   margin-left: auto;
   height: 32px;
@@ -431,7 +413,7 @@
   .legend b { font-size: 14px; }
   .legend i { width: 11px; }
   .detailBody .plot, .plot { height: 164px; }
-  .overviewTable .tabsRow { gap: 0 12px; font-size: 12px; }
+  .overviewTable .tabsRow { font-size: 12px; }
 }
 @media (max-width: 379px) {
   .walletActions { gap: 6px; }

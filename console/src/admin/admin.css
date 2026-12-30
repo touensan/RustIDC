@@ -53,6 +53,7 @@
 .ops-focus { box-shadow: inset 0 0 0 1px var(--accent); }
 .ops-good { color: var(--good); }
 .ops-warn { color: var(--warning); }
+.ops-message.ops-warn { border-color: var(--warning-edge); }
 @media (max-width: 760px) {
   .ops-bar .ops-search { width: 100%; }
   .ops-table, .ops-table tbody, .ops-table tr { display: block; }
@@ -115,7 +116,9 @@
   .ops-bar .grow { display: none; }
 }
 @media (max-width: 420px) {
-  .visiting .top .themeToggle, .ops .top .themeToggle { display: none; }
+  .visiting .top .themeToggle { display: none; }
+  .ops .top.t-layout__header { gap: 5px; }
+  .ops .top .operator span { max-width: min(80px, 20vw); }
   .ops-pages { gap: 6px; }
   .ops-pages .t-button { padding-inline: 8px; }
 }

@@ -1,8 +1,11 @@
 <script setup>
 import Cashier from './Cashier.vue'
 import Pager from './Pager.vue'
-import { computed,ref } from 'vue'
-import { useCloud, copy } from './cloud'
+import { computed,ref,watch } from 'vue'
+import { useCloud, copy, toast } from './cloud'
+import { api, uuid } from './api'
+import { units } from './admin/model'
+import ChoiceMenu from './ChoiceMenu.vue'
 import { money, time } from './model'
 import ShopHead from './ShopHead.vue'
 import ProductMark from './ProductMark.vue'
@@ -13,12 +16,19 @@ const paid = computed(() => order.value.status === '已支付')
 const pending = computed(() => ['待支付','支付宝待付','待核款'].includes(order.value.status))
 const linked = computed(() => (order.value.resourceIds?.length ? order.value.resourceIds : [order.value.resource]).map(id =>
   c.db.resources.find(r => r.id === id)).filter(Boolean))
+const savings=computed(()=>{
+  const o=order.value, invoice=o.invoice || c.db.invoices?.find(i=>i.orderId===o.id)
+  const discount=o.discountFen ?? invoice?.discountFen ?? o.items.reduce((sum,i)=>sum+(i.discountFen||0),0)
+  const list=o.listTotal ?? invoice?.listTotal ?? o.items.reduce((sum,i)=>sum+(i.listTotal??i.amount),0)
+  return {list,discount,agent:Math.max(0,list-o.amount-discount),
+    code:o.couponCode || invoice?.couponCode || o.items.find(i=>i.couponCode)?.couponCode}
+})
 const amounts=computed(()=>{
   const byType=new Map()
   function add(name,n){if(n>0)byType.set(name,(byType.get(name)||0)+n)}
   for(const item of order.value.items){
     const c=item.charges, q=item.quantity||1
-    const base=item.amount-(item.dataDiskAmount||0)-(item.trafficPackAmount||0)
+    const base=(item.listTotal??(item.amount+(item.discountFen||0)))-(item.dataDiskAmount||0)-(item.trafficPackAmount||0)
     if(c && (c.package+(c.ip||0)+(c.expansion||0))*q===base){
       add('基础套餐',c.package*q)
       add('公网 IP',c.ip*q)
@@ -30,6 +40,67 @@ const amounts=computed(()=>{
   return [...byType]
 })
 const shortage = computed(() => order.value.amount - c.db.balance)
+const customer=computed(()=>!c.sandbox && !c.db.visitor && !!c.db.account &&
+  ['新购','续费','手工开单'].includes(order.value?.kind) &&
+  !order.value.items.some(line=>line.exchange_fee_fen!=null || line.seller_net_fen!=null || line.summary==='二手实例 · 剩余租期'))
+const channels=[{id:'wallet',label:'退回站内余额'},{id:'original',label:'申请原渠道退款'}]
+const refunds=ref([]), loaded=ref(false), loadError=ref(''), draft=ref(), sending=ref(false), failure=ref('')
+const awaiting=computed(()=>refunds.value.find(r=>r.status==='pending'))
+const rejected=computed(()=>refunds.value[0]?.status==='rejected' && refunds.value[0])
+// The customer list is capped at 100. The first order line carries the cumulative total.
+const refunded=computed(()=>Math.max(order.value.items[0]?.refundedFen||0,
+  refunds.value.reduce((sum,r)=>sum+(['completed','approved'].includes(r.status)?r.amountFen:0),0)))
+const remaining=computed(()=>Math.max(0,order.value.captured-refunded.value))
+const eligible=computed(()=>customer.value && loaded.value && !awaiting.value && remaining.value>0 &&
+  order.value.held===0 && ['已支付','部分交付','已完成','已交付','paid','completed','partial','delivered','partial_refund','done'].includes(order.value.status))
+let sequence=0
+async function loadRefunds(){
+  const token=++sequence, oid=order.value?.id
+  loaded.value=false
+  loadError.value=''
+  if(!customer.value || !oid)return
+  try{
+    const result=await api('/refunds')
+    if(token!==sequence)return
+    refunds.value=result.items.filter(r=>r.orderId===oid)
+    loaded.value=true
+  }catch(e){if(token===sequence)loadError.value=e.message}
+}
+watch([customer,()=>order.value?.id],()=>{
+  draft.value=null
+  refunds.value=[]
+  loadRefunds()
+},{immediate:true})
+watch(()=>order.value?.status,(_,old)=>{if(old && order.value)loadRefunds()})
+function requestRefund(){
+  failure.value=''
+  draft.value={amount:(remaining.value/100).toFixed(2),channel:'wallet',reason:'',key:uuid()}
+}
+async function submitRefund(){
+  const form=draft.value, oid=order.value.id
+  if(sending.value || !form)return
+  const amountFen=units(form.amount), reason=form.reason.trim()
+  if(!eligible.value || !amountFen || amountFen>remaining.value){
+    failure.value='请核对可退金额，最多填写两位小数'
+    return
+  }
+  if([...reason].length<2){failure.value='请填写至少两个字的退款原因';return}
+  sending.value=true
+  failure.value=''
+  try{
+    const row=await api('/orders/'+encodeURIComponent(oid)+'/refund-request',{amountFen,reason,channel:form.channel},'POST',form.key)
+    if(form!==draft.value)return
+    ++sequence
+    refunds.value.unshift(row)
+    draft.value=null
+    toast('退款申请已提交')
+  }catch(e){
+    if(form===draft.value){
+      failure.value=e.message
+      if(e.status && e.status<500)form.key=uuid()
+    }
+  }finally{sending.value=false}
+}
 </script>
 <template>
   <main v-if="order" class="shop">
@@ -38,8 +109,8 @@ const shortage = computed(() => order.value.amount - c.db.balance)
       <div class="shopBody">
         <article class="panel">
           <div class="shopSection"><h2>{{ order.kind }}订单</h2>
-            <span class="status" :class="{ success: paid, warning: pending }">{{ order.status }}</span>
-            <button class="link" @click="c.refresh()"><Glyph n="Refresh" />刷新状态</button>
+            <span class="status" :class="{ success: paid }">{{ ({partial_refund:'部分退款',refunded:'已退款'})[order.status]||order.status }}</span>
+            <button class="link" @click="c.refresh();loadRefunds()"><Glyph n="Refresh" />刷新状态</button>
           </div>
           <div class="orderMeta">
             <span>订单编号 <b>{{ order.id }}</b><button aria-label="复制订单编号" @click="copy(order.id)"><Glyph n="Copy" /></button></span>
@@ -78,8 +149,11 @@ const shortage = computed(() => order.value.amount - c.db.balance)
         <dl>
           <div><dt>资源数量</dt><dd>{{ order.items.reduce((n,i) => n + i.quantity, 0) }} 项</dd></div>
           <div v-for="([name,fen]) in amounts" :key="name"><dt>{{name}}</dt><dd>¥{{money(fen)}}</dd></div>
+          <div v-if="savings.list>order.amount"><dt>商品原价</dt><dd>¥{{money(savings.list)}}</dd></div>
+          <div v-if="savings.agent"><dt>代理优惠</dt><dd>−¥{{money(savings.agent)}}</dd></div>
+          <div v-if="savings.code || savings.discount"><dt>优惠券 {{savings.code}}</dt><dd>−¥{{money(savings.discount)}}</dd></div>
           <div v-if="pending"><dt>付款截止</dt><dd>{{time(order.expires)}}</dd></div>
-          <template v-if="!pending">
+          <template v-if="!pending && [order.held,order.captured,order.released].every(Number.isSafeInteger)">
             <div><dt>冻结金额</dt><dd>¥{{ money(order.held) }}</dd></div>
             <div><dt>已核销</dt><dd>¥{{ money(order.captured) }}</dd></div>
             <div><dt>已释放</dt><dd>¥{{ money(order.released) }}</dd></div>
@@ -108,6 +182,16 @@ const shortage = computed(() => order.value.amount - c.db.balance)
 
         </template>
         <template v-else>
+          <div v-if="customer && (eligible || awaiting || refunded || rejected || loadError)" class="refundInfo">
+            <span v-if="refunded" class="refundBadge red">已退款 ¥{{money(refunded)}}</span>
+            <span v-if="awaiting" class="refundBadge">退款审核中 · ¥{{money(awaiting.amountFen)}}</span>
+            <template v-else-if="rejected">
+              <span class="refundBadge red">退款已驳回</span>
+              <p v-if="rejected.adminNote">{{rejected.adminNote}}</p>
+            </template>
+            <p v-if="loadError" role="alert">{{loadError}} <button class="link" @click="loadRefunds">重新查询退款</button></p>
+            <t-button v-if="eligible" block variant="outline" @click="requestRefund">申请退款</t-button>
+          </div>
           <p v-if="order.status==='待开通'" class="quiet">款项已冻结，正在安排人工开通。开通后可在这里查看关联资源。</p>
           <p v-if="order.manual && ['已过期','已取消'].includes(order.status)" class="quiet">订单失效后收到的支付宝款项将转入账户余额。</p>
           <t-button block @click="c.go('finance/flows')">查看收支明细</t-button>
@@ -117,4 +201,23 @@ const shortage = computed(() => order.value.amount - c.db.balance)
     </div>
   </main>
   <div v-else class="empty">未找到订单<button class="link" @click="c.go('finance')">返回费用中心</button></div>
+  <t-dialog v-if="draft && order && customer" visible header="申请退款" width="min(460px,94vw)" placement="center" :footer="false" :close-on-overlay-click="false" @close="!sending && (draft=null)">
+    <form class="refundRequest" @submit.prevent="submitRefund">
+      <div>订单 {{order.id}}<p>实付 ¥{{money(order.captured)}}　可退上限 <b class="red">¥{{money(remaining)}}</b></p></div>
+      <label>退款金额（¥）<t-input v-model="draft.amount" inputmode="decimal" :disabled="sending"/></label>
+      <div>退款渠道<ChoiceMenu v-model="draft.channel" label="退款渠道" :choices="channels" :disabled="sending" v-slot="{item}">{{item.label}}</ChoiceMenu></div>
+      <label>退款原因<t-textarea v-model="draft.reason" :maxlength="300" :disabled="sending" placeholder="请说明申请退款的原因，至少两个字"/></label>
+      <p v-if="failure" class="red" role="alert">{{failure}}</p>
+      <div class="refundButtons"><t-button theme="default" :disabled="sending" @click="draft=null">取消</t-button><t-button type="submit" :disabled="!eligible" :loading="sending">提交申请</t-button></div>
+    </form>
+  </t-dialog>
 </template>
+<style scoped>
+.refundInfo,.refundRequest,.refundRequest label,.refundRequest>div{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;min-width:0;overflow-wrap:anywhere;color:var(--sub)}
+.refundInfo{margin:12px 0}
+.refundBadge{justify-self:start;padding:4px 10px;border-radius:20px;background:var(--soft);font-size:13px}
+.refundRequest{gap:16px;max-height:70dvh;overflow:auto;padding:2px}
+.refundRequest .refundButtons{display:flex;justify-content:flex-end}
+.refundInfo .red,.refundRequest .red{color:#d54941}
+:root[theme-mode="dark"] .refundInfo .red,:root[theme-mode="dark"] .refundRequest .red{color:#f87171}
+</style>

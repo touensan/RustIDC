@@ -60,7 +60,9 @@ pub async fn proof(db:&Pool,id:&str)->Result<V>{
     let data:Vec<u8>=scalar("SELECT proof FROM recharge_details WHERE payment_id=? AND review_state='pending'").bind(id).fetch_optional(db).await?.ok_or_else(missing)?;
     Ok(json!({"proof":STANDARD.encode(data)}))
 }
-pub async fn review(db:&Pool,admin:&str,id:&str,v:&V)->Result<V>{
+pub async fn review(s:&App,admin:&str,id:&str,v:&V)->Result<V>{
+    auth::confirm_sensitive(s,admin,v).await?;
+    let db=&s.db;
     let mut t=db.begin().await?;
     let r=q("SELECT e.uid,e.amount FROM recharge_details d JOIN epay_orders e ON e.id=d.payment_id WHERE e.id=? AND d.channel='offline' AND d.review_state='pending' AND e.paid_at IS NULL FOR UPDATE")
         .bind(id).fetch_optional(&mut *t).await?.ok_or_else(conflict)?;

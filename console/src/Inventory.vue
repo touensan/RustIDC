@@ -24,9 +24,10 @@ const groups = computed(()=>unique(visible.value.map(o=>o.group)))
 const offers = computed(()=>collections(visible.value.filter(o=>!group.value||o.group===group.value).sort(byEntry)))
 watch([category,query],()=>group.value='')
 watch([category,query,group],()=>page.value=1)
-const purchase = computed(() => c.product ? 'create/' + c.page : 'catalog')
 const orderLabel = computed(() => actions[c.page] || '订购产品')
 const ownedCategory=c.page==='all'&&c.param==='category'?c.tab:''
+const entry=computed(()=>ownedCategory?c.db.catalog.rcs.plans.filter(o=>o.category===ownedCategory).sort(byEntry)[0]:null)
+const purchase=computed(()=>entry.value?'create/rcs/buy/'+encodeURIComponent(entry.value.id):c.product?'create/'+c.page:'catalog')
 const list = computed(() => c.db.resources.filter(r=>ownedCategory?r.productCategory===ownedCategory:!c.product||r.type===c.page))
 const filters = computed(() => [
   '全部',
@@ -59,7 +60,7 @@ function clearFilters() {
     <t-input v-if="c.page === 'catalog'" class="catalogSearch" v-model="query" clearable placeholder="搜索产品或功能">
       <template #prefix-icon><Glyph n="Search" /></template>
     </t-input>
-    <t-button v-else @click="c.go(purchase)"><template #icon><Glyph n="Add" /></template>{{ orderLabel }}</t-button>
+    <t-button v-else-if="list.length" @click="c.go(purchase)"><template #icon><Glyph n="Add" /></template>{{ orderLabel }}</t-button>
   </div>
   <template v-if="c.page === 'catalog'">
     <template v-if="!c.sandbox">
@@ -140,7 +141,7 @@ function clearFilters() {
     <Pager v-model:page="page" v-model:size="size" :total="rows.length">
       <div v-if="!rows.length" class="empty filteredEmpty">
         <Glyph n="Search" />没有匹配的资源
-        <t-button theme="default" variant="outline" @click="clearFilters">查看全部{{ c.product?.title || '资源' }}</t-button>
+        <t-button theme="default" variant="outline" @click="clearFilters">查看全部{{ ownedCategory || c.product?.title || '资源' }}</t-button>
       </div>
       <ResourceTable v-else :rows="rows.slice(size * (page - 1), size * page)" :type="ownedCategory || c.product?.id" />
     </Pager>

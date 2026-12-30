@@ -29,7 +29,7 @@ function tone(label){
 .instanceStatus{display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px 6px;vertical-align:middle}
 .instanceStatus>span{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font-size:12px;line-height:20px;padding:2px 9px;border-radius:20px;background:color-mix(in srgb,currentColor 9%,var(--surface));color:var(--sub);animation:state-in .32s ease-out}
 .instanceStatus .healthy{color:var(--td-success-color)}
-.instanceStatus .pending{color:var(--td-warning-color-7)}
+.instanceStatus .pending{color:var(--sub)}
 .instanceStatus .fault{color:var(--td-error-color)}
 .instanceStatus .working{color:var(--choice-accent)}
 i{display:block;width:7px;height:7px;border-radius:50%;background:currentColor}

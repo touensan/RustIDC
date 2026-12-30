@@ -1,0 +1,65 @@
+CREATE TABLE IF NOT EXISTS refund_requests (
+ id VARCHAR(40) PRIMARY KEY,
+ order_id VARCHAR(40) NOT NULL,
+ invoice_id VARCHAR(40) NOT NULL DEFAULT '',
+ uid VARCHAR(40) NOT NULL,
+ amount_fen BIGINT NOT NULL,
+ max_refundable_fen BIGINT NOT NULL,
+ channel VARCHAR(24) NOT NULL DEFAULT 'wallet',
+ status VARCHAR(24) NOT NULL,
+ instance_action VARCHAR(24) NOT NULL DEFAULT 'none',
+ reason VARCHAR(400) NOT NULL DEFAULT '',
+ admin_note VARCHAR(400) NOT NULL DEFAULT '',
+ external_refund_no VARCHAR(120) NOT NULL DEFAULT '',
+ reviewer VARCHAR(40) NOT NULL DEFAULT '',
+ created BIGINT NOT NULL,
+ reviewed BIGINT,
+ updated BIGINT NOT NULL,
+ INDEX idx_ref_order(order_id, status),
+ INDEX idx_ref_uid(uid, created),
+ INDEX idx_ref_status(status, created)
+) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS commission_reversals (
+ id VARCHAR(40) PRIMARY KEY,
+ refund_id VARCHAR(40) NOT NULL,
+ order_id VARCHAR(40) NOT NULL,
+ beneficiary_uid VARCHAR(40) NOT NULL,
+ original_entry_id VARCHAR(40) NOT NULL DEFAULT '',
+ amount_fen BIGINT NOT NULL,
+ settled_deducted_fen BIGINT NOT NULL DEFAULT 0,
+ clawback_debt_fen BIGINT NOT NULL DEFAULT 0,
+ status VARCHAR(24) NOT NULL,
+ created BIGINT NOT NULL,
+ UNIQUE KEY uniq_crev_ref_entry(refund_id, beneficiary_uid, original_entry_id),
+ INDEX idx_crev_ben(beneficiary_uid, created),
+ INDEX idx_crev_order(order_id)
+) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS payment_exceptions (
+ id VARCHAR(40) PRIMARY KEY,
+ channel VARCHAR(24) NOT NULL,
+ out_trade_no VARCHAR(64) NOT NULL DEFAULT '',
+ trade_no VARCHAR(120) NOT NULL DEFAULT '',
+ order_id VARCHAR(40) NOT NULL DEFAULT '',
+ uid VARCHAR(40) NOT NULL DEFAULT '',
+ amount_fen BIGINT NOT NULL DEFAULT 0,
+ reason VARCHAR(300) NOT NULL DEFAULT '',
+ status VARCHAR(24) NOT NULL DEFAULT 'open',
+ payload_json TEXT NOT NULL,
+ resolution_note VARCHAR(300) NOT NULL DEFAULT '',
+ resolver VARCHAR(40) NOT NULL DEFAULT '',
+ created BIGINT NOT NULL,
+ resolved BIGINT,
+ INDEX idx_pex_status(status, created),
+ INDEX idx_pex_trade(out_trade_no)
+) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS order_adjustments (
+ id VARCHAR(40) PRIMARY KEY,
+ order_id VARCHAR(40) NOT NULL,
+ kind VARCHAR(24) NOT NULL,
+ old_total_fen BIGINT NOT NULL DEFAULT 0,
+ new_total_fen BIGINT NOT NULL DEFAULT 0,
+ reason VARCHAR(300) NOT NULL DEFAULT '',
+ admin_uid VARCHAR(40) NOT NULL,
+ created BIGINT NOT NULL,
+ INDEX idx_oadj_order(order_id, created)
+) ENGINE=InnoDB;

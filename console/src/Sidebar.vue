@@ -26,8 +26,13 @@ const purchases = computed(() => {
   })
 })
 const ownedPath=title=>'all/category/'+encodeURIComponent(title)
-const owned=computed(()=>c.sandbox?[...compute,...network].map(id=>leaf(id)):
-  [...new Set(c.db.resources.map(r=>r.productCategory).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh-CN')).map(title=>leaf(ownedPath(title),title)))
+const owned=computed(()=>{
+  if(c.sandbox)return [...compute,...network].map(id=>leaf(id))
+  // Keep customers' existing resources reachable even after a category retires.
+  const names=new Set(purchases.value.map(item=>item.title))
+  for(const resource of c.db.resources)if(resource.productCategory)names.add(resource.productCategory)
+  return [...names].map(title=>leaf(ownedPath(title),title))
+})
 const branches = computed(() => [
   {
     path: 'purchase', title: '订购产品', icon: 'Cart',
@@ -39,7 +44,7 @@ const sections = computed(() => [
   { title: '', entries: c.sandbox ? [leaf('home'), leaf('tickets')] : [leaf('home'),leaf('tickets'),leaf('messages'),leaf('help')] },
   { title: '产品与服务', entries: [...branches.value,...(c.sandbox?[]:[leaf('exchange','交易市场','Cart')])] },
   { title: '账户', entries: [
-    leaf('account'), ...(!c.sandbox?[leaf('developer','API 管理','Secured')]:[]), ...(!c.db.visitor && !c.sandbox ? [leaf('account/identity','实名认证','Certificate')] : []), leaf('finance/flows','我的钱包','Wallet'), leaf('finance','我的订单','FilePaste'), ...(!c.sandbox?[leaf('account/settings','账户设置','Setting')]:[]), ...(c.sandbox ? [leaf('logs')] : []),
+    leaf('account'), ...(!c.sandbox?[leaf('promotion'),leaf('developer','API 管理','Secured')]:[]), ...(!c.db.visitor && !c.sandbox ? [leaf('account/identity','实名认证','Certificate')] : []), leaf('finance/flows','我的钱包','Wallet'), leaf('finance','我的订单','FilePaste'), ...(!c.sandbox?[leaf('account/settings','账户设置','Setting')]:[]), ...(c.sandbox ? [leaf('logs')] : []),
   ] },
 ])
 const compact = computed(() => c.mini && !c.mobile)
@@ -72,7 +77,10 @@ function onExpand(values) {
 function revealActive(event) {
   if (event && !event.target.matches('.currentBranch > .t-menu__sub.t-is-opened')) return
   const active = nav.value?.querySelector('[aria-current="page"]')
-  if (active && active.offsetHeight) active.scrollIntoView({ block: 'nearest' })
+  const menu=active?.closest('.t-menu')
+  if(!menu || !active.offsetHeight)return
+  const item=active.getBoundingClientRect(), box=menu.getBoundingClientRect()
+  menu.scrollTop+=Math.min(0,item.top-box.top)+Math.max(0,item.bottom-box.bottom)
 }
 watch([() => c.route.join('/'), active, () => c.mobile, compact], () => {
   if (owner.value && !expanded.value.includes(owner.value)) expanded.value = [...expanded.value, owner.value]
