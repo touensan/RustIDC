@@ -6,7 +6,11 @@
 
 **会用宝塔面板安装 WordPress，就能照着这份图文教程搭好 RustIDC。**
 
-[下载 v0.2.0](https://github.com/touensan/RustIDC/releases/tag/v0.2.0) · [新站安装](#第一次搭建) · [旧站升级与备份](docs/baota.md#已有站点和开发者)
+[下载 v0.2.1](https://github.com/touensan/RustIDC/releases/tag/v0.2.1) · [新站安装](#第一次搭建) · [旧站升级与备份](docs/baota.md#已有站点和开发者)
+
+## v0.2.1 更新
+
+快捷包需要 Rust 站点管理器 3.3.0 或更高版本。从 0.2.0 升级仍会重启，请在低峰期操作。此后两个版本都声明支持平滑更新时，管理器会先检查新版，再切换流量，最多等待旧连接 60 秒。新版通过共享数据目录保存短期验证码和限流记录，停机时等待已开始的邮件发送。后续数据库变更应先加后删，至少间隔一个版本并确认旧代码已不依赖原字段后再删除。
 
 ## v0.2.0 更新
 
@@ -69,12 +73,12 @@ v0.1.0 实测空库首启和重启通过的版本是 **MySQL 8.4.13、8.0.46 和
 
 **方法二　自己在宝塔里点几下。** 无需开 API，也不用预先建站、建库或填写运行变量。
 
-1. **管理器只装一次。** 已有兼容的 3.x 管理器就跳过。首次使用时下载 [rustsite.zip](https://github.com/touensan/baiyun-bt-rustsite/releases/latest/download/rustsite.zip)，在「软件商店 → 第三方应用 → 导入插件」上传它。
-2. 下载 **[RustIDC 0.2.0 快捷安装包](https://github.com/touensan/RustIDC/releases/download/v0.2.0/rustidc-0.2.0-rustsite-linux-x86_64.zip)**。打开「Rust 站点管理 → 设置 → 快捷安装」，直接选择这个网站 ZIP。
+1. **管理器只装一次。** 已有 3.3.0 或更高版本就跳过，旧版请先升级管理器。首次使用时下载 [rustsite.zip](https://github.com/touensan/baiyun-bt-rustsite/releases/latest/download/rustsite.zip)，在「软件商店 → 第三方应用 → 导入插件」上传它。
+2. 下载 **[RustIDC 0.2.1 快捷安装包](https://github.com/touensan/RustIDC/releases/download/v0.2.1/rustidc-0.2.1-rustsite-linux-x86_64.zip)**。打开「Rust 站点管理 → 设置 → 快捷安装」，直接选择这个网站 ZIP。
 3. 保留「自动创建数据库和账号」，只填 **域名、邮箱、登录密码**。勾选授权，点「安装并开启 HTTPS」。
 4. 点「打开运营后台」，登录后打开「系统 → 站点标识」，换成自己的站名和图标。
 
-如果中国大陆的服务器从 GitHub 下载缓慢或连接不稳定，可在电脑上通过夸克网盘下载[管理器](https://pan.quark.cn/s/d9a378e2fe28)和[文件名含 rustsite 的应用包](https://pan.quark.cn/s/4c81976edb90)。网盘文件可能仍是旧版。请先核对版本和 [v0.2.0 快捷包 SHA-256](https://github.com/touensan/RustIDC/releases/download/v0.2.0/rustidc-0.2.0-rustsite-linux-x86_64.zip.sha256)，确认一致后再上传，无需解压。
+如果中国大陆的服务器从 GitHub 下载缓慢或连接不稳定，可在电脑上通过夸克网盘下载[管理器](https://pan.quark.cn/s/d9a378e2fe28)和[文件名含 rustsite 的应用包](https://pan.quark.cn/s/4c81976edb90)。网盘文件可能仍是旧版。请先核对版本和 [v0.2.1 快捷包 SHA-256](https://github.com/touensan/RustIDC/releases/download/v0.2.1/rustidc-0.2.1-rustsite-linux-x86_64.zip.sha256)，确认一致后再上传，无需解压。
 
 [一步一步看图安装](docs/baota.md#手动安装) · [手机安装表单](docs/screenshots/form-mobile.png) · [证书失败怎么重试](docs/baota.md#卡在哪一步) · [查看界面](#界面预览)
 
@@ -164,7 +168,7 @@ v0.1.0 实测空库首启和重启通过的版本是 **MySQL 8.4.13、8.0.46 和
 ```sh
 (cd console && npm ci && npm run build)
 (cd backend && cargo test --locked --release -j 2 && cargo build --locked --release -j 2)
-python3 deploy/package.py backend/target/release/rustidc console/dist rustidc-0.2.0-rustsite-linux-x86_64.zip
+python3 deploy/package.py backend/target/release/rustidc console/dist rustidc-0.2.1-rustsite-linux-x86_64.zip
 ```
 
 本命令使用[安装清单](deploy/rustsite.json)生成独立网站包，不含管理器。升级时同步清单和发布文件名中的应用版本。[快捷安装规范](https://github.com/touensan/baiyun-bt-rustsite/blob/main/QUICKSTART.md)

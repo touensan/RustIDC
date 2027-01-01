@@ -1140,11 +1140,8 @@ async fn sync(s: &App, stop: &Stop) {
 
 async fn scheduler(s: App, mut stop: Stop) {
     while !stopping(&stop) {
-        tokio::select! {
-            biased;
-            _ = wait_stop(stop.clone()) => break,
-            _ = crate::lifecycle::tick_scheduler(&s) => {}
-        }
+        // A claimed delivery must record its SMTP result before we exit.
+        crate::lifecycle::tick_scheduler(&s).await;
         if sleep_or_stop(&mut stop, Duration::from_secs(30)).await { break; }
     }
 }

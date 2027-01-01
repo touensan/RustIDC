@@ -1,16 +1,15 @@
 // Short-lived, single-use challenges. Only raster pixels reach the browser.
-// Restarting the process invalidates outstanding codes, never a user's login.
 use super::*;
 use base64::{engine::general_purpose::STANDARD,Engine};
 use rand::Rng;
-use std::{collections::HashMap,sync::{LazyLock,Mutex}};
+use serde::{Serialize,Deserialize};
 
+#[derive(Serialize,Deserialize)]
 struct Puzzle {session:String, purpose:String, expires:i64, policy:V, answer:Answer}
+#[derive(Clone,Serialize,Deserialize)]
 enum Answer {Text(String),Position(i32),Solved}
+#[derive(Serialize,Deserialize)]
 struct Code {from:String,to:String,digest:String,expires:i64,left:u8}
-static PUZZLES: LazyLock<Mutex<HashMap<String,Puzzle>>> = LazyLock::new(Default::default);
-static CODES: LazyLock<Mutex<HashMap<String,Code>>> = LazyLock::new(Default::default);
-
 mod art;
 const SLOT:&str="auth.challenge";
 fn settings(value:&V)->Result<V>{
@@ -103,10 +102,7 @@ fn make(session:String,purpose:&str,p:&V)->Result<V>{
         _=>art::letters(kind,length)
     };
     let token=id("");
-    let mut map=PUZZLES.lock().unwrap();
-    map.retain(|_,p|p.expires>now());
-    if map.len()>=4096{return Err(upstream());}
-    map.insert(token.clone(),Puzzle{session,purpose:purpose.into(),answer,policy:p.clone(),expires:now()+120_000});
+    store(&token,Puzzle{session,purpose:purpose.into(),answer,policy:p.clone(),expires:now()+120_000})?;
     out["id"]=json!(token);
     out["kind"]=json!(kind);
     out["length"]=json!(length);
@@ -120,11 +116,21 @@ fn matches_answer(proof:&Puzzle,value:&str)->bool{
         Answer::Solved=>value.is_empty()
     }
 }
+fn store(token:&str, proof:Puzzle)->Result<()> {
+    transient::edit::<Puzzle,_>("puzzles",token,|map| {
+        map.retain(|_,p|p.expires>now());
+        if map.len()>=32{return Err(upstream());}
+        map.insert(token.into(),proof);
+        Ok(())
+    })?
+}
 fn take(session:&str,id:&str)->Result<Puzzle>{
-    let mut map=PUZZLES.lock().unwrap();
-    let proof=map.get(id).ok_or_else(invalid)?;
-    if proof.session!=session{return Err(invalid())}
-    map.remove(id).filter(|p|p.expires>now()).ok_or_else(invalid)
+    if id.len()!=32 {return Err(invalid());}
+    transient::edit::<Puzzle,_>("puzzles",id,|map| {
+        let proof=map.get(id).ok_or_else(invalid)?;
+        if proof.session!=session{return Err(invalid())}
+        map.remove(id).filter(|p|p.expires>now()).ok_or_else(invalid)
+    })?
 }
 pub fn verify(h:&HeaderMap,v:&V)->Result<V>{
     solve(&auth::token(h),v,false)
@@ -136,7 +142,7 @@ fn solve(session:&str,v:&V,slider_only:bool)->Result<V>{
     let ticket=id("");
     proof.answer=Answer::Solved;
     proof.expires=proof.expires.min(now()+90_000);
-    PUZZLES.lock().unwrap().insert(ticket.clone(),proof);
+    store(&ticket,proof)?;
     Ok(json!({"id":ticket}))
 }
 fn consume_proof(session:&str,v:&V,purpose:&str)->Result<Puzzle> {
@@ -174,19 +180,29 @@ pub async fn send_code(s:&App,uid:&str,h:&HeaderMap,v:&V)->Result<V>{
     let pin=format!("{:0digits$}",rand::thread_rng().gen_range(0..10u32.pow(digits as u32)));
     let token=auth::token(h);
     mailer::account_mail(&to,Some(&pin)).await?;
-    let mut map=CODES.lock().unwrap();
-    map.retain(|_,c|c.expires>now());
-    map.insert(token,Code{from,to,digest:hash(pin),left:5,expires:now()+300_000});
+    save_code(&token,Code{from,to,digest:hash(pin),left:5,expires:now()+300_000})?;
     Ok(json!({"ok":true,"mailDigits":digits}))
 }
 
+fn save_code(session:&str,code:Code)->Result<()> {
+    transient::edit::<Code,_>("email",session,|map| {
+        map.retain(|_,c|c.expires>now());
+        map.insert(session.into(),code);
+    })
+}
 fn consume(session:&str,to:&str,pin:&str)->Result<String>{
-    let mut map=CODES.lock().unwrap();
-    let code=map.get_mut(session).ok_or_else(invalid)?;
-    code.left-=1;
-    let valid=code.expires>now() && code.to==to && code.digest==hash(pin);
-    if valid||code.left==0 {let c=map.remove(session).unwrap();if valid{return Ok(c.from);}}
-    Err(invalid())
+    transient::edit::<Code,_>("email",session,|map| {
+        let code=map.get_mut(session).ok_or_else(invalid)?;
+        code.left-=1;
+        let valid=code.expires>now() && code.to==to && code.digest==hash(pin);
+        if valid||code.left==0 {let c=map.remove(session).unwrap();if valid{return Ok(c.from);}}
+        Err(invalid())
+    })?
+}
+
+#[cfg(test)]
+fn fixture_answer(key:&str)->Answer {
+    transient::edit::<Puzzle,_>("puzzles",key,|m|m[key].answer.clone()).unwrap()
 }
 
 pub async fn change_email(s:&App,uid:&str,h:&HeaderMap,v:&V)->Result<V>{
@@ -207,7 +223,7 @@ pub async fn change_email(s:&App,uid:&str,h:&HeaderMap,v:&V)->Result<V>{
     q("DELETE FROM sessions WHERE uid=? AND token<>?").bind(uid).bind(&session).execute(&mut *t).await?;
     audit(&mut t,uid,"更换登录邮箱",uid,"其他会话已注销").await?;
     t.commit().await?;
-    tokio::spawn(async move {let _=mailer::account_mail(&from,None).await;});
+    spawn_mail(async move {let _=mailer::account_mail(&from,None).await;});
     Ok(json!({"ok":true}))
 }
 
@@ -226,7 +242,7 @@ mod tests{
             let image = make(session.clone(), purpose, &config).unwrap();
             assert!(image.get("answer").is_none());
             let key = st(&image, "id");
-            let answer = match &PUZZLES.lock().unwrap()[key].answer {
+            let answer = match &fixture_answer(key) {
                 Answer::Text(text) => text.clone(),
                 Answer::Position(x) => x.to_string(),
                 Answer::Solved => panic!(),
@@ -251,7 +267,8 @@ mod tests{
         assert!(consume_proof(&session, &wrong, login).is_err());
         assert!(consume_proof(&session, &req, login).is_err());
         let req = issue(login, "letters");
-        PUZZLES.lock().unwrap().get_mut(st(&req["challenge"], "id")).unwrap().expires = now() - 1;
+        let key = st(&req["challenge"], "id");
+        transient::edit::<Puzzle,_>("puzzles",key,|m|m.get_mut(key).unwrap().expires=now()-1).unwrap();
         assert!(consume_proof(&session, &req, login).is_err());
         // The intermediate endpoint may redeem sliders only.
         assert!(solve(&session, &issue(login, "digits")["challenge"], true).is_err());
@@ -270,7 +287,7 @@ mod tests{
             let cfg=settings(&json!({"kind":kind,"length":7,"mailDigits":6})).unwrap();
             let p=make(auth::token(&h),"email",&cfg).unwrap();
             let key=st(&p,"id");
-            let answer=match &PUZZLES.lock().unwrap()[key].answer {
+            let answer=match &fixture_answer(key) {
                 Answer::Text(s)=>{assert_eq!(s.len(),7);s.clone()},Answer::Position(x)=>x.to_string(),Answer::Solved=>panic!()
             };
             let req=json!({"id":key,"answer":answer});
@@ -284,12 +301,12 @@ mod tests{
         for (purpose,correct) in [("email",true),("preview",false)]{
             let p=make(auth::token(&h),purpose,&cfg).unwrap();
             let key=st(&p,"id");
-            let answer=match &PUZZLES.lock().unwrap()[key].answer {Answer::Text(a)=>a.clone(),_=>panic!()};
+            let answer=match &fixture_answer(key) {Answer::Text(a)=>a.clone(),_=>panic!()};
             assert_eq!(validate(&h,&json!({"challenge":{"id":key,"answer":answer}}),"email",&cfg).is_ok(),correct);
         }
         assert!(settings(&json!({"kind":"digits","length":3,"mailDigits":6})).is_err());
         for (key,expires) in [("active",now()+300000),("stale",now()-1)]{
-            CODES.lock().unwrap().insert(key.into(),Code{to:"new".into(),from:"old".into(),left:5,digest:hash("123456"),expires});
+            save_code(key,Code{to:"new".into(),from:"old".into(),left:5,digest:hash("123456"),expires}).unwrap();
         }
         assert!(consume("other","new","123456").is_err());
         assert!(consume("stale","new","123456").is_err());
@@ -304,7 +321,7 @@ pub(crate) async fn fixture_proof(db: &Pool, purpose: &str) -> Result<(String,V)
     let raw = id("");
     let image = make(binding(&raw),purpose,&policy(db).await?)?;
     let key = st(&image,"id");
-    let answer = match &PUZZLES.lock().unwrap()[key].answer {
+    let answer = match &fixture_answer(key) {
         Answer::Text(text) => text.clone(),
         Answer::Position(x) => x.to_string(),
         Answer::Solved => unreachable!(),

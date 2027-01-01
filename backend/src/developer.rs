@@ -136,6 +136,12 @@ async fn oss_upgrade_mysql() -> Result<()> {
     assert!(!path.exists());
     fs::remove_dir(public)?;
     fs::remove_dir(dir)?;
+    q("INSERT INTO schema_log VALUES(?, 'future', 0)").bind(MIGRATIONS.len() as i32 + 1).execute(&db).await?;
+    migrate(&db).await?;
+    assert!(schema_ready(&db).await);
+    q("UPDATE schema_log SET digest='changed' WHERE version_no=1").execute(&db).await?;
+    assert!(!schema_ready(&db).await);
+    assert!(migrate(&db).await.is_err());
     Ok(())
 }
 

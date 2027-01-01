@@ -117,6 +117,7 @@ pub async fn flush_outbox(s: &App, limit: i64) -> Result<(i64, i64)> {
         .bind(cutoff).bind(limit.max(0)).fetch_all(&s.db).await?;
     let (mut processed, mut failed) = (0, 0);
     for row in rows {
+        if crate::draining() { break; }
         let did: &str = row.try_get("id")?;
         let attempts: i32 = row.try_get("attempts")?;
         let max_attempts: i32 = row.try_get("max_attempts")?;

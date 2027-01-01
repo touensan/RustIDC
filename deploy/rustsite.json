@@ -1,12 +1,13 @@
 {
   "entry": "rustidc",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "health": "/health/ready",
   "app": {
     "schema": 1,
     "id": "rustidc",
     "name": "RustIDC",
-    "minManager": "3.0.0",
+    "minManager": "3.3.0",
+    "update": {"mode": "smooth", "drainSeconds": 60},
     "access": "website",
     "originEnv": "RUSTIDC_ORIGIN",
     "mysql": {

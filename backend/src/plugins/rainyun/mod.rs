@@ -1290,6 +1290,7 @@ pub async fn sync_instances_batch(s: &App) -> Result<(i64,i64)> {
     allow(s,MERCHANT).await?;
     let (mut processed,mut failed) = (0,0);
     for r in rows {
+        if crate::draining() { break; }
         let before: String = r.get("body");
         let external: &str = r.get("external_id");
         let mut o = parse(before.clone())?;

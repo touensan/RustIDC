@@ -331,6 +331,7 @@ async fn expiry_batch(s: &App, reminders: bool) -> Result<(i64, i64)> {
         .bind(if reminders { "运行中" } else { "已暂停" }).fetch_all(&s.db).await?;
     let (mut processed, mut failed) = (0, 0);
     for rid in ids {
+        if crate::draining() { break; }
         match process_expiry(&s.db, &rid, reminders).await {
             Ok(true) => processed += 1,
             Ok(false) => (),
@@ -550,6 +551,7 @@ pub async fn run_due_cancellations(s: &App) -> Result<(i64, i64)> {
         .bind(now()).fetch_all(&s.db).await?;
     let (mut processed, mut failed) = (0, 0);
     for row in rows {
+        if crate::draining() { break; }
         if run_cancel(&s.db, row.try_get("instance_id")?, row.try_get("id")?)
             .await
             .is_ok()
@@ -722,7 +724,7 @@ pub async fn execute_task(s: &App, code: &str, trigger_by: &str) -> Result<V> {
         .bind(code).fetch_optional(&mut *t).await?.ok_or_else(missing)?;
     let start = now();
     if cron
-        && (task.try_get::<i8, _>(0)? != 1
+        && (crate::draining() || task.try_get::<i8, _>(0)? != 1
             || task.try_get::<Option<i64>, _>(1)?.unwrap_or(0) > start)
     {
         return Ok(json!({"status":"skipped"}));
@@ -819,6 +821,7 @@ pub async fn tick_scheduler(s: &App) {
         return;
     };
     for code in codes {
+        if crate::draining() { break; }
         if execute_task(s, &code, "cron").await.is_err() {
             eprintln!("scheduler: failed to run {code}");
         }

@@ -17,6 +17,7 @@ use sqlx::{
 use std::{env, path::PathBuf, sync::Arc, time::Duration};
 use tower_http::services::ServeDir;
 mod auth;
+mod transient;
 mod branding;
 mod endpoints;
 mod avatars;
@@ -297,14 +298,18 @@ async fn migrate_schemas(db: &Pool, schemas: &[&str]) -> Result<()> {
     println!("schema {} ready", schemas.len());
     Ok(())
 }
-async fn ready(State(s): State<App>) -> Response {
-    let ok = scalar::<_, String>(
-        "SELECT digest FROM schema_log ORDER BY version_no",
+async fn schema_ready(db: &Pool) -> bool {
+    scalar::<_, String>(
+        "SELECT digest FROM schema_log WHERE version_no BETWEEN 1 AND ? ORDER BY version_no",
     )
-    .fetch_all(&s.db)
+    .bind(MIGRATIONS.len() as i32)
+    .fetch_all(db)
     .await
     .ok()
-        == Some(MIGRATIONS.iter().map(hash).collect());
+        == Some(MIGRATIONS.iter().map(hash).collect())
+}
+async fn ready(State(s): State<App>) -> Response {
+    let ok = schema_ready(&s.db).await;
     (
         if ok {
             StatusCode::OK
@@ -857,6 +862,18 @@ fn secret(name: &str) -> Option<String> {
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty())
 }
+static DRAINING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn draining() -> bool { DRAINING.load(std::sync::atomic::Ordering::Acquire) }
+
+// Keep asynchronous account mail independent of HTTP response timing, but
+// join all outstanding sends after the last handler has returned.
+static MAIL: std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>> = std::sync::Mutex::new(Vec::new());
+fn spawn_mail<F: std::future::Future + Send + 'static>(send: F) {
+    let mut tasks = MAIL.lock().unwrap();
+    tasks.retain(|task| !task.is_finished());
+    tasks.push(tokio::spawn(async move { let _ = send.await; }));
+}
+
 #[tokio::main(worker_threads = 3)]
 async fn main() -> Result<()> {
     let cmd = env::args().nth(1).unwrap_or("serve".into());
@@ -1000,6 +1017,8 @@ async fn main() -> Result<()> {
         std::path::Path::new(&web).join("index.html").is_file(),
         "static entry missing"
     );
+    anyhow::ensure!(schema_ready(&s.db).await, "database migrations missing or changed");
+    transient::lock("startup")?;
     developer::initialize(&s.db, std::path::Path::new(&web)).await?;
     let app = Router::new()
         .route("/site-logo",get(branding::logo))
@@ -1024,27 +1043,29 @@ async fn main() -> Result<()> {
         .with_state(s.clone());
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+    let mut deadline = stop_rx.clone();
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let worker = tokio::spawn(worker::run(s.clone(), stop_rx));
     println!("rustidc listening on loopback {port}");
-    let http = axum::serve(listener, app)
-        .with_graceful_shutdown(async move {
-            let mut term =
-                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).unwrap();
+    let finish = async move {
+        let http = axum::serve(listener, app).with_graceful_shutdown(async move {
             tokio::select! {_=term.recv()=>(),_=tokio::signal::ctrl_c()=>()}
+            DRAINING.store(true, std::sync::atomic::Ordering::Release);
             let _ = stop_tx.send(true);
-        })
-        .await;
-    let mut worker = worker;
-    match tokio::time::timeout(Duration::from_secs(15), &mut worker).await {
-        Ok(Ok(())) => {}
-        Ok(Err(_)) => eprintln!("warning: worker stopped unexpectedly; check pending jobs manually"),
-        Err(_) => {
-            eprintln!("warning: worker shutdown timed out after 15s; in-flight jobs={}; verify manually before retrying", worker::in_flight_jobs());
-            worker.abort();
-            let _ = worker.await;
-        }
-    }
-    s.db.close().await;
+        }).await;
+        let mail = std::mem::take(&mut *MAIL.lock().unwrap());
+        for task in mail { let _ = task.await; }
+        if worker.await.is_err() { eprintln!("warning: worker stopped unexpectedly"); }
+        s.db.close().await;
+        http
+    };
+    let http = tokio::select! {
+        result = finish => result,
+        _ = async {
+            let _ = deadline.changed().await;
+            tokio::time::sleep(Duration::from_secs(28)).await;
+        } => anyhow::bail!("shutdown deadline exceeded, verify pending jobs: {}",worker::in_flight_jobs()),
+    };
     http?;
     Ok(())
 }

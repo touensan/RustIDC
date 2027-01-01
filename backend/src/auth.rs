@@ -4,30 +4,21 @@ use argon2::{
     password_hash::{rand_core::OsRng, SaltString},
     Argon2, PasswordHash, PasswordHasher, PasswordVerifier,
 };
-use std::{
-    collections::HashMap,
-    sync::{Mutex, OnceLock},
-};
-
 fn unauth() -> anyhow::Error {
     fail(401, "UNAUTHORIZED", "请先登录或重新登录")
 }
 pub(super) fn throttle(tag: String, max: u16) -> Result<()> {
-    static LIMIT: OnceLock<Mutex<HashMap<String, (i64, u16)>>> = OnceLock::new();
-    let mut map = LIMIT.get_or_init(Default::default).lock().unwrap();
-    let time = now() / 60000;
-    if map.len() > 3000 {
-        map.retain(|_, r| r.0 == time)
-    }
-    let slot = map.entry(tag).or_default();
-    if slot.0 != time {
-        *slot = (time, 0)
-    }
-    if slot.1 >= max {
-        return Err(fail(429, "RATE", "操作频繁，请稍后再试"));
-    }
-    slot.1 += 1;
-    Ok(())
+    let key = hash(tag);
+    transient::edit::<(i64,u16),_>("limits", &key, |map| {
+        let time = now() / 60000;
+        map.retain(|_, r| r.0 == time);
+        let slot = map.entry(key.clone()).or_insert((time, 0));
+        if slot.1 >= max {
+            return Err(fail(429, "RATE", "操作频繁，请稍后再试"));
+        }
+        slot.1 += 1;
+        Ok(())
+    })?
 }
 pub fn limit(uid: &str) -> Result<()> {
     throttle(format!("api:{uid}"), 150)
@@ -637,7 +628,7 @@ pub async fn request_password_reset(s: &App, h: &HeaderMap, v: &V) -> Result<V> 
         t.commit().await?;
         // Do not expose recipient existence through SMTP failures or transport latency.
         let s = Arc::clone(s);
-        tokio::spawn(async move {
+        spawn_mail(async move {
             let _ = mailer::send_notice_email(&s, &mail, "__SITE_NAME__ · 重置密码", "重置登录密码",
                 &[format!("验证码：{code}"), "10 分钟内有效，请勿告诉他人。如非本人操作，请忽略此邮件。".into()]).await;
         });
@@ -662,7 +653,7 @@ pub async fn confirm_password_reset(s: &App, h: &HeaderMap, v: &V) -> Result<V> 
     audit(&mut t, &uid, "邮箱重置密码", &uid, "已注销全部会话").await?;
     t.commit().await?;
     let s = Arc::clone(s);
-    tokio::spawn(async move {
+    spawn_mail(async move {
         let _ = mailer::send_notice_email(&s, &mail, "__SITE_NAME__ · 密码已重置", "登录密码已重置",
             &["所有会话已注销。如非本人操作，请立即联系本站客服。".into()]).await;
     });
@@ -799,8 +790,8 @@ async fn request_auth_code(s: &App, h: &HeaderMap, v: &V, register: bool) -> Res
     let generic = json!({"ok":true,"cooldownSeconds":60,"message":"若该邮箱已注册且状态正常，登录验证码已发送，请在 10 分钟内查收。"});
     let key = code_email_key(&mail);
     // Serialize first sends too, when there is no previous row to lock.
-    static SEND: [tokio::sync::Mutex<()>; 256] = [const { tokio::sync::Mutex::const_new(()) }; 256];
-    let guard = SEND[usize::from_str_radix(&address_hash[..2], 16)?].lock().await;
+    let shard = format!("send-{}", &address_hash[..2]);
+    let guard = tokio::task::spawn_blocking(move || transient::lock(&shard)).await??;
     let mut t = s.db.begin().await?;
     let uid = if register {
         if q("SELECT id FROM users WHERE email=?").bind(&mail).fetch_optional(&mut *t).await?.is_some() {
@@ -842,7 +833,7 @@ async fn request_auth_code(s: &App, h: &HeaderMap, v: &V, register: bool) -> Res
         send.await?;
         Ok(json!({"ok":true,"cooldownSeconds":60,"expiresSeconds":600,"message":"验证码已发送至您的邮箱，请在 10 分钟内查收。"}))
     } else {
-        tokio::spawn(send);
+        spawn_mail(send);
         Ok(generic)
     }
 }
