@@ -376,12 +376,15 @@ if (!remote.value) watch(results, rows => page.value = Math.min(page.value, Math
 .orderDanger,.ops-warn{color:#d54941}
 :root[theme-mode="dark"] :is(.orderDanger,.ops-warn){color:#f87171}
 
-.recordFilters{--control:var(--td-comp-size-m);display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));align-items:end;gap:8px;flex:1 1 800px;min-width:0}
+.recordFilters{--control:var(--td-comp-size-m);display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));align-items:end;gap:8px;flex:4 1 800px;min-width:0}
 .recordFilters label{display:grid;gap:3px;color:var(--sub);font-size:12px;min-width:0}
 .recordFilters label input{min-width:0;width:100%;height:var(--control);box-sizing:border-box;background:var(--surface);color:var(--ink);font-family:inherit;font-size:14px;border:1px solid var(--stroke);border-radius:8px;padding:0 9px}
 .recordFilters :deep(.choiceTrigger){min-height:var(--control);padding:2px 9px;border-radius:8px;font-weight:450;line-height:20px}
 @media(min-width:761px){
   .ops-bar:has(>.recordFilters)>:is(.ops-search,.quiet,.link){align-self:end}
+  /* 筛选占一行，按钮和切换固定在下一行，任何宽度都不混排 */
+  .ops-bar:has(>.recordFilters)>.ops-search{flex:1 1 280px}
+  .ops-bar:has(>.recordFilters)>.grow{flex:0 0 100%;height:0;margin-top:-10px}
   .ops-bar:has(>.recordFilters)>:is(.quiet,.link){min-height:var(--td-comp-size-m);display:inline-flex;align-items:center}
 }
 :root[theme-mode="dark"] .recordFilters input{color-scheme:dark}
