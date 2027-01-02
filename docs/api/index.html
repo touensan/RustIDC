@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta name="robots" content="noindex">
+  <script src="/RustIDC/demo.js?1e56c34c85f5"></script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>API 对接文档 - RustIDC 开发者中心</title>
+  <meta name="description" content="签发访问密钥或通过绑定邮箱再次查看。从余额查询开始，接入实例控制、交易与续费。 查看 Bearer 认证、权限范围、接口参数、请求示例和错误码。">
+  <link rel="canonical" href="https://touensan.github.io/docs/api/">
+  <link rel="icon" href="/RustIDC/site-logo.svg">
+  <meta property="og:url" content="https://touensan.github.io/docs/api/">
+  <meta property="og:title" content="API 对接文档 - RustIDC 开发者中心">
+  <meta property="og:description" content="签发访问密钥或通过绑定邮箱再次查看。从余额查询开始，接入实例控制、交易与续费。 查看 Bearer 认证、权限范围、接口参数、请求示例和错误码。">
+  <meta property="og:image" content="https://touensan.github.io/site-logo.svg">
+  <meta property="og:type" content="article">
+  <meta name="theme-color" content="#ffffff">
+  <script src="/RustIDC/assets/entry-863b69a514c510.js"></script>
+  <link rel="stylesheet" href="/RustIDC/assets/site-777affc081a7fc.css">
+  
+  <link rel="stylesheet" href="/RustIDC/assets/reference-1303cf41f5a6ec.css"><script type="module" src="/RustIDC/assets/reference-2314765307e235.js"></script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TechArticle","url":"https://touensan.github.io/docs/api/","name":"API 对接文档 - RustIDC 开发者中心","description":"签发访问密钥或通过绑定邮箱再次查看。从余额查询开始，接入实例控制、交易与续费。 查看 Bearer 认证、权限范围、接口参数、请求示例和错误码。","inLanguage":"zh-CN","headline":"API 对接文档","author":{"@type":"Organization","name":"RustIDC","url":"https://touensan.github.io/"},"isPartOf":{"@type":"CollectionPage","url":"https://touensan.github.io/docs/","name":"RustIDC 帮助中心"},"articleSection":"开发者","hasPart":[{"@type":"WebPageElement","name":"开通只读密钥","text":"进入API 管理，点「开通 API」。首次测试保留只读权限，输入登录密码，点「确认签发」，如已启用二次验证，再按提示验证，用「复制密钥」保存到服务端。每个账户可用一枚密钥。","url":"https://touensan.github.io/docs/api/#s1"},{"@type":"WebPageElement","name":"再次查看或轮换","text":"新签发的密钥可点「查看密钥」→「发送验证码」，输入绑定邮箱收到的 6 位验证码，再点「验证并查看」。旧密钥若仅保存摘要，需主动「轮换密钥」后才能再次查看。点「确认轮换」或「撤销密钥」并确认后，旧密钥立即失效，请同步更新调用服务。","url":"https://touensan.github.io/docs/api/#s2"}]},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"首页","item":"https://touensan.github.io/"},{"@type":"ListItem","position":2,"name":"帮助中心","item":"https://touensan.github.io/docs/"},{"@type":"ListItem","position":3,"name":"API 对接文档","item":"https://touensan.github.io/docs/api/"}]}]}</script>
+  
+  <script defer src="/RustIDC/assets/site-688a97d69e74c9.js"></script>
+</head>
+<body id="top"><header class="mast"><div class="wrap bar">
+      <button id="navBtn" aria-controls="mainNav" aria-expanded="false" aria-label="展开导航"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l14 14M5 19 19 5"/></svg></button>
+      <a class="brand" href="/RustIDC/"><img src="/RustIDC/site-logo.svg" alt="" width="34" height="34"><span>RustIDC</span></a>
+      <div class="veil" aria-hidden="true"></div>
+      <nav id="mainNav" aria-label="主导航">
+        <a class="" href="/RustIDC/"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10 12 3l9 7v10H15v-7H9v7H3z"/></svg>首页</a>
+        <details class="drop"><summary class=""><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 19a5 5 0 0 1-.7-10A7 7 0 0 1 19 10.6 4.2 4.2 0 0 1 18 19Z"/></svg>云产品<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></summary>
+          <div class="menu"><a class="" href="/RustIDC/cloud/"><span>云服务器<small>网站与应用部署</small></span><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></a><a class="" href="/RustIDC/dedicated/"><span>物理机<small>独享整机资源</small></span><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></a><a class="" href="/RustIDC/game/"><span>游戏云<small>联机开服与玩家社区</small></span><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></a><a class="" href="/RustIDC/storage/"><span>对象存储<small>图片与文件备份</small></span><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></a></div>
+        </details>
+        <a class="" href="/RustIDC/pricing/"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6H5a2 2 0 0 1 0-4h12v4M3 4v14a2 2 0 0 0 2 2h15V6m1 5h-6v4h6Z"/></svg>产品定价</a>
+        <a class="" href="/RustIDC/#solutions"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 7 12 2l10 5-10 5L2 7Zm0 5 10 5 10-5M2 17l10 5 10-5"/></svg>解决方案</a>
+        <a class="" href="/RustIDC/console/#/exchange"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h17l-4-4m5 14H4l4 4"/></svg>交易市场</a>
+        <a class="" href="/RustIDC/docs/"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6Q8 3 2 4v15q6-1 10 2 4-3 10-2V4q-6-1-10 2v15"/></svg>帮助中心</a>
+        <a class="current" href="/RustIDC/docs/api/"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m7 6-6 6 6 6M17 6l6 6-6 6M14 3l-4 18"/></svg>API 文档</a>
+        <a class="panelLink" href="/RustIDC/#about"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM12 11v6m0-10h.01"/></svg>关于 RustIDC</a>
+        <a class="panelLink" href="/RustIDC/console/#/home"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h18v13H3zm5 17h8m-4-4v4M7 8l2 2-2 2m5 0h4"/></svg>控制台</a>
+      </nav>
+      <div class="tools">
+        <button id="theme" type="button" aria-label="切换到夜间模式"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.7 14.5A9 9 0 0 1 9.5 3.3a9 9 0 1 0 11.2 11.2Z"/></svg><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0ZM12 1.5V4m0 16v2.5M1.5 12H4m16 0h2.5M4.6 4.6l1.8 1.8m11.2 11.2 1.8 1.8M4.6 19.4l1.8-1.8M17.6 6.4l1.8-1.8"/></svg></button>
+        <a data-anon href="/RustIDC/console/#/login">登录</a><a class="register" data-anon href="/RustIDC/console/#/register">注册</a>
+        <details class="identity" hidden>
+          <summary><span id="role">我的账户</span><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></summary>
+          <div class="menu">
+            <a href="/RustIDC/console/#/account">我的主页</a>
+            <a data-operator hidden></a>
+            <button type="button" id="signout">退出登录</button>
+          </div>
+        </details>
+        <a class="btn primary dashboard" href="/RustIDC/console/#/home"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h18v13H3zm5 17h8m-4-4v4M7 8l2 2-2 2m5 0h4"/></svg>控制台</a>
+      </div>
+    </div></header><main><div class="apiPage"><div class="wrap"><div class="card heading"><div><h1>API 对接文档</h1>
+          <p>查询账户与云资源，接入实例控制、交易和续费。</p></div>
+          <a class="btn primary" href="/RustIDC/console/#/developer"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m7 6-6 6 6 6M17 6l6 6-6 6M14 3l-4 18"/></svg>管理访问密钥</a></div>
+          <article class="keyGuide"><section class="guideStep" id="s1">
+    <h2><span>01</span>开通只读密钥</h2>
+    <p>进入<a class="stepLink" href="/RustIDC/console/#/developer">API 管理</a>，点「开通 API」。首次测试保留只读权限，输入登录密码，点「确认签发」，如已启用二次验证，再按提示验证，用「复制密钥」保存到服务端。每个账户可用一枚密钥。</p><figure class="walkthrough">
+      <a href="/RustIDC/assets/guide-api-1-d08141fc83af36.png" target="_blank" rel="noopener" aria-label="在新窗口查看原图 · 在访问密钥区域点「开通 API」。">
+        <img src="/RustIDC/assets/guide-api-1-d08141fc83af36.png" width="828" height="588" alt="在访问密钥区域点「开通 API」。" decoding="async">
+      </a><figcaption>操作示例 · 在访问密钥区域点「开通 API」。<span>点击图片放大</span></figcaption></figure></section><section class="guideStep" id="s2">
+    <h2><span>02</span>再次查看或轮换</h2>
+    <p>新签发的密钥可点「查看密钥」→「发送验证码」，输入绑定邮箱收到的 6 位验证码，再点「验证并查看」。旧密钥若仅保存摘要，需主动「轮换密钥」后才能再次查看。点「确认轮换」或「撤销密钥」并确认后，旧密钥立即失效，请同步更新调用服务。</p><figure class="walkthrough">
+      <a href="/RustIDC/assets/guide-api-2-944de07b82073c.png" target="_blank" rel="noopener" aria-label="在新窗口查看原图 · 已开通后点「查看密钥」，按提示验证绑定邮箱。">
+        <img src="/RustIDC/assets/guide-api-2-944de07b82073c.png" width="828" height="582" alt="已开通后点「查看密钥」，按提示验证绑定邮箱。" decoding="async">
+      </a><figcaption>操作示例 · 已开通后点「查看密钥」，按提示验证绑定邮箱。<span>点击图片放大</span></figcaption></figure></section></article>
+          <div class="apiRef">
+    <section class="apiIntro">
+      <div class="apiAddress"><strong>服务地址</strong><code translate="no">https://touensan.github.io/api/v1/open</code><button type="button" class="apiCopy" aria-label="复制"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M5 16H3V3h13v2"/></svg><span aria-live="polite">复制</span></button></div>
+      <p>先将访问密钥保存在服务端环境变量 <code>IDC_TOKEN</code>，请求头使用 <code>Authorization: Bearer $IDC_TOKEN</code>。复制下方「查询余额」的 cURL 在服务端运行，返回 balance 和 frozen 后再接入其他接口。不要把密钥写入浏览器、公开仓库或日志。</p>
+      <div class="apiMeta"><span>每账户每分钟 60 次</span><span>金额单位为分</span><span>时间为 Unix 毫秒</span><span>JSON</span></div>
+    </section>
+    <div class="apiGrid">
+      <nav class="apiList" aria-label="接口目录">
+        <div class="apiHead"><h3>接口目录</h3><span>9 个接口</span></div>
+        <div class="apiOps"><a href="#api-wallet" data-op="api-wallet"><b class="verb get">GET</b><span>查询余额</span><span class="access">只读</span><svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m8 5 5 5-5 5"/></svg></a><a href="#api-offers" data-op="api-offers"><b class="verb get">GET</b><span>商品目录</span><span class="access">只读</span><svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m8 5 5 5-5 5"/></svg></a><a href="#api-orders" data-op="api-orders"><b class="verb get">GET</b><span>订单列表</span><span class="access">只读</span><svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m8 5 5 5-5 5"/></svg></a><a href="#api-instances" data-op="api-instances"><b class="verb get">GET</b><span>实例列表</span><span class="access">只读</span><svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m8 5 5 5-5 5"/></svg></a><a href="#api-instances-id" data-op="api-instances-id"><b class="verb get">GET</b><span>实例详情</span><span class="access">只读</span><svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m8 5 5 5-5 5"/></svg></a><a href="#api-exchange" data-op="api-exchange"><b class="verb get">GET</b><span>公开挂牌与交易（不含定向 Push）</span><span class="access">只读</span><svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m8 5 5 5-5 5"/></svg></a><a href="#api-instances-id-actions" data-op="api-instances-id-actions"><b class="verb post">POST</b><span>控制电源</span><span class="access">电源</span><svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m8 5 5 5-5 5"/></svg></a><a href="#api-exchange-id-buy" data-op="api-exchange-id-buy"><b class="verb post">POST</b><span>购买实例</span><span class="access">消费</span><svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m8 5 5 5-5 5"/></svg></a><a href="#api-instances-id-stock-renew" data-op="api-instances-id-stock-renew"><b class="verb post">POST</b><span>实例续费</span><span class="access">消费</span><svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m8 5 5 5-5 5"/></svg></a></div>
+      </nav>
+      <div class="apiExamples"><section class="apiOperation" id="api-wallet">
+    <div class="apiHead"><h3>查询余额</h3><span>只读权限</span></div>
+    <div class="apiBody">
+      <div class="apiPath"><b class="verb get">GET</b><code translate="no">/wallet</code></div>
+      <p>可用余额 balance、冻结余额 frozen，单位为分</p>
+      
+      
+      
+      <div class="apiSample"><div><b>请求示例 · cURL</b><button type="button" class="apiCopy" aria-label="复制"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M5 16H3V3h13v2"/></svg><span aria-live="polite">复制</span></button></div><pre><code translate="no">curl -X GET &quot;https://touensan.github.io/api/v1/open/wallet&quot; \
+  -H &quot;Authorization: Bearer $IDC_TOKEN&quot;</code></pre></div>
+      <div class="apiSample"><div><b>返回示例 · JSON 节选</b><button type="button" class="apiCopy" aria-label="复制"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M5 16H3V3h13v2"/></svg><span aria-live="polite">复制</span></button></div><pre><code translate="no">{
+  &quot;balance&quot;: 1200,
+  &quot;frozen&quot;: 0
+}</code></pre></div>
+      <p class="apiCheck">balance 为可用余额，1200 分即 12 元。对照「我的钱包」，冻结金额单独列出。</p>
+    </div>
+  </section><section class="apiOperation" id="api-offers">
+    <div class="apiHead"><h3>商品目录</h3><span>只读权限</span></div>
+    <div class="apiBody">
+      <div class="apiPath"><b class="verb get">GET</b><code translate="no">/offers</code></div>
+      <p>可订购商品列表，含 id、名称和周期</p>
+      
+      
+      
+      <div class="apiSample"><div><b>请求示例 · cURL</b><button type="button" class="apiCopy" aria-label="复制"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M5 16H3V3h13v2"/></svg><span aria-live="polite">复制</span></button></div><pre><code translate="no">curl -X GET &quot;https://touensan.github.io/api/v1/open/offers&quot; \
+  -H &quot;Authorization: Bearer $IDC_TOKEN&quot;</code></pre></div>
+      <div class="apiSample"><div><b>返回示例 · JSON 节选</b><button type="button" class="apiCopy" aria-label="复制"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M5 16H3V3h13v2"/></svg><span aria-live="polite">复制</span></button></div><pre><code translate="no">[
+  {
+    &quot;id&quot;: &quot;P101&quot;,
+    &quot;name&quot;: &quot;示例云主机&quot;,
+    &quot;periods&quot;: [
+      {
+        &quot;code&quot;: &quot;monthly&quot;,
+        &quot;price&quot;: 1600
+      }
+    ]
+  }
+]</code></pre></div>
+      <p class="apiCheck">遍历数组，在 periods 中按 code 匹配周期。找不到 monthly 时不要把其他周期的价格当作月价。</p>
+    </div>
+  </section><section class="apiOperation" id="api-orders">
+    <div class="apiHead"><h3>订单列表</h3><span>只读权限</span></div>
+    <div class="apiBody">
+      <div class="apiPath"><b class="verb get">GET</b><code translate="no">/orders</code></div>
+      <p>本账户订单列表，含 id、status、amount 和 resourceIds</p>
+      
+      
+      
+      <div class="apiSample"><div><b>请求示例 · cURL</b><button type="button" class="apiCopy" aria-label="复制"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M5 16H3V3h13v2"/></svg><span aria-live="polite">复制</span></button></div><pre><code translate="no">curl -X GET &quot;https://touensan.github.io/api/v1/open/orders&quot; \
+  -H &quot;Authorization: Bearer $IDC_TOKEN&quot;</code></pre></div>
+      <div class="apiSample"><div><b>返回示例 · JSON 节选</b><button type="button" class="apiCopy" aria-label="复制"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M5 16H3V3h13v2"/></svg><span aria-live="polite">复制</span></button></div><pre><code translate="no">[
+  {
+    &quot;id&quot;: &quot;B101&quot;,
+    &quot;status&quot;: &quot;已支付&quot;,
+    &quot;amount&quot;: 1600,
+    &quot;resourceIds&quot;: [
+      &quot;I101&quot;
+    ]
+  }
+]</code></pre></div>
+      <p class="apiCheck">按订单 id 匹配记录。新购订单已付款但 resourceIds 为空时，先查交付进度，勿重复下单。</p>
+    </div>
+  </section><section class="apiOperation" id="api-instances">
+    <div class="apiHead"><h3>实例列表</h3><span>只读权限</span></div>
+    <div class="apiBody">
+      <div class="apiPath"><b class="verb get">GET</b><code translate="no">/instances</code></div>
+      <p>本账户实例，含 id、ip、expires、powerStatus 及 capabilities</p>
+      
+      
+      
+      <div class="apiSample"><div><b>请求示例 · cURL</b><button type="button" class="apiCopy" aria-label="复制"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M5 16H3V3h13v2"/></svg><span aria-live="polite">复制</span></button></div><pre><code translate="no">curl -X GET &quot;https://touensan.github.io/api/v1/open/instances&quot; \
+  -H &quot;Authorization: Bearer $IDC_TOKEN&quot;</code></pre></div>
+      <div class="apiSample"><div><b>返回示例 · JSON 节选</b><button type="button" class="apiCopy" aria-label="复制"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M5 16H3V3h13v2"/></svg><span aria-live="polite">复制</span></button></div><pre><code translate="no">[
+  {
+    &quot;id&quot;: &quot;I101&quot;,
+    &quot;ip&quot;: &quot;192.0.2.10&quot;,
+    &quot;expires&quot;: 1800000000000,
+    &quot;capabilities&quot;: [
+      &quot;sync&quot;,
+      &quot;renew&quot;
+    ]
+  }
+]</code></pre></div>
+      <p class="apiCheck">从数组复制目标实例 id。空数组表示没有返回实例，先核实密钥所属账户。</p>
+    </div>
+  </section><section class="apiOperation" id="api-instances-id">
+    <div class="apiHead"><h3>实例详情</h3><span>只读权限</span></div>
+    <div class="apiBody">
+      <div class="apiPath"><b class="verb get">GET</b><code translate="no">/instances/{id}</code></div>
+      <p>单台实例详情。仅限当前账户所有的实例</p>
+      <p>路径中的 <code>{id}</code> 替换为GET /instances 返回的实例编号，不保留花括号。</p>
+      
+      
+      <div class="apiSample"><div><b>请求示例 · cURL</b><button type="button" class="apiCopy" aria-label="复制"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M5 16H3V3h13v2"/></svg><span aria-live="polite">复制</span></button></div><pre><code translate="no">curl -X GET &quot;https://touensan.github.io/api/v1/open/instances/{id}&quot; \
+  -H &quot;Authorization: Bearer $IDC_TOKEN&quot;</code></pre></div>
+      <div class="apiSample"><div><b>返回示例 · JSON 节选</b><button type="button" class="apiCopy" aria-label="复制"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M5 16H3V3h13v2"/></svg><span aria-live="polite">复制</span></button></div><pre><code translate="no">{
+  &quot;id&quot;: &quot;I101&quot;,
+  &quot;expires&quot;: 1800000000000,
+  &quot;stockRate&quot;: 1000,
+  &quot;capabilities&quot;: [
+    &quot;sync&quot;,
+    &quot;renew&quot;
+  ]
+}</code></pre></div>
+      <p class="apiCheck">先看 capabilities。仅支持自有租期续费的实例才使用 stockRate，禁止用商品月价代替。</p>
+    </div>
+  </section><section class="apiOperation" id="api-exchange">
+    <div class="apiHead"><h3>公开挂牌与交易（不含定向 Push）</h3><span>只读权限</span></div>
+    <div class="apiBody">
+      <div class="apiPath"><b class="verb get">GET</b><code translate="no">/exchange</code></div>
+      <p>公开挂牌及本人参与的公开交易，不含定向 Push。购买时使用挂牌 id 及 ask（分）</p>
+      
+      
+      
+      <div class="apiSample"><div><b>请求示例 · cURL</b><button type="button" class="apiCopy" aria-label="复制"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M5 16H3V3h13v2"/></svg><span aria-live="polite">复制</span></button></div><pre><code translate="no">curl -X GET &quot;https://touensan.github.io/api/v1/open/exchange&quot; \
+  -H &quot;Authorization: Bearer $IDC_TOKEN&quot;</code></pre></div>
+      <div class="apiSample"><div><b>返回示例 · JSON 节选</b><button type="button" class="apiCopy" aria-label="复制"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M5 16H3V3h13v2"/></svg><span aria-live="polite">复制</span></button></div><pre><code translate="no">[
+  {
+    &quot;id&quot;: &quot;E101&quot;,
+    &quot;state&quot;: &quot;listed&quot;,
+    &quot;ask&quot;: 800,
+    &quot;mine&quot;: false
+  }
+]</code></pre></div>
+      <p class="apiCheck">购买前筛选 state 为 listed 且 mine 为 false 的挂牌，再核对剩余期限和 ask。</p>
+    </div>
+  </section><section class="apiOperation" id="api-instances-id-actions">
+    <div class="apiHead"><h3>控制电源</h3><span>电源权限</span></div>
+    <div class="apiBody">
+      <div class="apiPath"><b class="verb post">POST</b><code translate="no">/instances/{id}/actions</code></div>
+      <p>action 可选 sync、start、stop、reboot。返回操作 id，提交后用 sync 同步，再读取实例核对结果。</p>
+      <p>路径中的 <code>{id}</code> 替换为GET /instances 返回的实例编号，不保留花括号。</p>
+      <h4>请求参数</h4><dl><div><dt><code>action</code> <small>string</small></dt><dd>sync 同步状态，start 开机，stop 关机，reboot 重启</dd></div></dl>
+      <p class="apiNote">示例中的价格、编号和时间仅供说明。发送 JSON 并保留 X-RustIDC: 1。为每笔新操作生成唯一编号并写入环境变量 REQUEST_ID，限 8–96 位字母、数字、短横线或下划线。超时先查询结果，重试沿用原编号和参数。</p>
+      <div class="apiSample"><div><b>请求示例 · cURL</b><button type="button" class="apiCopy" aria-label="复制"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M5 16H3V3h13v2"/></svg><span aria-live="polite">复制</span></button></div><pre><code translate="no">curl -X POST &quot;https://touensan.github.io/api/v1/open/instances/{id}/actions&quot; \
+  -H &quot;Authorization: Bearer $IDC_TOKEN&quot; \
+  -H 'Content-Type: application/json' \
+  -H 'X-RustIDC: 1' \
+  -H &quot;Idempotency-Key: $REQUEST_ID&quot; \
+  -d '{&quot;action&quot;:&quot;sync&quot;}'</code></pre></div>
+      <div class="apiSample"><div><b>返回示例 · JSON 节选</b><button type="button" class="apiCopy" aria-label="复制"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M5 16H3V3h13v2"/></svg><span aria-live="polite">复制</span></button></div><pre><code translate="no">{
+  &quot;id&quot;: &quot;A101&quot;
+}</code></pre></div>
+      <p class="apiCheck">保存操作编号。受理后再读实例详情核对 powerStatus。若状态未更新，先查操作记录，不要连续重启。</p>
+    </div>
+  </section><section class="apiOperation" id="api-exchange-id-buy">
+    <div class="apiHead"><h3>购买实例</h3><span>消费权限</span></div>
+    <div class="apiBody">
+      <div class="apiPath"><b class="verb post">POST</b><code translate="no">/exchange/{id}/buy</code></div>
+      <p>购买在售实例，ask 须等于挂牌价。成功返回 orderId，立即扣款过户。</p>
+      <p>路径中的 <code>{id}</code> 替换为GET /exchange 返回的挂牌编号，不保留花括号。</p>
+      <h4>请求参数</h4><dl><div><dt><code>ask</code> <small>integer</small></dt><dd>当前挂牌价，单位为分</dd></div><div><dt><code>confirmed</code> <small>boolean</small></dt><dd>确认购买时传 true</dd></div></dl>
+      <p class="apiNote">此操作会实际扣款。示例中的价格、编号和时间仅供说明。发送 JSON 并保留 X-RustIDC: 1。为每笔新操作生成唯一编号并写入环境变量 REQUEST_ID，限 8–96 位字母、数字、短横线或下划线。超时先查询结果，重试沿用原编号和参数。</p>
+      <div class="apiSample"><div><b>请求示例 · cURL</b><button type="button" class="apiCopy" aria-label="复制"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M5 16H3V3h13v2"/></svg><span aria-live="polite">复制</span></button></div><pre><code translate="no">curl -X POST &quot;https://touensan.github.io/api/v1/open/exchange/{id}/buy&quot; \
+  -H &quot;Authorization: Bearer $IDC_TOKEN&quot; \
+  -H 'Content-Type: application/json' \
+  -H 'X-RustIDC: 1' \
+  -H &quot;Idempotency-Key: $REQUEST_ID&quot; \
+  -d '{&quot;ask&quot;:800,&quot;confirmed&quot;:true}'</code></pre></div>
+      <div class="apiSample"><div><b>返回示例 · JSON 节选</b><button type="button" class="apiCopy" aria-label="复制"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M5 16H3V3h13v2"/></svg><span aria-live="polite">复制</span></button></div><pre><code translate="no">{
+  &quot;id&quot;: &quot;E101&quot;,
+  &quot;state&quot;: &quot;sold&quot;,
+  &quot;orderId&quot;: &quot;B102&quot;
+}</code></pre></div>
+      <p class="apiCheck">用 orderId 查询订单列表，核对实例归属。报价变化时重新读取挂牌，取得购买确认后再发起新操作。</p>
+    </div>
+  </section><section class="apiOperation" id="api-instances-id-stock-renew">
+    <div class="apiHead"><h3>实例续费</h3><span>消费权限</span></div>
+    <div class="apiBody">
+      <div class="apiPath"><b class="verb post">POST</b><code translate="no">/instances/{id}/stock-renew</code></div>
+      <p>仅限自有租期实例。before 为当前 expires，rate 为 stockRate（分）。余额续费 30 天，返回订单 id 和新 expires。</p>
+      <p>路径中的 <code>{id}</code> 替换为GET /instances 返回的实例编号，不保留花括号。</p>
+      <h4>请求参数</h4><dl><div><dt><code>before</code> <small>integer</small></dt><dd>当前到期时间 expires，Unix 毫秒</dd></div><div><dt><code>rate</code> <small>integer</small></dt><dd>实例的 stockRate，单位为分</dd></div><div><dt><code>confirmed</code> <small>boolean</small></dt><dd>确认续费时传 true</dd></div></dl>
+      <p class="apiNote">此操作会实际扣款。示例中的价格、编号和时间仅供说明。发送 JSON 并保留 X-RustIDC: 1。为每笔新操作生成唯一编号并写入环境变量 REQUEST_ID，限 8–96 位字母、数字、短横线或下划线。超时先查询结果，重试沿用原编号和参数。</p>
+      <div class="apiSample"><div><b>请求示例 · cURL</b><button type="button" class="apiCopy" aria-label="复制"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M5 16H3V3h13v2"/></svg><span aria-live="polite">复制</span></button></div><pre><code translate="no">curl -X POST &quot;https://touensan.github.io/api/v1/open/instances/{id}/stock-renew&quot; \
+  -H &quot;Authorization: Bearer $IDC_TOKEN&quot; \
+  -H 'Content-Type: application/json' \
+  -H 'X-RustIDC: 1' \
+  -H &quot;Idempotency-Key: $REQUEST_ID&quot; \
+  -d '{&quot;before&quot;:1800000000000,&quot;rate&quot;:1000,&quot;confirmed&quot;:true}'</code></pre></div>
+      <div class="apiSample"><div><b>返回示例 · JSON 节选</b><button type="button" class="apiCopy" aria-label="复制"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M5 16H3V3h13v2"/></svg><span aria-live="polite">复制</span></button></div><pre><code translate="no">{
+  &quot;id&quot;: &quot;B103&quot;,
+  &quot;expires&quot;: 1802592000000
+}</code></pre></div>
+      <p class="apiCheck">返回的 id 是订单号。再次查询实例详情，确认到期时间增加 2,592,000,000 毫秒（30 天）。</p>
+    </div>
+  </section></div>
+    </div>
+    <section class="apiRules"><h3>密钥与权限</h3>
+      <p>在<a href="/RustIDC/console/#/developer">API 管理</a>核对权限和「上次调用」时间。若怀疑密钥泄露，请立即撤销或轮换，更新所有服务端配置后再查询余额。</p>
+      <p>新密钥默认只读。电源权限允许同步状态、开关机和重启，消费权限允许购买和续费。请勿将密钥放进前端代码、公开仓库或工单。</p>
+      <h3>错误码</h3><p>请求失败时，使用响应中的 <code>code</code>、<code>message</code> 和 <code>requestId</code> 定位问题。超时先查<a href="/RustIDC/console/#/finance">我的订单</a>和<a href="/RustIDC/console/#/all">全部资源</a>，不要换编号重复扣款。仍未解决时，向<a href="/RustIDC/console/#/tickets/new">工单中心</a>提供请求时间和 requestId，隐去认证头。</p>
+      <div class="apiCodes"><span><b>401</b>检查 Bearer 前缀及密钥是否已轮换或撤销。</span><span><b>402</b>核对可用余额，充值后先确认原交易状态。</span><span><b>403</b>核对密钥权限、账户限制和写入请求头。</span><span><b>404</b>核对路径、编号类型和资源归属。</span><span><b>409</b>重新查询价格、到期时间或待处理订单。</span><span><b>422</b>按参数表检查类型、必填字段和单位。</span><span><b>429</b>暂停请求，下一分钟降低频率再试。</span></div>
+    </section>
+  </div></div></div></main><footer>
+    <div class="wrap"><div class="card assistance">
+      <svg class="icon roundIcon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13v-2a9 9 0 0 1 18 0v7q0 3-4 3h-5M3 11h4v7H5a2 2 0 0 1-2-2Zm18 0h-4v7h4Z"/></svg><div><h2>需要技术支持？</h2><p>附上实例编号和问题发生时间，方便技术人员定位问题。</p></div>
+      <div class="buttons"><a class="more" href="/RustIDC/docs/support/">工单指南</a><a class="btn primary" href="/RustIDC/console/#/tickets">提交工单<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></a></div>
+    </div></div>
+    <div class="sheet"><div class="wrap footer">
+      <div><a class="brand" href="/RustIDC/"><img src="/RustIDC/site-logo.svg" alt="" width="34" height="34"><span>RustIDC</span></a><p>云计算与存储服务</p>
+        <div class="footNav"><a class="" href="/RustIDC/#about">关于 RustIDC</a><a class="" href="/RustIDC/#solutions">解决方案</a><a class="" href="/RustIDC/pricing/">产品定价</a></div></div>
+      <section><h2>云产品</h2><a class="" href="/RustIDC/cloud/">云服务器</a><a class="" href="/RustIDC/dedicated/">物理机</a><a class="" href="/RustIDC/game/">游戏云</a><a class="" href="/RustIDC/storage/">对象存储</a></section>
+      <section><h2>文档与支持</h2><a class="" href="/RustIDC/docs/">帮助中心</a><a class="" href="/RustIDC/docs/api/">API 对接文档</a><a class="" href="/RustIDC/docs/market/">实例交易指南</a><a class="" href="/RustIDC/docs/network/">网络与线路</a></section>
+      <section><h2>用户中心</h2><a class="" href="/RustIDC/console/#/home">控制台</a><a class="" href="/RustIDC/console/#/all">我的产品</a><a class="" href="/RustIDC/console/#/finance">我的订单</a><a class="" href="/RustIDC/console/#/finance/flows">我的钱包</a></section>
+    </div>
+    <details class="wrap company">
+      <summary>关于 RustIDC 与联系方式<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></summary>
+      <dl>
+        <div><dt>服务范围</dt><dd>云服务器、物理机、游戏云和对象存储</dd></div>
+        <div><dt>官方网站</dt><dd><a class="" href="/RustIDC/">touensan.github.io</a></dd></div>
+        <div><dt>联系我们</dt><dd><a class="" href="/RustIDC/console/#/tickets">登录控制台提交工单</a> · <a class="" href="/RustIDC/docs/account/">账户帮助</a></dd></div>
+      </dl>
+    </details>
+    <div class="wrap copyright"><span>© RustIDC</span><a class="" href="/RustIDC/sitemap.xml">网站地图</a><a class="toTop" href="#top">返回顶部<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21V4m-7 7 7-7 7 7"/></svg></a></div></div>
+    </footer></body></html>

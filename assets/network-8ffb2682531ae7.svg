@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="270" viewBox="0 0 680 270" fill="none">
+  <defs>
+    <pattern id="dots" width="6" height="6" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="1.85" fill="#60cbbb"/></pattern>
+    <linearGradient id="route" x1="0" x2="1" y1="0" y2="0">
+      <stop stop-color="#39c5bb"/><stop offset=".48" stop-color="#018573"/><stop offset="1" stop-color="#83ebcb"/>
+    </linearGradient>
+    <g id="city">
+      <circle r="18" fill="#11af9a" opacity=".12"/>
+      <circle r="10" fill="#05a892" opacity=".18"/>
+      <circle r="5.6" fill="#008571" stroke="#fff" stroke-width="2.4"/>
+    </g>
+    <g id="dot"><circle r="4" fill="#1ab6a0" stroke="#fff" stroke-width="1.6"/></g>
+  </defs>
+  <g fill="url(#dots)" opacity=".74">
+    <path d="M37 95l26-17 42-4 5-12 21-4 5 12 16-6-3 15 15 5 4 21-22-6-15 17-11-2 2 17 20 21-11 4-23-15-6-15-7-16-13-12-26 5zM128 50l18-6 28 9-9 12-18-8-7 6zM166 70l12-25 46-5-5 21-27 4-6 18zM138 153l13-10 24 6 6 10 25 6-7 19-16 8-8 21-13 12 1-28-14-6-18-29z"/>
+    <path d="M242 98l13-9 10 1 11-13-3-7 13-9 11 4-4 14 29-8 4 18-21 7 11 10-13 5-19-10-6 7-14-5-11 8-13-3zM239 83l8-6 3 12-11 3zM236 112l46-3 5 12 22 2 13 24 15-1-18 25-2 24-19 18-13-9-8-34-4-10-19 4-18-9-14-20z"/>
+    <path d="M304 78l14-17 44-4 14-14 23 5 32-7 19 10 33-5 5 6 59 4 8 10 47-5 26 10-30 10-20 1-6 15-22-13-17 6 5 11-33-4-14 15 2 12-34 7-7 20-6 18-9-10-7-24-19 6-5 17-7 7-10-22-16-9-8-16-22 6-9 13-18 3-9-19-10-3-13-15-2-10-10 2-1-14zM497 159l7-21 10-2-13 32zM469 178l17-4 19 7-11 9zM510 189l30-6 15 10 18 2 14 19-6 7-26 1-10-8-29 5-9-9zM470 168l-6-12-5 4 4 9z"/>
+  </g>
+  <g stroke="url(#route)" stroke-width="1.6">
+    <path d="M103 115Q171 18 276 95Q376 -19 470 115Q571 20 663 129"/>
+    <path d="M276 95Q344 48 443 133Q477 92 524 98M470 115Q557 92 559 201" opacity=".74"/>
+    <path d="M80 105Q178 24 254 110M443 133Q399 75 337 119M276 95Q310 102 303 175M105 115Q159 92 169 170" stroke-dasharray="4 5" opacity=".65"/>
+  </g>
+  <use href="#city" x="103" y="115"/><use href="#city" x="276" y="95"/>
+  <use href="#city" x="470" y="115"/><use href="#city" x="443" y="133"/>
+  <use href="#dot" x="303" y="175"/><use href="#dot" x="559" y="201"/><use href="#dot" x="524" y="98"/>
+  <use href="#dot" x="337" y="119"/><use href="#dot" x="169" y="170"/><use href="#dot" x="663" y="129"/>
+</svg>

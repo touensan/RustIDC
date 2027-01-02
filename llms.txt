@@ -1,0 +1,45 @@
+# RustIDC 帮助中心
+
+> 云产品选购、实例管理、交易、账户与开放 API 的公开操作文档。价格、库存和账户权限以控制台为准。
+
+- [帮助中心](https://touensan.github.io/docs/)
+- [网站地图](https://touensan.github.io/sitemap.xml)
+
+## 快速入门
+
+- [选购第一台云服务器](https://touensan.github.io/docs/start/) 从选地域、配系统到核对订单，找到已开通的实例。
+- [云服务器、物理机和游戏云怎么选？](https://touensan.github.io/docs/choose/) 根据工作负载、联机需求和资源占用选择产品类型。
+
+## 产品使用
+
+- [带宽、流量与磁盘容量的区别](https://touensan.github.io/docs/network/) 读懂 Mbps 和 GB，估算网站下载、备份和磁盘用量。
+- [网站与应用部署方案](https://touensan.github.io/docs/website/) 按网站类型选择云服务器、数据库和文件存储的部署方式。
+- [对象存储与文件备份方案](https://touensan.github.io/docs/storage/) 估算存储容量和下载流量，为静态资源与备份选择合适的套餐。
+- [游戏开服前的配置清单](https://touensan.github.io/docs/game-server/) 核对游戏版本、插件、节点、存档与开服方式。
+
+## 订单与交易
+
+- [余额充值与人工转账核款](https://touensan.github.io/docs/recharge/) 付款方式、5 分钟有效期、转账凭证和到账查询。
+- [查看到期时间与续费订单](https://touensan.github.io/docs/renew/) 从全部资源找到续费入口，区分普通订单与自有租期续费，核对新到期日。
+- [交易市场如何购买和转让实例？](https://touensan.github.io/docs/market/) 了解余额成交、剩余租期、挂牌审核与交接规则。
+
+## 账户与支持
+
+- [实例状态异常，如何排查和提交工单？](https://touensan.github.io/docs/support/) 同步电源状态、核对实例信息并提供有效的问题描述。
+- [注册、登录与修改邮箱](https://touensan.github.io/docs/account/) 设置用户名、更新登录邮箱以及绑定 QQ 登录。
+
+## 开发者
+
+- [API 对接文档](https://touensan.github.io/docs/api/) 签发访问密钥或通过绑定邮箱再次查看。从余额查询开始，接入实例控制、交易与续费。
+
+## 开放 API 接口
+
+- [GET /api/v1/open/wallet](https://touensan.github.io/docs/api/#api-wallet) 只读 · 可用余额 balance、冻结余额 frozen，单位为分
+- [GET /api/v1/open/offers](https://touensan.github.io/docs/api/#api-offers) 只读 · 可订购商品列表，含 id、名称和周期
+- [GET /api/v1/open/orders](https://touensan.github.io/docs/api/#api-orders) 只读 · 本账户订单列表，含 id、status、amount 和 resourceIds
+- [GET /api/v1/open/instances](https://touensan.github.io/docs/api/#api-instances) 只读 · 本账户实例，含 id、ip、expires、powerStatus 及 capabilities
+- [GET /api/v1/open/instances/{id}](https://touensan.github.io/docs/api/#api-instances-id) 只读 · 单台实例详情。仅限当前账户所有的实例
+- [GET /api/v1/open/exchange](https://touensan.github.io/docs/api/#api-exchange) 只读 · 公开挂牌及本人参与的公开交易，不含定向 Push。购买时使用挂牌 id 及 ask（分）
+- [POST /api/v1/open/instances/{id}/actions](https://touensan.github.io/docs/api/#api-instances-id-actions) 电源 · action 可选 sync、start、stop、reboot。返回操作 id，提交后用 sync 同步，再读取实例核对结果。
+- [POST /api/v1/open/exchange/{id}/buy](https://touensan.github.io/docs/api/#api-exchange-id-buy) 消费 · 购买在售实例，ask 须等于挂牌价。成功返回 orderId，立即扣款过户。
+- [POST /api/v1/open/instances/{id}/stock-renew](https://touensan.github.io/docs/api/#api-instances-id-stock-renew) 消费 · 仅限自有租期实例。before 为当前 expires，rate 为 stockRate（分）。余额续费 30 天，返回订单 id 和新 expires。
