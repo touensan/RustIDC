@@ -122,7 +122,7 @@ function seed() {
   resources.forEach(r => { r.email = users[0].email })
 
   const order = (i, u, name, kind, amount, status, age, res) => {
-    const paid = ['已完成', '部分退款'].includes(status), o = offers.find(x => x.id === res?.offerId) || offers[i % offers.length]
+    const paid = ['已完成', 'partial_refund', 'refunded'].includes(status), o = offers.find(x => x.id === res?.offerId) || offers[i % offers.length]
     return {
       id: 'ORD2027' + String(10240 - i), userId: u.id, email: u.email, name, type: o.family, kind, status, amount, listTotal: amount, held: 0,
       captured: paid ? amount : 0, released: 0, cost: Math.round(amount * .7), created: now - age * HOUR, paid: paid ? now - age * HOUR + 60000 : null,
@@ -219,6 +219,7 @@ function seed() {
     }
   })
 
+  otherOrders[3].status = 'partial_refund'; orders.at(-1).status = 'partial_refund'; orders.at(-2).status = 'refunded'
   const jobs = otherOrders.slice(0, 9).map((o, i) => ({
     id: 'J' + (7301 + i), orderId: o.id, unitNo: 1, status: ['done', 'done', 'review', 'done', 'manual', 'done', 'working', 'done', 'done'][i], supplierPaid: ![4].includes(i), userId: o.userId, email: o.email,
     created: o.created, updated: o.created + 90000, cost: o.cost, step: i === 2 ? '等待核对上游单号' : '', externalId: 'UP' + (55201 + i), instanceId: others[i].id, error: i === 2 ? '上游响应超时' : '', overdue: false,

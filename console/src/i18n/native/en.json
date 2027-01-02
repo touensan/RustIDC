@@ -3141,5 +3141,7 @@
   "新分配": "New allocations",
   "地址检查": "Address check",
   "所在节点": "Node",
-  "最近操作": "Last action"
+  "最近操作": "Last action",
+  "登录信息": "Login info",
+  "重装系统": "Reinstall OS"
 }

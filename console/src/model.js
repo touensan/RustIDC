@@ -23,6 +23,8 @@ export const days = (r) => Math.ceil((r.expires - Date.now()) / day)
 export const expiring = (r) => !!r.expires && days(r) <= 7
 export const live = (r) => ['已激活', '运行中', '已连接', '已签发', '已部署', '正常', '已开启'].includes(r.status)
 export const color = (r) => (live(r) ? 'success' : r.status === '待验证' ? 'warning' : 'default')
+// 退款后后端保存的是英文状态，显示时统一换成中文。
+export const orderStatus = (value) => ({ partial_refund: '部分退款', refunded: '已退款' }[value] || value)
 export const field = (label, value) => ({ label, value })
 export const titles = {
   hosting:'网站主机',promotion:'推广中心',exchange:'交易市场',developer:'API 管理',

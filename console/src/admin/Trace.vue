@@ -5,6 +5,7 @@ import { api } from '../api'
 import { computed,ref,watch } from 'vue'
 
 import { money, time, pending, jobState, settlement } from './model'
+import { orderStatus } from '../model'
 
 const props = defineProps({ orderId:String, focus:String, busy:Boolean, canReview:Boolean })
 const emit=defineEmits(['close','review','saved'])
@@ -32,7 +33,7 @@ function saved(){
     <div v-if="failure" role="alert" class="ops-warn">{{failure}} <button class="link" @click="revision++">重试</button></div>
     <div v-else-if="!trace" role="status">正在读取订单…</div>
     <div v-else class="ops-trace">
-      <h2>{{ order.name }} · {{ order.status }}</h2>
+      <h2>{{ order.name }} · {{ orderStatus(order.status) }}</h2>
       <p>{{ order.id }}　{{ order.kind }}　客户 {{ order.userId }}</p>
       <p class="quiet">创建 {{ time(order.created) }}　支付 {{ time(order.paid) }}</p>
       <div class="ops-metrics">
@@ -81,7 +82,7 @@ function saved(){
       <template v-if="area===4">
         <h3>关联账单 · {{trace.invoices.length}}</h3>
         <div v-for="bill in trace.invoices" :key="bill.orderId" class="ops-box">
-          <b>{{bill.name}} · {{bill.status}}</b>　{{bill.orderId}}
+          <b>{{bill.name}} · {{orderStatus(bill.status)}}</b>　{{bill.orderId}}
           <p>账单 {{money(bill.total)}}　已核销 {{money(bill.applied)}}　已取消 {{money(bill.cancelled)}}</p>
         </div>
       </template>

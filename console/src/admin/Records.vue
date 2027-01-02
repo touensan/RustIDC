@@ -9,6 +9,7 @@ import Pager from '../Pager.vue'
 import { computed, ref, watch } from 'vue'
 import { OperatorFields, useVerification } from './StaffDesk.vue'
 import { money, cells, columns, offerState, jobState, options } from './model'
+import { orderStatus } from '../model'
 
 const props = defineProps({
   canCredit: Boolean, section: String, updated: Number, initialState: String, rows: {type:Array, default:()=>[]}, users: Map, imported: Set, initial: String, busy: Boolean, preview: Boolean,
@@ -104,7 +105,7 @@ const results = computed(() => {
 const from = ref(''), to = ref(''), ordering = ref('newest')
 const items = ref([]), matches = ref(0), loading = ref(false), exporting = ref(false)
 const failure = ref(''), report = ref(''), truncated = ref(false)
-const orderStates = ['待支付','支付宝待付','待核款','待开通','已支付','处理中','部分交付','已交付','已完成','已取消','已关闭','待核对']
+const orderStates = ['待支付','支付宝待付','待核款','待开通','已支付','处理中','部分交付','已交付','已完成','已取消','已关闭','待核对','partial_refund','refunded']
 const presets = {
   orders:orderStates, invoices:orderStates,
   jobs:['review','manual','ready','working','done','unpaid','cancelled','released','冻结超时','已付待交付'],
@@ -115,7 +116,7 @@ const presets = {
 const observed = ref(new Set())
 const states = computed(() => [{id:'',label:'全部状态 / 类型'},
   ...[...new Set([...presets[kind.value], ...observed.value, filter.value])].filter(Boolean)
-    .map(id => ({id,label:kind.value==='jobs' ? jobState({status:id}) : id}))])
+    .map(id => ({id,label:kind.value==='jobs' ? jobState({status:id}) : orderStatus(id)}))])
 const sorts = computed(() => [
   {id:'newest',label:'时间从新到旧'}, {id:'oldest',label:'时间从旧到新'},
   ...(['instances','audit'].includes(kind.value) ? [] : [{id:'amount_desc',label:'金额从高到低'},{id:'amount_asc',label:'金额从低到高'}])
@@ -375,12 +376,18 @@ if (!remote.value) watch(results, rows => page.value = Math.min(page.value, Math
 .orderDanger,.ops-warn{color:#d54941}
 :root[theme-mode="dark"] :is(.orderDanger,.ops-warn){color:#f87171}
 
-.recordFilters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));align-items:center;gap:8px;flex:1 1 800px;min-width:0}
+.recordFilters{--control:var(--td-comp-size-m);display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));align-items:end;gap:8px;flex:1 1 800px;min-width:0}
 .recordFilters label{display:grid;gap:3px;color:var(--sub);font-size:12px;min-width:0}
-.recordFilters input{min-width:0;width:100%;box-sizing:border-box;background:var(--surface);color:var(--ink);border:1px solid var(--stroke);border-radius:7px;padding:6px}
+.recordFilters label input{min-width:0;width:100%;height:var(--control);box-sizing:border-box;background:var(--surface);color:var(--ink);font-family:inherit;font-size:14px;border:1px solid var(--stroke);border-radius:8px;padding:0 9px}
+.recordFilters :deep(.choiceTrigger){min-height:var(--control);padding:2px 9px;border-radius:8px;font-weight:450;line-height:20px}
+@media(min-width:761px){
+  .ops-bar:has(>.recordFilters)>:is(.ops-search,.quiet,.link){align-self:end}
+  .ops-bar:has(>.recordFilters)>:is(.quiet,.link){min-height:var(--td-comp-size-m);display:inline-flex;align-items:center}
+}
 :root[theme-mode="dark"] .recordFilters input{color-scheme:dark}
 .ops-bar>.viewSwitch{margin-left:auto}
 @media(max-width:760px){
+  .recordFilters{--control:38px}
   .ops-bar>.t-button{flex:1 1 45%}
   .ops-bar>:is(.quiet,.link){order:1}
   .ops-bar>.quiet{flex:1 1 calc(100% - 160px)}

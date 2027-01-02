@@ -15,6 +15,7 @@ import ChoiceMenu from '../ChoiceMenu.vue'
 import { api, uuid, setImpersonationState } from '../api'
 import { newPasswordError, passwordHint } from '../password'
 import { money,time,historicStatus } from './model'
+import { orderStatus } from '../model'
 const props=defineProps({canCredit:Boolean,users:Map,instances:Array,row:Object,initial:String,sample:Object})
 const emit=defineEmits(['managed','close','saved','credit','go'])
 const r=props.row, legacy=r.origin==='legacy', editable=r.role!=='admin'
@@ -46,7 +47,7 @@ const total=computed(()=>Number(r.points||0)+Number(form.quantity)*form.directio
 const collections=computed(()=>{
   const d=detail.value
   return {
-    '订单':d.orders?.map(x=>[x.name,x.status+' · '+money(x.amount),time(x.created),x.id]),
+    '订单':d.orders?.map(x=>[x.name,orderStatus(x.status)+' · '+money(x.amount),time(x.created),x.id]),
     '商品':d.instances??props.instances??[],
     '账单':d.bills?.map(x=>['订单 '+x.orderId,money(x.total),'已付 '+money(x.applied)+'　已取消 '+money(x.cancelled)]),
     '流水':d.ledger?.map(x=>[x.kind,money(x.amount),x.name,'可用余额 '+money(x.balance)+'　'+time(x.time)]),

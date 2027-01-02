@@ -6,7 +6,7 @@ import Pager from './Pager.vue'
 import Recharge from './Recharge.vue'
 import { ref, computed, watch, onMounted } from 'vue'
 import { useCloud, copy } from './cloud'
-import { date, time, money, expenseGroups } from './model'
+import { date, time, money, orderStatus, expenseGroups } from './model'
 
 const props = defineProps({ orders: Boolean, billing: Boolean })
 const c = useCloud()
@@ -40,13 +40,13 @@ const cost = computed(() => Math.abs(total(charges.value)))
 const deposits = computed(() => total(entries.value) + cost.value)
 const data = computed(() => props.orders ? c.orderHistory.filter(o=>category.value==='all'||!!o.recharge===(category.value==='recharge')) : props.billing ? charges.value : flows.value)
 const options = computed(() => {
-  const labels = props.orders ? [...new Set(['全部','待支付', ...data.value.map(o => o.status)])]
+  const labels = props.orders ? [...new Set(['全部','待支付', ...data.value.map(o => orderStatus(o.status))])]
     : props.billing ? [...new Set(['全部', ...data.value.map(o => o.kind)])] : ['全部','支出','入账','冻结','释放']
   return labels.map(value => ({ value, label: value + ' ' + data.value.filter(o => matches(o,value)).length }))
 })
 function matches(row, value) {
   if (value === '全部') return true
-  if (props.orders) return row.status === value || value==='待支付' && row.status==='支付宝待付'
+  if (props.orders) return orderStatus(row.status) === value || value==='待支付' && row.status==='支付宝待付'
   if (props.billing) return row.kind === value
   if (value === '冻结') return row.deltaFrozen > 0
   if (value === '释放') return row.deltaFrozen < 0 && !row.amount
@@ -65,7 +65,7 @@ watch([query,state,month,category],() => { page.value = 1; receipt.value = '' })
 const title = computed(() => props.orders ? '我的订单' : props.billing ? '月度账单' : '收支明细')
 function exportRows() {
   const csv = [[props.orders ? '订单编号' : '流水编号','名称','时间','类型','金额（元）','状态', ...(props.orders ? [] : ['关联订单','冻结变动（元）','可用余额（元）'])],
-    ...filtered.value.map(o => [o.id,o.name,time(o.created || o.time),o.kind,(o.amount / 100).toFixed(2),o.status || '成功', ...(props.orders ? [] : [o.orderId || '',(o.deltaFrozen / 100).toFixed(2),(o.balance / 100).toFixed(2)])])]
+    ...filtered.value.map(o => [o.id,o.name,time(o.created || o.time),o.kind,(o.amount / 100).toFixed(2),orderStatus(o.status) || '成功', ...(props.orders ? [] : [o.orderId || '',(o.deltaFrozen / 100).toFixed(2),(o.balance / 100).toFixed(2)])])]
     .map(row => row.map((field,i) => {
       const safe = [0,1,3,5,6].includes(i) && /^\s*[=+\-@]/.test(field) ? "'" + field : field
       return '"' + String(safe ?? '').replaceAll('"','""') + '"'
@@ -145,7 +145,7 @@ function exportRows() {
           <span class="truncate" :title="item.name">{{ item.name }}<small>{{ item.id }} <button aria-label="复制编号" @click="copy(item.id)"><Glyph n="Copy" /></button></small></span>
           <time>{{ time(item.created || item.time) }}</time><span>{{ item.kind }}</span>
           <b :class="{positive:!orders && item.amount > 0}">{{ !orders && item.amount > 0 ? '+' : '' }}{{ money(item.amount) }}</b>
-          <span class="status" :class="{success: !orders || item.status === '已支付',warning:item.status === '待支付'}">{{ item.status || '成功' }}</span>
+          <span class="status" :class="{success: !orders || item.status === '已支付',warning:item.status === '待支付'}">{{ orderStatus(item.status) || '成功' }}</span>
           <button class="link" @click="receipt = receipt === item.id ? '' : item.id">{{ receipt === item.id ? '收起' : '流水详情' }}</button>
         </div>
         <div v-if="receipt === item.id" class="receipt">

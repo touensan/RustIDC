@@ -1,7 +1,7 @@
 <script setup>
 import { ref } from 'vue'
 import { copy, useCloud } from './cloud'
-import { time,money } from './model'
+import { time,money,orderStatus } from './model'
 import PayMark from './PayMark.vue'
 defineProps({rows:Array})
 const c=useCloud(), expanded=ref('')
@@ -25,7 +25,7 @@ function accent(row){
     </div>
     <div class="orderAmount"><b>¥{{money(o.amount)}}</b>
     </div>
-    <span class="orderState"><Glyph :n="o.payAllowed?'Time':o.status==='已支付'?'CheckCircle':'InfoCircle'"/>{{o.status}}</span>
+    <span class="orderState"><Glyph :n="o.payAllowed?'Time':o.status==='已支付'?'CheckCircle':'InfoCircle'"/>{{orderStatus(o.status)}}</span>
     <div class="orderSecondary">
       <span v-if="o.recharge&&o.payAllowed" class="remaining"><Glyph n="Time"/>剩余 <b>{{remaining(o)}}</b></span>
       <button class="shortNumber" :title="o.id" aria-label="复制完整订单号" @click="copy(o.id)">{{o.id.length>16?o.id.slice(0,5)+'…'+o.id.slice(-6):o.id}}<Glyph n="Copy"/></button>

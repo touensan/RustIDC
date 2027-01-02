@@ -2,7 +2,7 @@
 
 **会用宝塔面板安装 WordPress，就能跟着下面的步骤搭好 RustIDC。** 用一台全新的服务器就可以开始。
 
-已有 RustIDC 站点？直接看[备份和升级](#已有站点和开发者)，保留原站和数据库。下方安装截图沿用早期版本示例，下载时认准 **v0.3.1**。
+已有 RustIDC 站点？直接看[备份和升级](#已有站点和开发者)，保留原站和数据库。下方安装截图沿用早期版本示例，下载时认准 **v0.3.2**。
 
 还没决定要不要装，先看[在线演示](https://touensan.github.io/RustIDC/)，登录页已填好测试账号。
 
@@ -105,7 +105,7 @@ Claude Code 用 python3 install.py claude
 
 ### 第二步　导入独立网站包
 
-下载 **[RustIDC 0.3.1 快捷安装包](https://github.com/touensan/RustIDC/releases/download/v0.3.1/rustidc-0.3.1-rustsite-linux-x86_64.zip)**。文件名里有 `rustsite`，请保留 ZIP 格式。网站包不含插件。[网站包校验文件](https://github.com/touensan/RustIDC/releases/download/v0.3.1/rustidc-0.3.1-rustsite-linux-x86_64.zip.sha256)
+下载 **[RustIDC 0.3.2 快捷安装包](https://github.com/touensan/RustIDC/releases/download/v0.3.2/rustidc-0.3.2-rustsite-linux-x86_64.zip)**。文件名里有 `rustsite`，请保留 ZIP 格式。网站包不含插件。[网站包校验文件](https://github.com/touensan/RustIDC/releases/download/v0.3.2/rustidc-0.3.2-rustsite-linux-x86_64.zip.sha256)
 
 GitHub 下载不畅时可查看夸克备用入口（[管理器](https://pan.quark.cn/s/d9a378e2fe28)、[网站包](https://pan.quark.cn/s/4c81976edb90)）。离线文件可能滞后，请按对应发布页核对版本和 SHA-256。若只有旧版，请从 GitHub 获取新版，不要改名后上传。
 
@@ -113,7 +113,7 @@ GitHub 下载不畅时可查看夸克备用入口（[管理器](https://pan.quar
 
 ![管理器上方的快捷安装和应用市场入口](screenshots/plugin-start.png)
 
-点「选择 ZIP 文件」，上传刚下载的 `rustidc-0.3.1-rustsite-linux-x86_64.zip`。这里不要选 `rustsite.zip`、普通网站包或 GitHub 自动生成的 Source code。
+点「选择 ZIP 文件」，上传刚下载的 `rustidc-0.3.2-rustsite-linux-x86_64.zip`。这里不要选 `rustsite.zip`、普通网站包或 GitHub 自动生成的 Source code。
 
 ![在管理器里选择 RustIDC 应用 ZIP](screenshots/app-pick.png)
 
@@ -188,9 +188,9 @@ GitHub 下载不畅时可查看夸克备用入口（[管理器](https://pan.quar
 
 ## 已有站点和开发者
 
-### 升级到 v0.3.1
+### 升级到 v0.3.2
 
-**从 v0.3.0 升级**只更新网页和版本号，数据库、密钥文件和配置都不变。管理器会先启动新版，检查通过后再切换。手工部署的站点请把 `rustidc`、`public` 和 `management` 一起替换。
+**从 v0.3.0 或 v0.3.1 升级**只更新网页和版本号，数据库、密钥文件和配置都不变。管理器会先启动新版，检查通过后再切换。手工部署的站点请把 `rustidc`、`public` 和 `management` 一起替换。
 
 ### 从 v0.2.1 或更早版本升级
 
@@ -209,10 +209,10 @@ v0.1.0 的数据库版本为 010，使用管理器配置的 `RUSTIDC_DB_NAME` �
 2. **在原站更新。** 保留数据库、账号和域名，不重复快捷安装，不重新初始化管理员。不同 3.x 版本的入口位置可能不同。若原站没有「更新应用」，先核对管理器版本和站点类型，必要时备份后升级管理器。不要改用新站安装覆盖原站。
 3. **恢复访问前检查。** 确认 `/health/ready` 正常，登录后台和用户控制台，抽查已有订单、实例、余额及原 API 调用。失败时先保持停写。回退程序不会撤销数据库变更，如需回到 v0.1.0，请一起恢复升级前的程序、010 数据库和对应配置，切勿直接让旧程序连接已经迁移过的库。
 
-| 原站类型 | 在管理器中操作 | v0.3.1 文件 |
+| 原站类型 | 在管理器中操作 | v0.3.2 文件 |
 | --- | --- | --- |
-| 快捷安装或管理器已识别的 RustIDC 应用 | 在原站选择「更新应用」 | [快捷包](https://github.com/touensan/RustIDC/releases/download/v0.3.1/rustidc-0.3.1-rustsite-linux-x86_64.zip) · [SHA-256](https://github.com/touensan/RustIDC/releases/download/v0.3.1/rustidc-0.3.1-rustsite-linux-x86_64.zip.sha256) |
-| 手工创建的普通项目 | 发布新版 | [普通网站包](https://github.com/touensan/RustIDC/releases/download/v0.3.1/rustidc-linux-x86_64.zip) · [SHA256SUMS](https://github.com/touensan/RustIDC/releases/download/v0.3.1/SHA256SUMS) |
+| 快捷安装或管理器已识别的 RustIDC 应用 | 在原站选择「更新应用」 | [快捷包](https://github.com/touensan/RustIDC/releases/download/v0.3.2/rustidc-0.3.2-rustsite-linux-x86_64.zip) · [SHA-256](https://github.com/touensan/RustIDC/releases/download/v0.3.2/rustidc-0.3.2-rustsite-linux-x86_64.zip.sha256) |
+| 手工创建的普通项目 | 发布新版 | [普通网站包](https://github.com/touensan/RustIDC/releases/download/v0.3.2/rustidc-linux-x86_64.zip) · [SHA256SUMS](https://github.com/touensan/RustIDC/releases/download/v0.3.2/SHA256SUMS) |
 
 ### 保管配置和密钥
 

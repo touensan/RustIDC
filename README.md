@@ -6,7 +6,7 @@
 
 **会用宝塔面板安装 WordPress，就能照着这份图文教程搭好 RustIDC。**
 
-[在线演示](https://touensan.github.io/RustIDC/) · [下载 v0.3.1](https://github.com/touensan/RustIDC/releases/tag/v0.3.1) · [安装教程](#安装教程) · [旧站升级与备份](docs/baota.md#已有站点和开发者)
+[在线演示](https://touensan.github.io/RustIDC/) · [下载 v0.3.2](https://github.com/touensan/RustIDC/releases/tag/v0.3.2) · [安装教程](#安装教程) · [旧站升级与备份](docs/baota.md#已有站点和开发者)
 
 ## 先在线看看
 
@@ -23,18 +23,21 @@
 
 > 演示站没有后端，客户、订单和服务器都是虚构数据。下单、改价、审核等操作只保存在当前浏览器标签页，点顶部的「重置」恢复原样。不会产生扣款，也不会发送邮件。
 
-## v0.3.1 更新
+## v0.3.2 更新
+
+- **退款状态显示中文**　部分退款的订单不再显示英文。用户的「我的订单」和后台的订单、账单都改了，后台可以按「部分退款」「已退款」筛选
+- **工具栏对齐**　电脑上订单、实例等页的搜索框、下拉框和日期框高度一致
+- **手机按钮不再贴边**　实例页的「查看登录信息」改为「登录信息」。其他语言的文字较长时会在按钮内换行，不再超出边框
+
+从 v0.3.0 或 v0.3.1 升级只替换程序文件，数据库不变。[升级步骤](docs/baota.md#升级到-v032)
+
+<details>
+<summary>v0.3.1 和 v0.3.0 的主要更新</summary>
 
 - **卡片和列表随意切换**　后台的订单、用户、商品、工单、退款、推广、交易市场等列表页，以及用户控制台的资源和工单，都加了切换按钮。选择会记在浏览器里，各页通用
 - **手机排版重新整理**　工具栏、统计、按钮和表单重新对齐。列表可以左右滑动，第一列固定不动
 - **充值核款更清楚**　付款方式改成开关卡片，凭证在弹窗里核对
 - **刷新按钮统一**　页内重复的刷新并入页面右上角
-
-从 v0.3.0 升级只替换程序文件，数据库不变。[升级步骤](docs/baota.md#升级到-v031)
-
-<details>
-<summary>v0.3.0 的主要更新</summary>
-
 - **雨云自动开通**　后台填入接口密钥，勾选商品，导入后自动同步库存和价格。客户付款后自动开通，收货期内可以退订。[接入步骤](#接入雨云自动开通)
 - **选购页重做**　同配置可切换 CPU 型号，流量和线路随型号变化。显示实际库存，支持选择 IP 类型、扩容硬盘和加购流量
 - **后台独立成包**　管理界面从公开网页中分离，未登录访问 `/workspace/` 返回 404。登录入口仍是 `/console/#/admin`
@@ -92,7 +95,7 @@
 
 ### 第四步　导入 RustIDC 安装包
 
-下载 **[RustIDC 0.3.1 快捷安装包](https://github.com/touensan/RustIDC/releases/download/v0.3.1/rustidc-0.3.1-rustsite-linux-x86_64.zip)**，文件名里有 `rustsite`，同样不要解压。
+下载 **[RustIDC 0.3.2 快捷安装包](https://github.com/touensan/RustIDC/releases/download/v0.3.2/rustidc-0.3.2-rustsite-linux-x86_64.zip)**，文件名里有 `rustsite`，同样不要解压。
 
 打开「软件商店 → 已安装 → Rust 站点管理 → 设置」，点 **快捷安装**。
 
@@ -105,7 +108,7 @@
 <details>
 <summary>GitHub 下载慢或连不上</summary>
 
-可以在电脑上从夸克网盘下载[管理器](https://pan.quark.cn/s/d9a378e2fe28)和[文件名含 rustsite 的安装包](https://pan.quark.cn/s/4c81976edb90)。网盘可能仍是旧版，上传前请核对版本和 [v0.3.1 快捷包 SHA-256](https://github.com/touensan/RustIDC/releases/download/v0.3.1/rustidc-0.3.1-rustsite-linux-x86_64.zip.sha256)，不一致就不要用。
+可以在电脑上从夸克网盘下载[管理器](https://pan.quark.cn/s/d9a378e2fe28)和[文件名含 rustsite 的安装包](https://pan.quark.cn/s/4c81976edb90)。网盘可能仍是旧版，上传前请核对版本和 [v0.3.2 快捷包 SHA-256](https://github.com/touensan/RustIDC/releases/download/v0.3.2/rustidc-0.3.2-rustsite-linux-x86_64.zip.sha256)，不一致就不要用。
 
 </details>
 
@@ -228,7 +231,7 @@
 ```sh
 (cd console && npm ci && npm run build)
 (cd backend && cargo test --locked --release -j 2 && cargo build --locked --release -j 2)
-python3 deploy/package.py backend/target/release/rustidc console/dist console/dist-management rustidc-0.3.1-rustsite-linux-x86_64.zip
+python3 deploy/package.py backend/target/release/rustidc console/dist console/dist-management rustidc-0.3.2-rustsite-linux-x86_64.zip
 ```
 
 前端会生成两份产物。`console/dist` 是公开网页，`console/dist-management` 是运营后台，打包后分别放进 `public` 和 `management`。程序启动时会检查 `management`，缺少它无法启动。

@@ -409,7 +409,7 @@ const details = computed(() => [
       <div class="row actions">
         <t-button v-if="c.db.desk?.plugins.support.enabled" variant="outline" theme="default" @click="c.go('tickets/new/'+r.id)"><ActionIcon name="ticket"/>提交工单</t-button>
         <t-button class="diskAction" v-if="addDisk&&!afterRestricted" variant="outline" theme="default" @click="c.go('tickets/new/'+r.id+'/disk')"><ActionIcon name="disk"/>申请加购数据盘</t-button>
-        <t-button v-if="mayRead" theme="default" variant="outline" @click="accessOpen = true"><ActionIcon name="access"/>{{r.afterSale?'查看登录信息':'连接信息'}}</t-button>
+        <t-button v-if="mayRead" theme="default" variant="outline" @click="accessOpen = true"><ActionIcon name="access"/>{{r.afterSale?'登录信息':'连接信息'}}</t-button>
         <t-button v-for="action in actions" :key="action" :class="['start','stop','reboot'].includes(action)?['instanceAction',action]:[]" variant="outline" theme="default"
           :disabled="powerDisabled(action)" @click="c.open('实例操作',{ r, action })"><ActionIcon :name="action"/>{{ commands[action] }}</t-button>
         <t-button v-if="r.afterSale&&r.capabilities?.includes('reset')" variant="outline" theme="default" :disabled="powerDisabled('reset')" @click="openService('reset')"><ActionIcon name="reset"/>重置密码</t-button>
@@ -535,7 +535,7 @@ const details = computed(() => [
 .detailHero{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;border:1px solid var(--edge)}
 @media(max-width:600px){
   .resourceHead .row.actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,98px),1fr));grid-auto-flow:dense;gap:8px}
-  .actions :deep(.t-button){padding:0 3px;height:38px;font-size:13px;width:100%}
+  .actions :deep(.t-button){padding:4px 6px;height:auto;min-height:38px;font-size:13px;line-height:1.35;width:100%}
   .actions .diskAction,.actions :deep(.t-button[aria-label="上架交易市场"]){grid-column:1/-1}
 }
 .syncHost{margin-left:auto}

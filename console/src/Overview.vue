@@ -3,7 +3,7 @@ import ProductMark from './ProductMark.vue'
 import RegionFlag from './RegionFlag.vue'
 import { computed, ref } from 'vue'
 import { useCloud } from './cloud'
-import { icons, titles, time, money, days, live } from './model'
+import { icons, titles, time, money, orderStatus, days, live } from './model'
 import AccountSummary from './AccountSummary.vue'
 import ResourceTable from './ResourceTable.vue'
 
@@ -85,7 +85,7 @@ const shortcuts = [
       <div class="sectionHead"><h2>最近订单</h2><button class="link" @click="c.go('finance')">更多 <Glyph n="ChevronRight" /></button></div>
       <div class="newsItems">
         <button v-for="o in c.orderHistory.slice(0,5)" :key="o.id" @click="c.viewOrder(o)">
-          <span class="truncate">{{ o.name }}</span><time>{{ o.status }}</time>
+          <span class="truncate">{{ o.name }}</span><time>{{ orderStatus(o.status) }}</time>
         </button>
         <p v-if="!c.orderHistory.length" class="empty">暂无订单</p>
       </div>

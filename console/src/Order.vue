@@ -6,7 +6,7 @@ import { useCloud, copy, toast } from './cloud'
 import { api, uuid } from './api'
 import { units } from './admin/model'
 import ChoiceMenu from './ChoiceMenu.vue'
-import { money, time } from './model'
+import { money, time, orderStatus } from './model'
 import ShopHead from './ShopHead.vue'
 import ProductMark from './ProductMark.vue'
 const c = useCloud()
@@ -109,7 +109,7 @@ async function submitRefund(){
       <div class="shopBody">
         <article class="panel">
           <div class="shopSection"><h2>{{ order.kind }}订单</h2>
-            <span class="status" :class="{ success: paid }">{{ ({partial_refund:'部分退款',refunded:'已退款'})[order.status]||order.status }}</span>
+            <span class="status" :class="{ success: paid }">{{ orderStatus(order.status) }}</span>
             <button class="link" @click="c.refresh();loadRefunds()"><Glyph n="Refresh" />刷新状态</button>
           </div>
           <div class="orderMeta">

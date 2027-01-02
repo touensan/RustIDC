@@ -7,7 +7,7 @@ import QqSettings from './QqSettings.vue'
 import { newPasswordError, passwordHint } from './password'
 import { computed, reactive, ref, watch } from 'vue'
 import { useCloud, copy } from './cloud'
-import { date, time, money, monthlyExpenses, expenseGroups } from './model'
+import { date, time, money, orderStatus, monthlyExpenses, expenseGroups } from './model'
 import AlipayIdentity from './AlipayIdentity.vue'
 import Finance from './Finance.vue'
 
@@ -171,7 +171,7 @@ async function securityAction(kind,session){
           <button class="recentLine" v-for="order in c.orderHistory.slice(0,5)" :key="order.id" @click="c.viewOrder(order)">
             <span class="truncate">{{ order.name }}<small>{{ order.kind }} · {{ order.id.slice(-8) }}</small></span>
             <time>{{ time(order.created) }}</time><b>¥{{ money(order.amount) }}</b>
-            <span :class="['status',order.status === '已支付' ? 'success' : order.status === '待支付' ? 'warning' : '']">{{order.recharge&&order.payAllowed?'继续支付':order.status}}</span>
+            <span :class="['status',order.status === '已支付' ? 'success' : order.status === '待支付' ? 'warning' : '']">{{order.recharge&&order.payAllowed?'继续支付':orderStatus(order.status)}}</span>
             <Glyph n="ChevronRight" />
           </button>
           <p v-if="!c.orderHistory.length" class="empty">还没有订单</p>

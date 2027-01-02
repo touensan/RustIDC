@@ -37,6 +37,7 @@ import PaymentExceptions from './PaymentExceptions.vue'
 import ManualPayment from './ManualPayment.vue'
 import Trace from './Trace.vue'
 import { money, time, pending } from './model'
+import { orderStatus } from '../model'
 import { pageUpdated } from '../pageRefresh'
 import './admin.css'
 
@@ -172,7 +173,6 @@ const customer = computed(() => customerId.value && (users.value.get(customerId.
   (selectedCustomer.value?.id === customerId.value && selectedCustomer.value)))
 const related = key => db.value[key].filter(r => r.userId === customerId.value)
 const imported = computed(() => new Set(db.value.offers.map(o => o.pid)))
-const orderState={partial_refund:'部分退款',refunded:'已退款'}
 const queue = computed(() => db.value.recentReview || db.value.jobs.filter(pending))
 const totals = computed(() => {
   const s = db.value.stats
@@ -443,7 +443,7 @@ onUnmounted(() => {
             <article v-if="allowed('orders')" class="panel">
               <div class="sectionHead"><h2>最近订单</h2><button class="link" @click="go('orders')">查看全部 <Glyph n="ChevronRight" /></button></div>
               <button class="ops-line" v-for="o in [...db.orders].sort((a,b) => b.created - a.created).slice(0, 6)" :key="o.id" @click="inspect(o.id)">
-                <Glyph n="FilePaste" /><span>{{ o.name }} · {{ o.id }}</span><span class="ops-tail">{{ money(o.amount) }}　{{ orderState[o.status]||o.status }}</span><Glyph n="ChevronRight" />
+                <Glyph n="FilePaste" /><span>{{ o.name }} · {{ o.id }}</span><span class="ops-tail">{{ money(o.amount) }}　{{ orderStatus(o.status) }}</span><Glyph n="ChevronRight" />
               </button>
               <div v-if="!db.orders.length" class="ops-box quiet">暂无订单</div>
             </article>
@@ -539,7 +539,7 @@ onUnmounted(() => {
       <template v-if="activity===0">
       <h3>最近订单 · {{ customer.orders }}</h3>
               <button v-for="o in related('orders').slice(0,4)" :key="o.id" class="ops-line" @click="inspect(o.id)">
-                <span>{{ o.name }}<small>{{ time(o.created) }}</small></span><span class="ops-tail">{{ money(o.amount) }}　{{ orderState[o.status]||o.status }}</span><Glyph n="ChevronRight" />
+                <span>{{ o.name }}<small>{{ time(o.created) }}</small></span><span class="ops-tail">{{ money(o.amount) }}　{{ orderStatus(o.status) }}</span><Glyph n="ChevronRight" />
               </button>
               <p v-if="!customer.orders" class="quiet">暂无订单</p>
               </template>

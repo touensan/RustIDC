@@ -1,3 +1,4 @@
+import { orderStatus } from '../model'
 export const historicStatus = value => ({ Active:'已生效', Pending:'待处理', Cancelled:'已取消', Suspended:'已暂停', '1':'已激活', '0':'未激活', '2':'已关闭' }[value] || value || '—')
 export const money = n => Number.isSafeInteger(n) ? '¥' + (n / 100).toFixed(2) : '—'
 export const time = ms => ms ? new Date(ms).toLocaleString('zh-CN', { hour12: false }) : '—'
@@ -53,9 +54,9 @@ export function cells(key, r, customer, imported) {
     case 'catalog': return [[r.name, '编号 ' + r.pid], [r.category||'云服务器',r.group], [r.spec||'云服务器',r.stock==null?'以供应商为准':'库存 '+r.stock], imported.has(r.pid) ? '已对接' : '未对接']
     case 'offers': return [[r.name, (r.supplier==='rainyun'?'雨云':'魔方财务')+' · '+r.pid+' · v'+r.version], [r.category,r.group], r.metered?'仅展示':money(r.cost), [rule(r.mode, r.value), rule(r.renewMode, r.renewValue)], offerState(r)]
     case 'users': return [[r.name, r.id], [r.email, r.role === 'admin' ? '管理员' : '普通用户'], r.instances, r.orders, money(r.balance), money(r.frozen), time(r.created)]
-    case 'bills': return [[r.orderId, time(r.created)], [customer, r.userId], r.name, money(r.total), money(r.applied), money(r.cancelled), r.status]
+    case 'bills': return [[r.orderId, time(r.created)], [customer, r.userId], r.name, money(r.total), money(r.applied), money(r.cancelled), orderStatus(r.status)]
     case 'ledger': return [[r.id, time(r.time)], [customer, r.userId], [r.kind, r.name], money(r.amount), money(r.deltaFrozen), money(r.balance), money(r.frozen)]
-    case 'orders': return [[r.id, time(r.created)], [customer || r.userId, r.userId + ' · ' + r.kind], [money(r.amount), '冻结 ' + money(r.held)], [money(r.captured), '释放 ' + money(r.released)], money(r.cost), r.status]
+    case 'orders': return [[r.id, time(r.created)], [customer || r.userId, r.userId + ' · ' + r.kind], [money(r.amount), '冻结 ' + money(r.held)], [money(r.captured), '释放 ' + money(r.released)], money(r.cost), orderStatus(r.status)]
     case 'jobs': return [[r.id, r.orderId], [r.externalId, r.instanceId], [money(r.cost), settlement(r)], [jobState(r), r.step], [time(r.updated),r.overdue ? '冻结超时' : ''], r.error]
     case 'instances': return [[r.name, r.id], [customer, r.userId], [r.region, r.ip], r.spec, r.status, [time(r.expires), time(r.syncedAt)]]
     case 'credits': return [[r.id, time(r.time)], [customer, r.userId], r.kind, money(r.amount), r.reference, r.reason]

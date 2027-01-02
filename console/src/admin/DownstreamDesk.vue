@@ -3,7 +3,7 @@ import {computed,ref,watch} from 'vue'
 import {onPageRefresh} from '../pageRefresh'
 import {api} from '../api'
 import {copy} from '../cloud'
-import {money,time} from '../model'
+import {money,time,orderStatus} from '../model'
 import SectionTabs from '../SectionTabs.vue'
 import ChoiceMenu from '../ChoiceMenu.vue'
 import Pager from '../Pager.vue'
@@ -136,7 +136,7 @@ async function save(lossConsent){
           <td data-label="实例编号">{{o.instanceId||'待开通'}}</td>
           <td data-label="金额">¥{{money(o.amountFen)}}</td>
           <td data-label="下单时间">{{time(o.created)}}</td>
-          <td class="cellState"><span class="mark">{{o.status}}</span></td>
+          <td class="cellState"><span class="mark">{{orderStatus(o.status)}}</span></td>
         </tr></tbody>
       </table></div>
       <p v-if="!matches.length&&!loading" class="quiet orderEmpty">{{search?'本页暂无匹配订单':'暂无供货订单映射记录'}}</p>

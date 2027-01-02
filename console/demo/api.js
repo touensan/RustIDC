@@ -307,7 +307,7 @@ const routes = {
     db.refunds.unshift(row)
     if (direct && machine) {
       Object.assign(machine, { status: '已停用', powerStatus: 'off', capabilities: [], active: false }).afterSale.stage = 'refunded'
-      Object.assign(o, { status: '部分退款', refunded: row.amountFen })
+      Object.assign(o, { status: row.amountFen < o.amount ? 'partial_refund' : 'refunded', refunded: row.amountFen })
       me.balance += row.amountFen
       db.flows.unshift({ id: serial('L'), amount: row.amountFen, kind: '退款', name: o.name + ' · 售后期退订', orderId: id, time: now, created: now, userId: me.id, email: me.email, deltaFrozen: 0, frozen: 0, balance: me.balance, status: '已完成' })
     }
