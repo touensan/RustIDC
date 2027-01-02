@@ -1,14 +1,16 @@
 <script setup>
 import {inject,ref,watch} from 'vue'
+import {onPageRefresh} from '../pageRefresh'
 import {api} from '../api'
 import {money} from './model'
 import SectionTabs from '../SectionTabs.vue'
+import {useView} from '../viewMode'
 
 const props=defineProps({instanceId:String})
 const emit=defineEmits(['saved'])
 const mfa=inject('operatorMfaEnabled')
 const tab=ref(0), rows=ref([]), busy=ref(false), message=ref(''), error=ref('')
-const form=ref(null)
+const form=ref(null), view=useView()
 async function load(){
   busy.value=true
   error.value=''
@@ -20,6 +22,7 @@ async function load(){
   finally{busy.value=false}
 }
 watch(tab,()=>{message.value='';load()},{immediate:true})
+onPageRefresh(load)
 function open(row,decision){
   form.value={row,decision,password:'',reason:'',required:mfa.value,code:'',error:''}
 }
@@ -50,21 +53,26 @@ async function resolve(){
 </script>
 <template>
   <article class="panel upgrades">
-    <header><h2>升降配处理</h2><t-button theme="default" variant="outline" :disabled="busy" @click="load">刷新</t-button></header>
+    <header><h2>升降配处理</h2><ViewSwitch v-if="rows.length" v-model="view"/></header>
     <SectionTabs :items="['待处理','全部变更']" :model-value="tab" @update:model-value="!busy && (tab=$event)"/>
     <p v-if="message" role="status">{{message}}</p>
     <p v-if="error" role="alert">{{error}}</p>
     <p v-else-if="!rows.length" class="quiet">{{busy?'正在读取…':'暂无升降配记录'}}</p>
-    <section v-for="r in rows" :key="r.orderId" class="upgradeRow">
-      <div><b>{{r.orderId}}</b><small>{{r.instanceId}} · {{r.customerName}} · {{r.uid}}</small></div>
-      <div>{{r.fromPlan||r.fromOfferId}} → {{r.toPlan||r.toOfferId}}<small>剩余 {{r.remainingDays}} 天</small></div>
-      <div>{{r.deltaFen<0?'退差':'补差'}} {{money(Math.abs(r.deltaFen))}}<small>{{r.status}}</small></div>
-      <div v-if="['待人工处理','pending'].includes(r.status)" class="actions">
-        <t-button :disabled="busy" @click="open(r,'complete')">完成变更</t-button>
-        <t-button theme="default" variant="outline" :disabled="busy" @click="open(r,'reject')">驳回退差</t-button>
-      </div>
-      <span v-else>{{r.reason}}</span>
-    </section>
+    <div v-else class="tableWrap" :data-view="view"><table class="rows">
+      <thead><tr><th>订单 / 实例</th><th>客户</th><th>配置变更</th><th>差价</th><th>剩余</th><th>状态</th><th>操作</th></tr></thead>
+      <tbody><tr v-for="r in rows" :key="r.orderId">
+        <td class="cellTitle">{{r.orderId}}<small>{{r.instanceId}}</small></td>
+        <td data-label="客户"><div>{{r.customerName}}<small>{{r.uid}}</small></div></td>
+        <td data-label="配置变更">{{r.fromPlan||r.fromOfferId}} → {{r.toPlan||r.toOfferId}}</td>
+        <td data-label="差价">{{r.deltaFen<0?'退差':'补差'}} {{money(Math.abs(r.deltaFen))}}</td>
+        <td data-label="剩余"><div>{{r.remainingDays}} 天<small v-if="r.reason">{{r.reason}}</small></div></td>
+        <td class="cellState"><span class="mark">{{r.status}}</span></td>
+        <td class="cellActs"><template v-if="['待人工处理','pending'].includes(r.status)">
+          <button class="link" :disabled="busy" @click="open(r,'complete')">完成变更</button>
+          <button class="link danger" :disabled="busy" @click="open(r,'reject')">驳回退差</button>
+        </template></td>
+      </tr></tbody>
+    </table></div>
     <t-dialog v-if="form" visible :header="form.decision==='complete'?'完成变更':'驳回退差'" placement="center" width="min(440px,94vw)" :footer="false" @close="!busy && (form=null)">
       <form class="upgradeForm" @submit.prevent="resolve">
         <b>{{form.row.orderId}} · {{form.row.instanceId}}</b>
@@ -78,11 +86,8 @@ async function resolve(){
   </article>
 </template>
 <style scoped>
-.upgrades header,.actions{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
-.upgradeRow,.upgradeForm{display:grid;gap:12px;overflow-wrap:anywhere}
-.upgradeRow{grid-template-columns:1.3fr 1.4fr 1fr auto;align-items:center;border-top:1px solid var(--stroke);padding:14px 0}
-.upgradeRow small{display:block;color:var(--sub);margin-top:4px}
+.upgrades header{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-height:34px;margin-bottom:12px}
+.upgrades header h2{margin-right:auto}
+.upgradeForm{display:grid;gap:12px;overflow-wrap:anywhere}
 .upgradeForm :is(input,textarea){display:block;width:100%;box-sizing:border-box;padding:9px;border-radius:8px;border:1px solid var(--stroke);background:var(--surface);color:var(--ink);font-size:16px}
-.instanceDesk .upgradeRow{grid-template-columns:1fr 1fr}.instanceDesk .actions{grid-column:1/-1;justify-content:flex-start}
-@media(max-width:980px){.upgradeRow{grid-template-columns:1fr 1fr}.actions{grid-column:1/-1;justify-content:flex-start}}
 </style>

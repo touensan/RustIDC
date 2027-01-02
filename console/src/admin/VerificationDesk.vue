@@ -1,5 +1,6 @@
 <script setup>
 import {onMounted,ref} from 'vue'
+import {onPageRefresh} from '../pageRefresh'
 import {api} from '../api'
 import {time} from './model'
 import SectionTabs from '../SectionTabs.vue'
@@ -23,6 +24,7 @@ async function load(){
   finally{busy.value=false}
 }
 onMounted(load)
+onPageRefresh(load)
 function search(index){
   if(busy.value)return
   tab.value=index
@@ -65,7 +67,7 @@ async function submit(){
       <section v-for="r in rows" :key="r.kind+r.id">
         <header class="row">
           <h3>{{r.kind==='enterprise'?r.companyName:'个人实名认证 · 支付宝'}}</h3>
-          <span :class="r.status">{{labels[r.status]||r.status}}</span>
+          <span class="mark" :class="{good:r.status==='approved',bad:['rejected','failed'].includes(r.status)}">{{labels[r.status]||r.status}}</span>
         </header>
         <dl>
           <div><dt>提交客户</dt><dd>{{r.name}} · {{r.email}} · {{r.uid}}</dd></div>
@@ -108,15 +110,18 @@ async function submit(){
 input,textarea{min-width:0;box-sizing:border-box;font:inherit;color:inherit;background:var(--surface);border:1px solid var(--stroke);border-radius:8px;padding:9px}
 input{flex:1}
 textarea{width:100%}
-section{padding:16px;border:1px solid var(--edge);border-radius:12px;margin-bottom:12px}
+section{padding:16px;border:1px solid var(--stroke);border-radius:14px;margin-bottom:12px}
 header{justify-content:space-between}
 h3,dd{margin:0}
 dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:10px}
-dt,p,span{color:var(--sub);font-size:13px}
-span{background:var(--soft);padding:3px 10px;border-radius:20px}
+dt,p{color:var(--sub);font-size:13px}
 .rejected,.failed,[role=alert]{color:var(--red)}
 .approved,[role=status]{color:var(--green)}
 .verificationDesk :deep(.t-button--theme-primary){background:var(--green);border-color:var(--green);color:var(--surface)}
 .verificationDesk :deep(.t-button--theme-danger){background:var(--red);border-color:var(--red);color:var(--surface)}
-@media(max-width:600px){.verificationDesk :deep(.sectionTabs button){flex:1 1 0;white-space:normal;font-size:12px;padding-inline:2px}}
+@media(max-width:600px){
+  dl>div{display:flex;justify-content:space-between;gap:18px}
+  dl dt{flex:none}
+  dl dd{text-align:right;font-size:13px}
+.verificationDesk :deep(.sectionTabs button){flex:1 1 0;white-space:normal;font-size:12px;padding-inline:2px}}
 </style>

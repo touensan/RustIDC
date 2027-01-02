@@ -29,9 +29,9 @@
 .byPromo small{font-size:13px;color:var(--sub)}
 .byPromo :is(ul,ol){padding-left:1.45em;color:var(--sub)}
 .byPromo li+li{margin-top:5px}
-.byPromo li::marker,.byPromo a,.byPromo button:not([class],.sectionTabs button) {color:var(--mint-link)}
-.byPromo button:not([class],.sectionTabs button):disabled{color:var(--mute);cursor:default}
-.byPromo button:not([class],.sectionTabs button):enabled:hover,.byPromo a:hover{text-decoration:underline}
+.byPromo li::marker,.byPromo a,.byPromo button:not([class],.sectionTabs button,.viewSwitch button) {color:var(--mint-link)}
+.byPromo button:not([class],.sectionTabs button,.viewSwitch button):disabled{color:var(--mute);cursor:default}
+.byPromo button:not([class],.sectionTabs button,.viewSwitch button):enabled:hover,.byPromo a:hover{text-decoration:underline}
 .byPromo [role=alert]{color:var(--pr-red)}
 .byPromo [id]{scroll-margin-top:72px}
 .byPromo :is(.prSplit,.prGrid,.prTiers){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--g,16px)}
@@ -42,6 +42,8 @@
 .byPromo .prLine{display:flex;flex-wrap:wrap;gap:10px;align-items:center;min-width:0}
 .byPromo .prLine>:is(.t-input__wrap,.choiceMenu){flex:1 1 190px}
 .byPromo .prLine>h2{margin-right:auto}
+.byPromo .prLine>.viewSwitch{margin-left:auto}
+@media(min-width:761px){.byPromo .prLine>h2~.viewSwitch{margin-left:0}}
 .byPromo :is(.prCard,.prGrid,.prLine,.prInset,.prDialog)>*{min-width:0;max-width:100%}
 .byPromo .prCard>.t-button{justify-self:start}
 .byPromo .prTiers .t-button{justify-self:stretch}
@@ -89,7 +91,7 @@
   .byPromo .prCard{padding:13px;gap:10px}
   .byPromo .prNotice,.byPromo .prInset{padding:10px}
   .byPromo .prLine{gap:8px}
-  .byPromo .prLine>.t-input__wrap{flex-basis:100%}
+  .byPromo .prLine>.t-input__wrap{flex-basis:140px}
   .byPromo .prRanks :is(td,th){padding:7px 4px}
 }
 @media print{

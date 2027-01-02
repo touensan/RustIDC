@@ -1,15 +1,18 @@
 <script setup>
 import RainReturns from "./RainReturns.vue"
 import {computed,ref,watch,onMounted} from 'vue'
+import {onPageRefresh} from '../pageRefresh'
 import {api,uuid} from '../api'
 import {money,time,units} from './model'
 import {OperatorFields,useVerification} from './StaffDesk.vue'
 import SectionTabs from '../SectionTabs.vue'
 import ChoiceMenu from '../ChoiceMenu.vue'
 import Pager from '../Pager.vue'
+import {useView} from '../viewMode'
 
 const props=defineProps({preview:Boolean,canRead:Boolean,canCredit:Boolean})
 const base='/admin/refunds'
+const view=useView()
 const labels={pending:'待审核',approved:'已通过',completed:'已退款',rejected:'已驳回'}
 const channels={wallet:'退回钱包余额',original:'原渠道退款'}
 const actions={none:'保持运行',suspend:'暂停实例',terminate:'终止实例'}
@@ -47,6 +50,7 @@ function search(){
 }
 watch(tab,()=>{status.value='';q.value='';search()})
 onMounted(refresh)
+onPageRefresh(refresh)
 const verification=useVerification()
 const mode=ref(''),form=ref({}),busy=ref(false)
 const direct=computed(()=>mode.value==='create')
@@ -103,7 +107,7 @@ async function submit(){
 </script>
 <template>
 <article class="panel refundDesk">
-  <header class="rdFlex"><h2>退款管理</h2><t-button v-if="!preview && canCredit" @click="open('create')">发起直接退款</t-button></header>
+  <header class="rdFlex"><h2>退款处理</h2><t-button v-if="!preview && canCredit" @click="open('create')">发起直接退款</t-button></header>
   <p v-if="preview">体验模式不展示真实退款或开放审批。</p>
   <p v-else-if="!canRead" role="status">{{notice}}</p>
   <template v-else>
@@ -119,27 +123,28 @@ async function submit(){
       <t-input v-model="q" clearable :maxlength="190" placeholder="退款单号 / 订单号 / 客户 / 原因"/>
       <ChoiceMenu v-if="tab" v-model="status" label="退款状态" :choices="statuses" @update:model-value="search" v-slot="{item}">{{item.label}}</ChoiceMenu>
       <t-button type="submit" :loading="loading">查询</t-button>
+      <ViewSwitch v-model="view"/>
     </form>
     <p v-if="notice" class="rdGood" role="status">{{notice}}</p>
     <p v-if="error" class="rdRed" role="alert">{{error}} <button class="link" @click="refresh">重试</button></p>
     <Pager v-model:page="page" v-model:size="size" :total="result.total||0" :disabled="loading" @turn="refresh">
-      <div v-if="result.items?.length" role="table" class="rdTable" :aria-busy="loading">
-        <div class="rdRow rdHead" role="row"><b v-for="name in ['退款单号 / 订单号','客户信息','申请退款 / 可退上限','渠道 / 实例动作','原因 / 审批备注','状态 / 申请时间','操作']" :key="name" role="columnheader">{{name}}</b></div>
-        <div v-for="r in result.items" :key="r.id" class="rdRow" role="row">
-          <div role="cell" data-label="退款单号 / 订单号"><b>{{r.id}}</b><p>{{r.orderId}}</p>{{r.orderLabel}}</div>
-          <div role="cell" data-label="客户信息">{{r.username}} · {{r.accountNo||r.uid}}<p>{{r.email}}</p></div>
-          <div role="cell" data-label="申请退款 / 可退上限"><b class="rdRed">{{money(r.amountFen)}}</b><p>上限 {{money(r.maxRefundableFen)}}</p></div>
-          <div role="cell" data-label="渠道 / 实例动作">{{channels[r.channel]}}<p>{{actions[r.instanceAction]}}</p>{{r.externalRefundNo}}</div>
-          <div role="cell" data-label="原因 / 审批备注">{{r.reason}}<p>备注 {{r.adminNote||'—'}}</p></div>
-          <div role="cell" data-label="状态 / 申请时间"><span class="rdBadge" :class="{rdGood:['approved','completed'].includes(r.status),rdRed:r.status==='rejected'}">{{labels[r.status]||r.status}}</span><p>{{time(r.created)}}</p><p v-if="r.reviewed">审核 {{time(r.reviewed)}}</p></div>
-          <div role="cell" class="rdOps">
-            <template v-if="canCredit && r.status==='pending'">
-              <t-button size="small" :disabled="loading" @click="open('approve',r)">通过退款</t-button>
-              <button class="rdRed" :disabled="loading" @click="open('reject',r)">驳回</button>
-            </template>
-            <span v-else>—</span>
-          </div>
-        </div>
+      <div v-if="result.items?.length" class="tableWrap" :data-view="view" :aria-busy="loading">
+        <table class="rows">
+          <thead><tr><th v-for="name in ['退款单 / 订单','客户','申请金额','渠道 / 实例','原因','申请时间','状态','操作']" :key="name">{{name}}</th></tr></thead>
+          <tbody><tr v-for="r in result.items" :key="r.id">
+            <td class="cellTitle">{{r.id}}<small>{{r.orderId}}<template v-if="r.orderLabel"> · {{r.orderLabel}}</template></small></td>
+            <td data-label="客户"><div>{{r.username}}<small>{{r.accountNo||r.uid}} · {{r.email}}</small></div></td>
+            <td data-label="申请金额"><div><b class="rdRed">{{money(r.amountFen)}}</b><small>上限 {{money(r.maxRefundableFen)}}</small></div></td>
+            <td data-label="渠道 / 实例"><div>{{channels[r.channel]}}<small>{{actions[r.instanceAction]}}<template v-if="r.externalRefundNo"> · {{r.externalRefundNo}}</template></small></div></td>
+            <td data-label="原因"><div>{{r.reason}}<small v-if="r.adminNote">备注 {{r.adminNote}}</small></div></td>
+            <td data-label="申请时间"><div>{{time(r.created)}}<small v-if="r.reviewed">审核 {{time(r.reviewed)}}</small></div></td>
+            <td class="cellState"><span class="mark" :class="{good:['approved','completed'].includes(r.status),bad:r.status==='rejected'}">{{labels[r.status]||r.status}}</span></td>
+            <td class="cellActs"><template v-if="canCredit && r.status==='pending'">
+              <button class="link" :disabled="loading" @click="open('approve',r)">通过退款</button>
+              <button class="link danger" :disabled="loading" @click="open('reject',r)">驳回</button>
+            </template></td>
+          </tr></tbody>
+        </table>
       </div>
       <p v-else-if="!error" class="rdEmpty">{{loading?'正在读取…':'暂无符合条件的退款'}}</p>
     </Pager>
@@ -176,22 +181,17 @@ async function submit(){
 <style scoped>
 .refundDesk,.rdForm{min-width:0;overflow-wrap:anywhere;--rd-danger:#d54941;--rd-ok:var(--mint-solid,#007c70)}
 :root[theme-mode="dark"] .refundDesk,:root[theme-mode="dark"] .rdForm{--rd-danger:#f87171;--rd-ok:var(--mint,#39C5BB)}
-.rdFlex,.rdFilter,.rdOps{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.rdFlex,.rdFilter{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .rdFlex{justify-content:space-between}
+.refundDesk>.rdFlex{margin-bottom:16px}
+.refundDesk :deep(.rdFilter>.viewSwitch),.rdFilter>.viewSwitch{margin-left:auto}
 .rdKpi{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:18px 0;color:var(--sub)}
-.rdKpi>div,.rdBox,.rdBadge{background:var(--soft);border-radius:10px;padding:14px}
+.rdKpi>div,.rdBox{background:var(--soft);border-radius:10px;padding:14px}
 .rdKpi strong{display:block;color:var(--ink);font-size:21px;margin-top:6px;font-variant-numeric:tabular-nums}
 .rdFilter{margin:14px 0}
 .rdFilter>:first-child{flex:1 1 240px;min-width:0}
 .rdFilter :deep(.choiceMenu){flex:0 1 150px}
-.rdRow{display:grid;grid-template-columns:1.35fr 1.15fr 1fr 1fr 1.4fr 1.1fr 84px;gap:12px;padding:16px 10px;line-height:1.6;border-bottom:1px solid var(--edge);font-size:13px}
-.rdRow>*{min-width:0}
-.rdHead,.rdBadge{background:var(--soft);color:var(--sub)}
-.rdHead{border:0;border-radius:8px;padding-block:10px}
-.rdBadge{display:inline-block;padding:2px 9px;border-radius:30px}
-.rdRow p,.rdEmpty,.rdForm small{color:var(--sub);margin-top:5px}
-.rdOps{align-content:start;justify-content:center}
-.rdOps button.rdRed{padding:4px 10px;background:none;border:0;cursor:pointer}
+.rdEmpty,.rdForm small{color:var(--sub);margin-top:5px}
 .rdEmpty{text-align:center;padding:36px 0}
 .rdForm,.rdForm>label:not(.rdCheck){display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
 .rdForm{gap:14px;max-height:70dvh;overflow:auto;padding:2px;color:var(--ink)}
@@ -199,13 +199,6 @@ async function submit(){
 .rdForm .rdFlex{justify-content:flex-end}
 .refundDesk .rdRed,.rdForm .rdRed{color:var(--rd-danger)}
 .refundDesk .rdGood{color:var(--rd-ok)}
-@media(max-width:1150px){
-  .rdHead{display:none}
-  .rdRow:not(.rdHead){grid-template-columns:repeat(2,minmax(0,1fr));border:1px solid var(--edge);border-radius:10px;margin-top:12px;padding:14px}
-  .rdRow [data-label]::before{content:attr(data-label);display:block;font-size:12px;color:var(--sub);margin-bottom:4px}
-  .rdOps{grid-column:1/-1;justify-content:flex-end}
-  .rdOps span{display:none}
-}
 @media(max-width:550px){
   .rdKpi{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;font-size:12px}
   .rdKpi>div{padding:10px}

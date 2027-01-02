@@ -534,7 +534,7 @@ const details = computed(() => [
 .serverAccess textarea{background:var(--surface);color:var(--ink);border:1px solid var(--stroke);border-radius:8px;padding:10px;min-width:0;width:100%;resize:vertical}
 .detailHero{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;border:1px solid var(--edge)}
 @media(max-width:600px){
-  .resourceHead .row.actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,98px),1fr));gap:8px}
+  .resourceHead .row.actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,98px),1fr));grid-auto-flow:dense;gap:8px}
   .actions :deep(.t-button){padding:0 3px;height:38px;font-size:13px;width:100%}
   .actions .diskAction,.actions :deep(.t-button[aria-label="上架交易市场"]){grid-column:1/-1}
 }

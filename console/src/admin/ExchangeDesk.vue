@@ -2,17 +2,20 @@
 import {OperatorFields,useVerification} from './StaffDesk.vue'
 const verification=useVerification()
 import {computed,ref,watch,onMounted} from 'vue'
+import {onPageRefresh} from '../pageRefresh'
 import {api} from '../api'
 import {money,time,day} from '../model'
 import SectionTabs from '../SectionTabs.vue'
 import ChoiceMenu from '../ChoiceMenu.vue'
 import Pager from '../Pager.vue'
+import {useView} from '../viewMode'
 import RegionFlag from '../RegionFlag.vue'
 import SpecArt from '../SpecArt.vue'
 import '../exchange.css'
 
 const props=defineProps({preview:Boolean})
 const base='/admin/exchange'
+const view=useView()
 const tab=ref(0),state=ref('review'),mode=ref(''),q=ref(''),keyword=ref('')
 const page=ref(1),size=ref(10),data=ref({}),rules=ref(null)
 const busy=ref(false),loading=ref(false),notice=ref(''),error=ref('')
@@ -51,6 +54,7 @@ async function refresh(){
 function search(){page.value=1;keyword.value=q.value.trim();notice.value='';refresh()}
 watch(tab,()=>{state.value=tab.value?'':'review';q.value=mode.value='';rules.value=null;search()})
 onMounted(refresh)
+const shared=onPageRefresh(()=>tab.value!==2&&refresh())
 async function save(){
  if(busy.value||loading.value||props.preview)return
  const v={...rules.value}
@@ -109,7 +113,7 @@ async function confirm(){
 </script>
 <template>
 <article class="ex panel">
- <header class="ex-bar"><h2>交易市场管理</h2><t-button v-if="!preview&&tab!==2" theme="default" variant="outline" :loading="loading" @click="refresh"><template #icon><Glyph n="Refresh"/></template>刷新</t-button></header>
+ <header v-if="!shared" class="ex-bar"><h2>交易市场管理</h2><t-button v-if="!preview&&tab!==2" theme="default" variant="outline" :loading="loading" @click="refresh"><template #icon><Glyph n="Refresh"/></template>刷新</t-button></header>
  <p v-if="preview" class="ex-empty">体验模式不展示真实交易或开放审核。</p>
  <template v-else>
   <div class="ex-kpi ex-admin"><div v-for="(label,k) in metrics" :key="k">{{label}}<strong :class="{'ex-warn':k==='staleLockCount'&&data.stats?.[k]}">{{data.stats?(k.endsWith('Fen')?yen(data.stats[k]):data.stats[k]):'—'}}</strong></div></div>
@@ -121,24 +125,25 @@ async function confirm(){
     <ChoiceMenu v-model="state" :choices="states" label="状态" @update:model-value="search" v-slot="{item:o}"><span>{{o.label}}</span></ChoiceMenu>
     <ChoiceMenu v-model="mode" :choices="modes" label="类型" @update:model-value="search" v-slot="{item:o}"><span>{{o.label}}</span></ChoiceMenu>
     <t-button type="submit" :loading="loading">查询</t-button>
+    <ViewSwitch v-model="view"/>
    </form>
    <Pager v-model:page="page" v-model:size="size" :total="data.total||0" :sizes="[10,20,50]" :disabled="loading" @turn="refresh">
-    <div v-if="data.items?.length" class="ex-table" role="table">
-     <div class="ex-line ex-head" role="row"><b v-for="k in ['挂牌号 / 类型','实例与配置','卖家 / 接收方','售价 / 手续费 / 实收','租期 / 锁定截止','状态','操作']" :key="k" role="columnheader">{{k}}</b></div>
-     <div v-for="x in data.items" :key="x.id" class="ex-line" role="row">
-      <div role="cell"><t-tag size="small" variant="light">{{x.mode==='push'?'Push':'公开'}}</t-tag><p>{{x.id}}</p></div>
-      <div role="cell"><b><RegionFlag :zone="x.specs.zone" :region="x.region"/>{{x.region}} {{x.name}}</b><p>{{x.instanceId}}</p>{{specs(x)}}</div>
-      <div role="cell">{{x.sellerLabel}}<p>{{x.buyerLabel||x.targetLabel||'暂无买家'}}</p></div>
-      <div role="cell"><b>{{yen(x.ask)}}</b><p>手续费 {{yen(x.feeFen)}}</p>实收 {{yen(x.sellerNetFen)}}</div>
-      <div role="cell">剩余 {{days(x)}} 天<p>锁定截止 {{time(x.deadline)}}</p></div>
-      <div role="cell"><span class="tag" :data-state="x.state">{{labels[x.state]}}</span><p class="ex-warn" v-if="x.rejectReason">{{x.rejectReason}}</p></div>
-      <div role="cell" class="ex-actions">
-       <button class="ex-link" @click="open('detail',x)">查看详情</button>
-       <t-button v-if="x.state==='review'" aria-label="审核" size="small" @click="open('approve',x)">审核通过</t-button>
-       <t-button v-if="['review','listed'].includes(x.state)" theme="danger" variant="text" size="small" @click="open('reject',x)">{{x.state==='listed'?'强制下架':'驳回'}}</t-button>
-      </div>
-     </div>
-    </div>
+    <div v-if="data.items?.length" class="tableWrap" :data-view="view"><table class="rows">
+     <thead><tr><th>实例与配置</th><th>挂牌号</th><th>卖家 / 接收方</th><th>售价</th><th>手续费 / 实收</th><th>租期</th><th>状态</th><th>操作</th></tr></thead>
+     <tbody><tr v-for="x in data.items" :key="x.id">
+      <td class="cellTitle">{{x.name}}<small><RegionFlag :zone="x.specs.zone" :region="x.region"/> {{x.region}} · {{specs(x)}}</small></td>
+      <td data-label="挂牌号"><div>{{x.id}}<small>{{x.mode==='push'?'定向 Push':'公开挂牌'}} · {{x.instanceId}}</small></div></td>
+      <td data-label="卖家 / 接收方"><div>{{x.sellerLabel}}<small>{{x.buyerLabel||x.targetLabel||'暂无买家'}}</small></div></td>
+      <td data-label="售价"><b>{{yen(x.ask)}}</b></td>
+      <td data-label="手续费 / 实收">{{yen(x.feeFen)}} / {{yen(x.sellerNetFen)}}</td>
+      <td data-label="租期"><div>剩余 {{days(x)}} 天<small>锁定截止 {{time(x.deadline)}}</small></div></td>
+      <td class="cellState"><span class="mark" :class="{good:['listed','sold'].includes(x.state),bad:x.state==='rejected'}" :title="x.rejectReason">{{labels[x.state]}}</span></td>
+      <td class="cellActs">
+       <button class="link" @click="open('detail',x)">查看详情</button>
+       <button v-if="x.state==='review'" class="link" @click="open('approve',x)">审核通过</button>
+       <button v-if="['review','listed'].includes(x.state)" class="link danger" @click="open('reject',x)">{{x.state==='listed'?'强制下架':'驳回'}}</button>
+      </td>
+     </tr></tbody></table></div>
     <div v-else class="ex-empty"><SpecArt/><p>{{loading?'正在读取…':'暂无符合条件的挂牌'}}</p></div>
    </Pager>
   </template>

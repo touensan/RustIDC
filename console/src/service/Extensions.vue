@@ -3,6 +3,8 @@ import TransferPlugin from '../admin/TransferPlugin.vue'
 import {api} from '../api'
 import {onMounted} from 'vue'
 import Pager from '../Pager.vue'
+import SectionTabs from '../SectionTabs.vue'
+import { useView } from '../viewMode'
 import { computed, inject, ref, watch } from 'vue'
 import { extensions } from './desk'
 const {props,desk,busy,write,go}=inject('services')
@@ -16,6 +18,7 @@ const cfg=computed(()=>({...desk.value.plugins,transfer:transfer.value}))
 const available=computed(()=>transfer.value?[{id:'transfer',icon:'Wallet',area:'支付方式',name:'人工转账',description:'上传收款二维码，自定义付款说明和联系链接。'},...extensions]:extensions)
 const selected=ref(null),form=ref(null),list=ref(''),q=ref(''),area=ref(props.preview?'全部插件':'对接插件')
 const page=ref(1),size=ref(10)
+const view=useView()
 const status=ref(''), changing=ref(false)
 const categories=[...(props.preview?[]:['对接插件']),'全部插件',...new Set(extensions.map(a=>a.area)), ...(!props.preview?['支付方式']:[])]
 // Integrations are grouped by what they do, so a new site can be set up from one page.
@@ -79,9 +82,7 @@ async function save(){
   <article class="panel plugin-panel">
     <TransferPlugin v-if="editing" @saved="transfer=$event" @close="editing=false"/>
     <p v-if="loadError" role="alert">{{loadError}}</p>
-    <div class="desk-bar desk-tabs plugin-tabs" aria-label="插件分类">
-      <button v-for="name in categories" :key="name" :class="{chosen:area===name}" :aria-pressed="area===name" @click="area=name">{{name}}</button>
-    </div>
+    <SectionTabs :items="categories" :model-value="categories.indexOf(area)" @update:model-value="area=categories[$event]"/>
     <div v-if="area==='对接插件'" class="plugin-groups">
       <section v-for="[title,hint,icon,rows] in groups" :key="title">
         <h3><Glyph :n="icon"/>{{title}}<small>{{hint}}</small></h3>
@@ -96,24 +97,25 @@ async function save(){
         <t-select v-model="status" clearable :options="['已启用','已停用'].map(value=>({value,label:value}))" aria-label="插件状态" placeholder="全部状态" style="width:118px"/>
         <button class="link" v-if="q||status" @click="q='';status=''">重置</button>
         <div class="grow"/><span class="quiet">已启用 {{enabled}} / {{available.length}}</span>
+        <ViewSwitch v-model="view"/>
       </div>
       <Pager v-model:page="page" v-model:size="size" :total="apps.length">
-        <div v-if="apps.length" class="tableWrap">
-          <table class="extension-list">
+        <div v-if="apps.length" class="tableWrap" :data-view="view">
+          <table class="rows extension-list">
             <thead><tr><th>插件名称 / 标识</th><th>分类</th><th>功能说明</th><th>状态</th><th>操作</th></tr></thead>
             <tbody>
               <tr v-for="a in apps.slice((page-1)*size,page*size)" :key="a.id" class="plugin-item">
-                <td class="extension-title"><Glyph :n="a.icon"/><b>{{a.name}}</b><small>{{a.id}}</small></td>
-                <td class="extension-kind">{{a.area}}<small>系统内置</small></td>
-                <td class="extension-info">{{a.description}}
+                <td class="cellTitle"><div class="pluginName"><Glyph :n="a.icon"/><div><b>{{a.name}}</b><small>{{a.id}}</small></div></div></td>
+                <td data-label="分类">{{a.area}}</td>
+                <td class="pluginInfo"><p>{{a.description}}</p>
                   <small v-if="a.id!=='transfer'">{{a.id==='expiry'?'提前 '+cfg.expiry.days+' 天提醒':a.id==='support'?cfg.support.departments.length+' 个部门 · '+count(a.id)+' 条工单':'已发布 '+count(a.id)+' 条'}}</small>
                 </td>
-                <td class="extension-state"><span :class="['status',cfg[a.id].enabled?'success':'']">{{cfg[a.id].enabled?'已启用':'已停用'}}</span></td>
-                <td v-if="a.id==='transfer'" class="extension-actions">
+                <td class="cellState"><span class="mark" :class="{good:cfg[a.id].enabled}">{{cfg[a.id].enabled?'已启用':'已停用'}}</span></td>
+                <td v-if="a.id==='transfer'" class="cellActs">
                   <button class="link" @click="editing=true">设置</button>
                   <button class="link" @click="go('settings')">核款</button>
                 </td>
-                <td v-else class="extension-actions">
+                <td v-else class="cellActs">
                   <button v-if="a.id!=='expiry'" class="link" @click="go(a.id==='support'?'tickets':'content?q='+a.id)">管理</button>
                   <button class="link" :disabled="busy" @click="configure(a)">设置</button>
                   <button class="link" :disabled="busy" @click="configure(a,true)">{{cfg[a.id].enabled?'禁用':'启用'}}</button>
@@ -141,12 +143,12 @@ async function save(){
 </template>
 <style scoped>
 .plugin-groups{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:14px}
-.plugin-groups section{border:1px solid var(--edge);border-radius:12px;padding:16px;min-width:0}
+.plugin-groups section{border:1px solid var(--stroke);border-radius:12px;padding:16px;min-width:0}
 .plugin-groups h3{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:0 0 8px;font-size:15px}
 .plugin-groups h3 small{font-weight:400;font-size:12px;color:var(--sub)}
 .plugin-groups button{display:flex;align-items:center;gap:10px;width:100%;min-height:52px;padding:8px 10px;border:0;border-radius:8px;background:none;color:var(--ink);text-align:left}
 .plugin-groups button:hover{background:var(--soft)}
-.plugin-groups button>span{flex:1;min-width:0;display:grid;gap:2px}
+.plugin-groups button>span{flex:1;min-width:0;display:grid;gap:2px;white-space:normal}
 .plugin-groups button small{color:var(--sub);font-size:12px;line-height:1.5}
 .plugin-groups b{font-weight:600}
 .plugin-groups em{font-style:normal;font-size:12px;color:var(--sub);white-space:nowrap}

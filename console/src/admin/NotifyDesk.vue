@@ -1,12 +1,15 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
+import { onPageRefresh } from '../pageRefresh'
 import { api } from '../api'
 import { time } from './model'
 import SectionTabs from '../SectionTabs.vue'
 import ChoiceMenu from '../ChoiceMenu.vue'
 import Pager from '../Pager.vue'
+import {useView} from '../viewMode'
 
 const base = '/admin/notify'
+const view = useView()
 const tab = ref(0), templates = ref([]), selected = ref('')
 const draft = computed(() => templates.value.find(t => t.eventCode === selected.value))
 const events = computed(() => [{ id:'', label:'全部事件' },
@@ -92,6 +95,7 @@ function search() {
 }
 watch([status,eventCode], search)
 watch(tab, value => { if (value) refresh() })
+onPageRefresh(() => { if (tab.value) refresh() })
 async function retry(id) {
   if (retrying.value || loading.value) return
   retrying.value = id
@@ -164,21 +168,25 @@ async function retry(id) {
         <ChoiceMenu v-model="eventCode" label="事件" :choices="events" v-slot="{item}"><span>{{ item.label }}</span></ChoiceMenu>
         <input v-model="q" type="search" class="field" aria-label="搜索邮件" placeholder="邮箱、标题或用户 ID">
         <button class="btn primary" :disabled="loading">查询</button>
+        <ViewSwitch v-model="view"/>
       </form>
       <p v-if="logNotice" class="sent" role="status">{{ logNotice }}</p>
       <p v-if="logError" class="failed" role="alert">{{ logError }}</p>
       <p v-if="loading" role="status">正在加载投递日志…</p>
       <Pager v-model:page="page" v-model:size="size" :total="result?.total || 0" :disabled="loading || !!retrying" @turn="refresh">
-        <table v-if="result?.items.length" aria-label="邮件投递日志">
-          <thead><tr><th>事件 / 收件人邮箱</th><th>标题 / 失败原因</th><th>状态 / 尝试次数</th><th>创建时间 / 发送时间</th><th>操作</th></tr></thead>
+        <div v-if="result?.items.length" class="tableWrap" :data-view="view"><table class="rows" aria-label="邮件投递日志">
+          <thead><tr><th>标题</th><th>事件</th><th>收件人</th><th>创建时间</th><th>发送时间</th><th>尝试</th><th>状态</th><th>操作</th></tr></thead>
           <tbody><tr v-for="row in result.items" :key="row.id">
-            <td>{{ templates.find(t=>t.eventCode===row.eventCode)?.name || row.eventCode }}<small>{{ row.recipientEmail || '—' }}</small></td>
-            <td>{{ row.subject }}<small v-if="row.lastError" class="failed">{{ row.lastError }}</small></td>
-            <td><span class="badge" :class="row.status">{{ labels[row.status] || row.status }}</span><small>尝试 {{ row.attempts }}/{{ row.maxAttempts }}</small></td>
-            <td><small>创建 {{ time(row.created) }}</small><small>发送 {{ time(row.sentAt) }}</small></td>
-            <td><button v-if="row.status==='failed'" class="btn" type="button" :disabled="loading || !!retrying" @click="retry(row.id)">{{ retrying===row.id?'提交中…':'重新投递' }}</button></td>
+            <td class="cellTitle">{{ row.subject }}<small v-if="row.lastError" class="failed">{{ row.lastError }}</small></td>
+            <td data-label="事件">{{ templates.find(t=>t.eventCode===row.eventCode)?.name || row.eventCode }}</td>
+            <td data-label="收件人">{{ row.recipientEmail || '—' }}</td>
+            <td data-label="创建时间">{{ time(row.created) }}</td>
+            <td data-label="发送时间">{{ time(row.sentAt) }}</td>
+            <td data-label="尝试">{{ row.attempts }} / {{ row.maxAttempts }}</td>
+            <td class="cellState"><span class="mark" :class="{good:row.status==='sent',bad:row.status==='failed'}">{{ labels[row.status] || row.status }}</span></td>
+            <td class="cellActs"><button v-if="row.status==='failed'" class="link" type="button" :disabled="loading || !!retrying" @click="retry(row.id)">{{ retrying===row.id?'提交中…':'重新投递' }}</button></td>
           </tr></tbody>
-        </table>
+        </table></div>
         <p v-else-if="!loading && !logError">暂无符合条件的邮件</p>
       </Pager>
     </div>
@@ -193,7 +201,7 @@ async function retry(id) {
 .catalog{gap:8px;grid-template-columns:minmax(0,1fr)}
 .box,.event,.field,.btn{margin:0;min-width:0;color:var(--ink);background:var(--surface);border:1px solid var(--stroke);border-radius:9px;font:inherit}
 .box{padding:18px}
-.event{display:grid;gap:7px;padding:12px;text-align:left}
+.event{display:grid;justify-content:stretch;justify-items:start;gap:7px;padding:12px;text-align:left}
 .event:hover,.event[aria-pressed=true],.btn:hover,.chip:hover{border-color:var(--accent)}
 .event[aria-pressed=true]{box-shadow:inset 0 0 0 1px var(--accent)}
 .line,.channels label,.toggle{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -222,23 +230,15 @@ small{display:block;color:var(--sub);font-size:12px}
 .metrics{grid-template-columns:repeat(3,minmax(0,1fr));color:var(--sub)}
 .metrics div{background:var(--soft);padding:12px;border-radius:9px}
 .metrics strong{display:block;font-size:24px;font-variant-numeric:tabular-nums}
-.filters{grid-template-columns:120px minmax(180px,1fr) minmax(160px,2fr) auto;margin:16px 0;align-items:center}
-.logs table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:13px}
-.logs th,.logs td{padding:12px 8px;text-align:left;border-bottom:1px solid var(--edge);white-space:normal;overflow-wrap:anywhere}
-.logs th{background:var(--soft);color:var(--sub)}
-.logs th:nth-child(3),.logs th:last-child{width:104px}
-.logs td .btn{padding:6px 9px;color:var(--accent)}
+.filters{grid-template-columns:120px minmax(180px,1fr) minmax(160px,2fr) auto auto;margin:16px 0;align-items:center}
+.logs .rows .failed{color:var(--danger)}
 @container(max-width:820px){
   .workspace{grid-template-columns:minmax(0,1fr)}
   .catalog{grid-template-columns:repeat(2,minmax(0,1fr));max-height:215px;overflow:auto}
-  .filters{grid-template-columns:minmax(0,1fr) auto;gap:8px}
-  .filters :deep(.choiceMenu){grid-column:1/-1}
-  .logs thead{display:none}
-  .logs table,.logs tbody,.logs td{display:block;width:100%;box-sizing:border-box}
-  .logs tr{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;border:1px solid var(--edge);border-radius:9px;margin-top:10px;padding:12px}
-  .logs td{padding:0;border:0}
-  .logs td:empty{display:none}
-  .logs td:nth-child(3){display:flex;gap:10px;align-items:center}
+  .filters{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .filters .field{grid-column:1/-1}
+  .filters .btn{justify-self:start}
+  .filters .viewSwitch{justify-self:end}
 }
 @container(max-width:510px){
   .box{padding:12px}

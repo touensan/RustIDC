@@ -3099,5 +3099,17 @@
   "确认退订并停机": "Rückgabe bestätigen und abschalten",
   "小时内": "Stunden",
   "自开通起": "ab Aktivierung",
-  "按实付": "bei Zahlung von"
+  "按实付": "bei Zahlung von",
+  "卡片": "Karten",
+  "列表": "Liste",
+  "排列方式": "Ansicht",
+  "在线": "Online",
+  "离线": "Offline",
+  "公网地址": "Öffentliche Adresse",
+  "剩余资源": "Freie Ressourcen",
+  "未上报": "Nicht gemeldet",
+  "新分配": "Neue Zuweisungen",
+  "地址检查": "Adressprüfung",
+  "所在节点": "Knoten",
+  "最近操作": "Letzte Aktion"
 }

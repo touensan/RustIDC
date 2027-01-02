@@ -1,14 +1,17 @@
 <script setup>
 import {computed,ref,watch} from 'vue'
+import {onPageRefresh} from '../pageRefresh'
 import {api} from '../api'
 import {copy} from '../cloud'
 import {money,time} from '../model'
 import SectionTabs from '../SectionTabs.vue'
 import ChoiceMenu from '../ChoiceMenu.vue'
 import Pager from '../Pager.vue'
+import {useView} from '../viewMode'
 import LossWarning from './LossWarning.vue'
 import {OperatorFields,useVerification} from './StaffDesk.vue'
 
+const view=useView()
 const tab=ref(0), merchants=ref([]), orders=ref([]), error=ref(''), loading=ref(false)
 const page=ref(1), size=ref(20), total=ref(0), merchantId=ref('')
 const search=ref('')
@@ -37,6 +40,7 @@ async function load(){
 }
 watch([merchantId,size],()=>page.value=1)
 watch([tab,page,size,merchantId],load,{immediate:true})
+onPageRefresh(load)
 const draft=ref(), offers=ref([]), saving=ref(false), key=ref(''), warning=ref(), verification=useVerification()
 const belowFloor=computed(()=>draft.value?.percent!==''&&Number(draft.value?.percent)<75)
 const available=computed(()=>offers.value.filter(o=>!draft.value.allowedOfferIds.includes(o.id))
@@ -99,7 +103,7 @@ async function save(lossConsent){
       <t-button v-if="!tab" @click="edit()">新增商户</t-button>
       <ChoiceMenu v-else label="按商户查询订单" search="搜索商户名称或 ID" :choices="filters" v-model="merchantId" v-slot="{item}">{{item.label}}</ChoiceMenu>
       <t-input v-if="tab" v-model="search" clearable placeholder="本页搜索外部订单、本地订单或实例 ID" style="width:min(310px,100%)"/>
-      <t-button class="refreshOrders" variant="outline" theme="default" :disabled="loading" @click="load">刷新</t-button>
+      <ViewSwitch v-model="view"/>
     </div>
     <p v-if="error" role="alert">{{error}}</p>
     <template v-else-if="!tab">
@@ -108,23 +112,33 @@ async function save(lossConsent){
         <p>请求头使用 Authorization: Bearer &lt;密钥&gt; 或 X-Supply-Key，二选一。下单时请传唯一的 externalOrderId。</p>
         <code v-for="route in routes" :key="route">{{route}}</code>
       </details>
-      <div v-for="m in merchants" :key="m.id" class="record">
-        <div><strong>{{m.name}}</strong> <span class="badge" :class="{active:m.status==='active'}">{{statuses.find(s=>s.id===m.status)?.label}}</span><small>{{m.email}} · {{m.uid}}</small></div>
-        <div><small>密钥尾号</small><code>by_sup_…{{m.keySuffix}}</code></div>
-        <div><small>供货折扣 / 日限额</small>{{m.discountBps/100}}% · ¥{{money(m.dailyLimitFen)}}</div>
-        <div><small>白名单</small>{{m.allowedOfferIds.length}} 款商品</div>
-        <div class="tools"><button class="link" @click="edit(m)">编辑配置</button><button class="link" @click="edit(m,true)">轮换密钥</button></div>
-      </div>
+      <div v-if="merchants.length" class="tableWrap" :data-view="view"><table class="rows">
+        <thead><tr><th>商户</th><th>客户</th><th>密钥尾号</th><th>供货折扣</th><th>日限额</th><th>白名单</th><th>状态</th><th>操作</th></tr></thead>
+        <tbody><tr v-for="m in merchants" :key="m.id">
+          <td class="cellTitle">{{m.name}}<small>{{m.id}}</small></td>
+          <td data-label="客户"><div>{{m.email||m.uid}}<small v-if="m.email">{{m.uid}}</small></div></td>
+          <td data-label="密钥尾号"><code>…{{m.keySuffix}}</code></td>
+          <td data-label="供货折扣">{{m.discountBps/100}}%</td>
+          <td data-label="日限额">¥{{money(m.dailyLimitFen)}}</td>
+          <td data-label="白名单">{{m.allowedOfferIds.length}} 款商品</td>
+          <td class="cellState"><span class="mark" :class="{good:m.status==='active'}">{{statuses.find(s=>s.id===m.status)?.label}}</span></td>
+          <td class="cellActs"><button class="link" @click="edit(m)">编辑配置</button><button class="link" @click="edit(m,true)">轮换密钥</button></td>
+        </tr></tbody>
+      </table></div>
       <p v-if="!loading&&!merchants.length" class="quiet">暂无下游商户</p>
     </template>
     <Pager v-else :key="page" v-model:page="page" v-model:size="size" :total="total" :disabled="loading">
-      <div v-for="o in matches" :key="o.id" class="record">
-        <div><small>外部订单 · {{merchants.find(m=>m.id===o.merchantId)?.name||o.merchantId}}</small>{{o.externalOrderId||o.externalOrderNo}}</div>
-        <div><small>本地订单</small>{{o.localOrderId}}</div>
-        <div><small>实例编号</small>{{o.instanceId||'待开通'}}</div>
-        <div><small>{{o.status}}</small>¥{{money(o.amountFen)}}</div>
-        <div><small>下单时间</small>{{time(o.created)}}</div>
-      </div>
+      <div v-if="matches.length" class="tableWrap" :data-view="view"><table class="rows">
+        <thead><tr><th>外部订单 / 商户</th><th>本地订单</th><th>实例编号</th><th>金额</th><th>下单时间</th><th>状态</th></tr></thead>
+        <tbody><tr v-for="o in matches" :key="o.id">
+          <td class="cellTitle">{{o.externalOrderId||o.externalOrderNo}}<small>{{merchants.find(m=>m.id===o.merchantId)?.name||o.merchantId}}</small></td>
+          <td data-label="本地订单">{{o.localOrderId}}</td>
+          <td data-label="实例编号">{{o.instanceId||'待开通'}}</td>
+          <td data-label="金额">¥{{money(o.amountFen)}}</td>
+          <td data-label="下单时间">{{time(o.created)}}</td>
+          <td class="cellState"><span class="mark">{{o.status}}</span></td>
+        </tr></tbody>
+      </table></div>
       <p v-if="!matches.length&&!loading" class="quiet orderEmpty">{{search?'本页暂无匹配订单':'暂无供货订单映射记录'}}</p>
     </Pager>
     <t-dialog v-if="draft||key" visible :header="key?'保存供货密钥':draft.id?'编辑商户配置':'新增供货商户'" width="min(560px,94vw)" placement="center" :footer="false" :close-on-overlay-click="false" :close-on-esc-keydown="!key&&!saving" @close="close">
@@ -157,14 +171,11 @@ async function save(lossConsent){
 <style scoped>
 .supplyDesk,.editor{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;min-width:0;color:var(--ink);overflow-wrap:anywhere}
 .tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap;min-width:0}
+.tools>:last-child{margin-left:auto}
 .tools :deep(.choiceMenu){width:min(320px,100%)}
 .orderEmpty{text-align:center;padding:32px 12px;background:var(--soft);border-radius:10px}
-.record{display:grid;grid-template-columns:1.5fr 1.2fr 1.2fr 1fr 1fr;align-items:center;gap:12px;border-top:1px solid var(--stroke);padding:14px 0}
-.record>*{min-width:0}
 small,details code{display:block;color:var(--sub);margin-block:4px}
-.badge,.chosen button,details,.editor code{background:var(--soft);border-radius:10px;padding:10px;color:var(--sub)}
-.badge{padding:3px 8px;font-size:12px}
-.active{color:var(--mint-link)}
+.chosen button,details,.editor code{background:var(--soft);border-radius:10px;padding:10px;color:var(--sub)}
 summary{cursor:pointer;color:var(--ink)}
 .editor{max-height:68dvh;overflow:auto;padding:3px}
 .editor code{user-select:all;color:var(--ink)}
@@ -174,5 +185,4 @@ summary{cursor:pointer;color:var(--ink)}
 .chosen button{white-space:normal;text-align:start;overflow-wrap:anywhere;max-width:100%}
 [role=alert]{color:#bf2348}
 :root[theme-mode="dark"] [role=alert]{color:#ff849a}
-@media(max-width:900px){.record{grid-template-columns:repeat(2,minmax(0,1fr))}.record>:first-child,.record>:last-child{grid-column:1/-1}}
 </style>

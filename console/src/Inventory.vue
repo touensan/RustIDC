@@ -8,7 +8,9 @@ import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { useCloud } from './cloud'
 import { actions, expiring, money, titles, domainLike } from './model'
 import ResourceTable from './ResourceTable.vue'
+import { useView } from './viewMode'
 const c = useCloud()
+const view = useView()
 const narrow = window.matchMedia('(max-width:650px)')
 const shortSearch = ref(narrow.matches)
 const updateSearchWidth = () => { shortSearch.value = narrow.matches }
@@ -159,6 +161,7 @@ function clearFilters() {
           <t-button theme="default" variant="outline" shape="square" aria-label="刷新" @click="c.refresh()"
             ><Glyph n="Refresh"
           /></t-button>
+          <ViewSwitch v-model="view"/>
         </div>
       </div>
       <Pager v-model:page="page" v-model:size="size" :total="rows.length">
@@ -166,7 +169,7 @@ function clearFilters() {
           <Glyph n="Search" />没有匹配的资源
           <t-button theme="default" variant="outline" @click="clearFilters">查看全部{{ ownedCategory || c.product?.title || '资源' }}</t-button>
         </div>
-        <ResourceTable v-else :rows="rows.slice(size * (page - 1), size * page)" :type="ownedCategory || c.product?.id" />
+        <ResourceTable v-else :view="view" :rows="rows.slice(size * (page - 1), size * page)" :type="ownedCategory || c.product?.id" />
       </Pager>
     </template>
   </article>
@@ -221,7 +224,8 @@ function clearFilters() {
     overflow-wrap:anywhere;
   }
   .inventoryControls :deep(.toolbar > .t-select__wrap) { flex-basis:36%; }
-  .inventoryControls :deep(.toolbar > .t-input__wrap) { flex-basis:0; }
+  .inventoryControls :deep(.toolbar > .t-input__wrap) { flex-basis:calc(64% - 8px); }
+  .inventoryControls .toolbar > .viewSwitch { margin-left:auto; }
   .inventoryControls .toolbar .link { order:1; flex-basis:100%; justify-content:flex-start; }
   .inventoryControls .toolbar :deep(.t-input), .inventoryControls .tabsRow > button { min-height:36px; }
   .inventoryControls .toolbar :deep(.t-button) { width:36px; height:36px; }

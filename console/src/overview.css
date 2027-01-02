@@ -428,11 +428,6 @@
   .top .brand span { display: none; }
 }
 
-
-.productGrid button.locationCount { grid-template-columns: minmax(0,1fr); justify-items: center; }
-.locationCount .productCaption { color: var(--sub); white-space: nowrap; max-width: 100%; }
-.locationCount .productCount .t-icon { font-size: 13px; align-self: center; }
-@media (max-width: 540px) {
-  .locationCount .productCount .t-icon { display: none; }
-  .productGrid button.locationCount { justify-content: flex-end; align-self: stretch; }
-}
+.productGrid span.productMark { display: grid; place-items: center; }
+.productMark .countryFlag { margin: 0; vertical-align: 0; }
+.locationCount .productCaption { white-space: nowrap; }

@@ -72,6 +72,30 @@ const sources=computed(()=>(!props.preview&&props.db.ownedMofang?['rainyun','pri
     platform:profile.connection?'魔方财务':props.preview?'示例接口':key==='rainyun'?'雨云开放平台':data.name,count:local.length,active:local.filter(o=>o.active).length}
 }))
 const source=computed(()=>sources.value.find(s=>s.key===current.value))
+const facts=computed(()=>{
+  const s=source.value,g=gate.value,rows=[]
+  if(dynamic.value){
+    rows.push(['站点地址',s.origin],['商户编号',s.owner],['连接状态',s.verified?'连接正常':s.checked?'检测失败':'待检测',s.checked&&!s.verified?'vendorRisk':''])
+    if(s.checked)rows.push(['最近检测',time(s.checked)])
+    if(s.verified)rows.push(['上游余额',money(s.balance)])
+  }else if(g){
+    rows.push(['上游余额',g.balanceFen==null?'不可用':money(g.balanceFen)],['在途预留',money(g.pendingFen)])
+    if(g.dailyFen)rows.push(['今日已用 / 限额',money(g.dailyUsedFen)+' / '+money(g.dailyFen)])
+    if(g.checked)rows.push(['余额更新',time(g.checked)])
+  }
+  rows.push(['最近同步',props.preview?'体验环境':s.lastSync?time(s.lastSync):'尚未同步'])
+  if(s.history)rows.push(['跳过停售',s.history+' 项'])
+  if(!props.preview)rows.push(['最低进货价比例',payRate(s.upstreamMinRateBps)])
+  return rows
+})
+const vendorNotes=computed(()=>{
+  const g=gate.value,consent=source.value.lossConsent,rows=[]
+  if(reviewBlocked.value)rows.push(['采购须有两名可复核管理员',true])
+  if(g&&props.db.provider.gates.latePaid)rows.push(['释放后对账异常　'+props.db.provider.gates.latePaid,true])
+  if(g?.dailyFen)rows.push(['最近采购　'+[g.offerId,g.action,g.channel,g.uid,g.orderId].filter(Boolean).join(' · ')])
+  if(consent?.active)rows.push(['风险确认　'+consent.adminUid+' · '+time(consent.created)+(currentRisk.value&&currentRisk.value.snapshotHash!==consent.snapshotHash?'（定价已变化）':'')])
+  return rows
+})
 const records=computed(()=>{
   if(props.local)return props.db.offers.slice().sort((a,b)=>Number(b.family==='rcs')-Number(a.family==='rcs'))
   if(dynamic.value)return source.value.items||[]
@@ -275,31 +299,18 @@ async function run(kind,lossConsent){
       <t-button theme="danger" variant="outline" :disabled="gate.stopped||pending" @click="stopAuth.reset();stopping=current">{{gate.stopped?'已停写':'停止写入'}}</t-button>
     </div>
     <div v-if="current!=='ownedMofang'" class="vendorSheet">
-      <div><b>{{source.platform}}</b>　<template v-if="dynamic">
-          <t-tag variant="outline">人工开通</t-tag>
-          <p>{{source.origin}} · {{source.owner}}</p>
-          <p>{{source.checked?time(source.checked):''}} <span>{{source.verified?'连接正常':source.checked?'检测失败':'待检测'}}</span></p>
-          <p v-if="source.verified">上游余额　{{money(source.balance)}}</p>
-        </template><span v-else :class="source.enabled&&!gate?.stopped&&!reviewBlocked?'vendorGood':'vendorIdle'">{{gate?.stopped?'已停写':source.enabled&&!reviewBlocked?'已开放采购':current==='rainyun'?'普通采购关闭':'真实采购关闭'}}</span>
-        <template v-if="gate">
-          <p v-if="reviewBlocked" role="alert" class="vendorRisk">采购须有两名可复核管理员</p>
-          <p>上游余额　{{gate.balanceFen==null?'不可用':money(gate.balanceFen)}} · 在途预留　{{money(gate.pendingFen)}}</p>
-          <p v-if="gate.checked">{{time(gate.checked)}}</p>
-          <p v-if="gate.dailyFen">每日限额　{{money(gate.dailyUsedFen)}} / {{money(gate.dailyFen)}} · {{gate.offerId}} · {{gate.action}} · {{gate.channel}} · {{gate.uid}} {{gate.orderId}}</p>
-          <p v-if="db.provider.gates.latePaid" role="alert" class="vendorRisk">释放后对账异常　{{db.provider.gates.latePaid}}</p>
-        </template>
-        <p>最近同步　{{preview?'体验环境':source.lastSync?time(source.lastSync):'暂无同步时间'}}<template v-if="source.history">　已跳过停售 {{source.history}} 项</template></p>
-        <p v-if="!preview">最低进货价比例 {{payRate(source.upstreamMinRateBps)}}
-          <t-tag v-if="currentRisk?.hasLossRisk" class="vendorRisk" variant="outline">可能亏本 · {{currentRisk.affectedCount}} 款</t-tag>
-          <t-tag v-else-if="currentRisk" class="vendorGood" variant="outline">未检测到亏本风险</t-tag>
-        </p>
-        <p v-if="source.lossConsent?.active"><t-tag class="vendorRisk" variant="outline">已确认风险</t-tag>
-          {{source.lossConsent.adminUid}} · {{time(source.lossConsent.created)}}
-          <span v-if="currentRisk && currentRisk.snapshotHash!==source.lossConsent.snapshotHash">（定价已变化）</span>
-        </p>
+      <div class="vendorTitle"><b>{{source.platform}}</b>
+        <span v-if="dynamic" class="mark">人工开通</span>
+        <span v-else class="mark" :class="{good:source.enabled&&!gate?.stopped&&!reviewBlocked}">{{gate?.stopped?'已停写':source.enabled&&!reviewBlocked?'已开放采购':current==='rainyun'?'普通采购关闭':'真实采购关闭'}}</span>
+        <template v-if="!preview&&currentRisk"><span v-if="currentRisk.hasLossRisk" class="mark bad">可能亏本 · {{currentRisk.affectedCount}} 款</span><span v-else class="mark good">未检测到亏本风险</span></template>
+        <span v-if="source.lossConsent?.active" class="mark bad">已确认风险</span>
+      </div>
+      <dl class="vendorFacts"><div v-for="[label,value,tone] in facts" :key="label"><dt>{{label}}</dt><dd :class="tone">{{value}}</dd></div></dl>
+      <div v-if="vendorNotes.length||source.note" class="vendorNotes">
+        <p v-for="[text,risk] in vendorNotes" :key="text" :class="{vendorRisk:risk}" :role="risk?'alert':null">{{text}}</p>
         <p v-if="source.note">{{source.note}}</p>
       </div>
-      <div class="ops-actions">
+      <div class="vendorButtons">
         <t-button v-if="gate&&canResolve&&!preview&&!gate.stopped" theme="danger" variant="outline" :disabled="pending||!source.configured" @click="stopAuth.reset();stopping=current">停止写入</t-button>
         <template v-if="dynamic&&canResolve">
           <t-button variant="outline" theme="default" :disabled="pending" @click="openSite('rotate')">更换密钥</t-button>
@@ -417,10 +428,19 @@ async function run(kind,lossConsent){
 .vendorGrid svg{font-size:19px}
 .vendorGrid small{margin-left:auto;font-size:12px}
 .vendorGrid span+span,.vendorSheet p{color:var(--sub);margin-top:7px;line-height:1.55;font-size:12px;overflow-wrap:anywhere}
-.vendorSheet{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px}
-.vendorSheet b{font-weight:600}
+.vendorSheet{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;padding-top:16px;border-top:1px solid var(--edge)}
+.vendorTitle{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.vendorTitle b{margin-right:2px;font-size:15px;font-weight:600}
+.vendorFacts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px 20px;margin:0;padding:14px 16px;border-radius:12px;background:var(--soft);font-variant-numeric:tabular-nums}
+.vendorFacts dt{color:var(--sub);font-size:12px}
+.vendorFacts dd{margin:3px 0 0;font-weight:500;overflow-wrap:anywhere}
+.vendorNotes{display:grid;gap:4px}
+.vendorSheet .vendorNotes p{margin:0;font-size:13px}
+.vendorSheet .vendorRisk{color:#d54941}
+:root[theme-mode="dark"] .vendorSheet .vendorRisk{color:#f87171}
+.vendorButtons{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:10px}
 .vendorInfo{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 12px;color:var(--sub);margin:0 0 15px}
 .vendorInfo dd:not([class]){color:var(--ink)}
 .vendorInfo dd{text-align:right;overflow-wrap:anywhere;margin:0}
-@media(max-width:680px){.vendorGrid{grid-template-columns:1fr;gap:8px}.vendorGrid button{padding:10px 12px}.vendorSheet .ops-actions{width:100%;justify-content:space-between}}
+@media(max-width:680px){.vendorGrid{grid-template-columns:1fr;gap:8px}.vendorGrid button{padding:10px 12px}.vendorFacts{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding:12px 14px}.vendorButtons{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.vendorButtons>.t-button{width:100%;height:38px;margin:0}.vendorButtons>:last-child:nth-child(odd){grid-column:1/-1}}
 </style>

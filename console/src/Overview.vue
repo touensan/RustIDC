@@ -1,5 +1,6 @@
 <script setup>
 import ProductMark from './ProductMark.vue'
+import RegionFlag from './RegionFlag.vue'
 import { computed, ref } from 'vue'
 import { useCloud } from './cloud'
 import { icons, titles, time, money, days, live } from './model'
@@ -73,8 +74,9 @@ const shortcuts = [
         </button>
         <button v-for="[name,count] in locations" :key="name" class="locationCount"
           @click="c.go('rcs/region/' + encodeURIComponent(name))">
+          <span class="productMark"><RegionFlag :region="name" /></span>
           <span class="productCaption">{{ name }}</span>
-          <span class="productCount"><b>{{ count }}</b>台 <Glyph n="ChevronRight" /></span>
+          <span class="productCount"><b>{{ count }}</b>台</span>
         </button>
       </div>
       <div v-else class="empty"><Glyph n="Layers" />暂无云产品，创建资源后可在这里管理</div>

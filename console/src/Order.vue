@@ -163,7 +163,7 @@ async function submitRefund(){
           <div v-if="pending && order.payAllowed"><dt>可用余额</dt><dd>¥{{ money(c.db.balance) }} <button class="link" @click="c.open('账户充值')">充值</button></dd></div>
           <div v-if="pending && order.payAllowed && shortage <= 0"><dt>冻结后可用</dt><dd>¥{{ money(-shortage) }}</dd></div>
         </dl>
-        <button v-if="c.db.desk?.plugins.support.enabled" class="link" @click="c.go('tickets/new/'+order.id)"><Glyph n="Service"/>对此订单提交工单</button>
+        <button v-if="c.db.desk?.plugins.support.enabled" class="link orderTicket" @click="c.go('tickets/new/'+order.id)"><Glyph n="Service"/>对此订单提交工单</button>
         <div class="finalPrice">{{ paid ? '实付金额' : pending ? '应付金额' : '订单金额' }}<strong>¥{{ money(order.amount) }}</strong></div>
         <template v-if="order.manual && !order.balanceOnly && !c.db.visitor && pending">
           <Cashier :order="order"/>
@@ -222,4 +222,5 @@ async function submitRefund(){
 .refundRequest .refundButtons{display:flex;justify-content:flex-end}
 .refundInfo .red,.refundRequest .red{color:#d54941}
 :root[theme-mode="dark"] .refundInfo .red,:root[theme-mode="dark"] .refundRequest .red{color:#f87171}
+.orderTicket{margin-top:12px}
 </style>

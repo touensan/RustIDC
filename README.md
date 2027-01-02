@@ -21,7 +21,7 @@
 
 [![演示站登录页，账号已填好](docs/screenshots/v030-demo-login.png)](https://touensan.github.io/RustIDC/console/#/login)
 
-> 演示站没有后端，客户、订单和服务器都是虚构数据。下单、改价、审核等操作只保存在当前浏览器标签页，点底部的「重置」恢复原样。不会产生扣款，也不会发送邮件。
+> 演示站没有后端，客户、订单和服务器都是虚构数据。下单、改价、审核等操作只保存在当前浏览器标签页，点顶部的「重置」恢复原样。不会产生扣款，也不会发送邮件。
 
 ## v0.3.0 更新
 
@@ -171,6 +171,13 @@
 | --- | --- | --- |
 | [![桌面官网](docs/screenshots/home-desktop.png)](docs/screenshots/home-desktop.png) | [![桌面控制台](docs/screenshots/console-desktop.png)](docs/screenshots/console-desktop.png) | [![桌面后台](docs/screenshots/admin-desktop.png)](docs/screenshots/admin-desktop.png) |
 | [![手机官网](docs/screenshots/home-mobile.png)](docs/screenshots/home-mobile.png) | [![手机控制台](docs/screenshots/console-mobile.png)](docs/screenshots/console-mobile.png) | [![手机后台](docs/screenshots/admin-mobile.png)](docs/screenshots/admin-mobile.png) |
+
+后台和控制台的列表都可以在**卡片**和**列表**之间切换，浏览器会记住你的选择。没选过时，手机显示卡片，电脑上多数页面显示列表。这项改动已在源码和[在线演示](https://touensan.github.io/RustIDC/)里，v0.3.0 安装包还不包含，会随下个版本发布。
+
+| 卡片 | 列表 |
+| --- | --- |
+| [![后台订单，卡片排列](docs/screenshots/orders-card.png)](docs/screenshots/orders-card.png) | [![后台订单，列表排列](docs/screenshots/orders-list.png)](docs/screenshots/orders-list.png) |
+| [![手机上的卡片](docs/screenshots/orders-mobile-card.png)](docs/screenshots/orders-mobile-card.png) | [![手机上的列表，可左右滑动](docs/screenshots/orders-mobile-list.png)](docs/screenshots/orders-mobile-list.png) |
 
 ## 功能与边界
 

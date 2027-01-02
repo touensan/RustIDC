@@ -37,6 +37,7 @@ import PaymentExceptions from './PaymentExceptions.vue'
 import ManualPayment from './ManualPayment.vue'
 import Trace from './Trace.vue'
 import { money, time, pending } from './model'
+import { pageUpdated } from '../pageRefresh'
 import './admin.css'
 
 const props = defineProps({user:Object})
@@ -130,6 +131,7 @@ watch(dark, value => {
 const db = shallowRef(null)
 const reading = ref(false), writing = ref(false), updated = ref(0)
 const busy = computed(() => reading.value || writing.value)
+provide(pageUpdated, updated)
 const error = ref(''), notice = ref('')
 const editor = shallowRef(null), editError = ref(''), traceId = ref(''), focus = ref('')
 const activity=ref(0), settingTab=ref(0)
@@ -419,13 +421,13 @@ onUnmounted(() => {
           </template>
           <TrafficReview v-if="can('instances.manage') && page==='jobs' && db.traffic?.length" :rows="db.traffic" @refresh="refresh()"/>
           <article class="panel" v-if="allowed('jobs') && ['overview','jobs'].includes(page) && (page === 'jobs' || db.stats.pendingPaid || db.discrepancies?.length || db.jobs.some(j => j.overdue))">
-            <div class="ops-bar">
-              <h2>采购对账</h2>
-              <span :class="db.stats.pendingPaid ? 'ops-warn' : 'quiet'">已付待交付　{{ money(db.stats.pendingPaid) }}</span>
-              <span>冻结超时　{{ db.todos.frozenOverdue ?? db.jobs.filter(j => j.overdue).length }} 笔</span>
-              <span :class="db.discrepancies?.length ? 'ops-warn' : 'quiet'">本地账目差异　{{ db.discrepancies?.length ?? '—' }} 笔</span>
+            <div class="sectionHead"><h2>采购对账</h2></div>
+            <div class="ops-metrics purchaseCheck">
+              <div><span>已付待交付</span><strong :class="{'ops-warn':db.stats.pendingPaid}">{{ money(db.stats.pendingPaid) }}</strong></div>
+              <div><span>冻结超时</span><strong>{{ db.todos.frozenOverdue ?? db.jobs.filter(j => j.overdue).length }} 笔</strong></div>
+              <div><span>账目差异</span><strong :class="{'ops-warn':db.discrepancies?.length}">{{ db.discrepancies?.length ?? '—' }} 笔</strong></div>
             </div>
-            <p class="quiet">已付待交付成本单列，交付后计入采购成本。冻结超过 15 分钟请核对上游回执。</p>
+            <p class="quiet purchaseHint">已付待交付成本单列，交付后计入采购成本。冻结超过 15 分钟请核对上游回执。</p>
             <button v-for="id in db.discrepancies" :key="id" class="ops-line" @click="inspect(id)">
               <span class="ops-warn">核对订单、账单与流水</span><span>{{ id }}</span><Glyph n="ChevronRight" />
             </button>
@@ -502,7 +504,7 @@ onUnmounted(() => {
             <Records v-if="page!=='instances'||can('instances.read')" :can-credit="can('finance.credit')" :key="route" :section="page" :updated="updated" :initial-state="initialState" :initial="keyword"
               :users="users" :imported="imported" :busy="busy">
               <template #tools>
-                <span v-if="page === 'credits'" class="quiet">人工充值与赠送分别记账</span>
+                <span v-if="page === 'credits'" class="quiet toolNote">人工充值与赠送分别记账</span>
               </template>
               <template v-if="page !== 'audit'" #action="{ row }">
                 <button v-if="page === 'credits' && can('finance.credit') && row.amount > 0 && !row.originalId" class="link" :disabled="busy" @click="edit('reverse', row)">冲正</button>
@@ -581,7 +583,11 @@ onUnmounted(() => {
 .todoGrid strong.todoAlert{color:var(--warning)}
 .todoGrid button>:last-child{grid-column:2;grid-row:1/3;color:var(--good)}
 .ops-metrics,.ops-line{overflow-wrap:anywhere}
-@media(max-width:900px){.todoGrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.ops-metrics.purchaseCheck{grid-template-columns:repeat(3,minmax(0,1fr))}
+.purchaseCheck>div:nth-child(n+2){border-left:1px solid var(--edge);padding-left:12px}
+.purchaseCheck strong{font-size:17px}
+.panel>.purchaseHint{margin-top:12px;font-size:13px}
+@media(max-width:900px){.todoGrid{grid-template-columns:repeat(2,minmax(0,1fr))}.todoGrid button:last-child:nth-child(odd){grid-column:1/-1}}
 @media(max-width:640px){
   .ops .top .homeLink span,.ops .top .brand span{display:none}
   .ops .top .operator{display:grid;gap:1px;padding:0;min-width:0;height:auto}

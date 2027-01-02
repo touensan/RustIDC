@@ -5,6 +5,7 @@ import {money,time,date,day} from './model'
 import SectionTabs from './SectionTabs.vue'
 import ChoiceMenu from './ChoiceMenu.vue'
 import Pager from './Pager.vue'
+import {useView} from './viewMode'
 import RegionFlag from './RegionFlag.vue'
 import SpecArt from './SpecArt.vue'
 import ExchangeDesk from './admin/ExchangeDesk.vue'
@@ -19,7 +20,7 @@ const actions={created:'发布',approve:'审核通过',reject:'驳回',reprice:'
 const options=(map)=>Object.entries(map).map(([id,label])=>({id,label}))
 const sorts=options({new:'最新上架',price_asc:'价格从低到高',price_desc:'价格从高到低',daily_asc:'日均性价比最高',expiry_desc:'剩余租期最长'})
 const defaults={q:'',region:'',min:'',max:'',renewableOnly:false,sort:'new'}
-const filters=ref({...defaults}),cards=ref(false),page=ref(1),size=ref(10)
+const filters=ref({...defaults}),view=useView(),page=ref(1),size=ref(10)
 const filterOpen=ref(false)
 const filterCount=computed(()=>['region','min','max','renewableOnly'].filter(k=>filters.value[k]!==defaults[k]).length)
 function resetFilters(){
@@ -179,7 +180,7 @@ onUnmounted(()=>{seq++;detailSeq++;clearTimeout(timer);clearInterval(tick)})
     筛选<span v-if="filterCount"> · {{filterCount}}</span>
    </button>
    <ChoiceMenu v-model="filters.sort" label="排序" :choices="sorts" v-slot="{item}"><span>{{item.label}}</span></ChoiceMenu>
-   <div class="ex-switch ex-view"><button :aria-pressed="!cards" @click="cards=false">紧凑列表</button><button :aria-pressed="cards" @click="cards=true">卡片视图</button></div>
+   <ViewSwitch class="ex-view" v-model="view"/>
   </div>
   <Transition name="fold">
    <div v-show="filterOpen" id="marketFilters" class="foldPanel" :inert="!filterOpen"><div>
@@ -216,7 +217,7 @@ onUnmounted(()=>{seq++;detailSeq++;clearTimeout(timer);clearInterval(tick)})
   <button :aria-pressed="!!incoming" @click="incoming=1">发出的 Push</button>
  </div>
  <Pager v-model:page="page" v-model:size="size" :sizes="[10,20,50]" :total="total" :disabled="loading" compact @turn="refresh">
-  <div class="shelf ex-shelf" :class="{'ex-cards':!tab&&cards}">
+  <div class="shelf ex-shelf" :class="{'ex-cards':!tab&&view==='card'}">
    <section v-for="x in rows" :key="x.id" class="ex-row">
     <div>
      <div class="ex-title"><b><RegionFlag :region="x.region" :zone="x.specs.zone"/>{{x.region}} {{x.name}}</b>

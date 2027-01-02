@@ -1,0 +1,91 @@
+/* 列表和卡片共用一套表格标记。
+   外层 .tableWrap 的 data-view 决定排法；单元格 class：
+   cellTitle 标题，cellState 状态，cellPick 勾选框，cellActs 操作。其余单元格用 data-label 当字段名。 */
+.rows { white-space:normal; font-variant-numeric:tabular-nums; }
+.rows th { white-space:nowrap; }
+.rows td { min-width:76px; max-width:340px; overflow-wrap:anywhere; }
+.rows tr:last-child td { border-bottom:0; }
+.rows .cellTitle { min-width:150px; font-weight:500; }
+.rows .cellPick { width:44px; min-width:44px; }
+.rows .cellTitle :is(.link,button) { text-align:left; }
+.rows .cellActs { white-space:nowrap; }
+.rows .cellActs > * { vertical-align:middle; }
+.rows .cellActs > * + * { margin-left:14px; }
+.rows small { display:block; margin-top:3px; font-size:12px; font-weight:400; color:var(--mute); }
+.rows .danger { color:var(--td-error-color); }
+
+.mark {
+  display:inline-flex; align-items:center; padding:1px 9px; border-radius:20px;
+  font-size:12px; font-weight:400; line-height:20px; white-space:nowrap;
+  color:var(--sub); background:color-mix(in srgb,currentColor 9%,var(--surface));
+}
+.mark.good { color:var(--mint-solid); }
+.mark.bad { color:var(--td-error-color); }
+:root[theme-mode="dark"] .mark.good { color:var(--mint-link); }
+:root[theme-mode="dark"] :is(.mark.bad,.rows .danger) { color:#f87171; }
+
+[data-view=card].tableWrap { overflow:visible; border:0; border-radius:0; max-height:none; }
+[data-view=card] > .rows { display:block; margin:0; }
+[data-view=card] > .rows thead { display:none; }
+[data-view=card] > .rows tbody { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr)); gap:12px; }
+[data-view=card] > .rows tr {
+  position:relative; display:flex; flex-direction:column; min-width:0; padding:16px;
+  border:1px solid var(--stroke); border-radius:14px; background:var(--surface);
+}
+[data-view=card] > .rows tr:hover { border-color:color-mix(in srgb,var(--accent) 35%,var(--stroke)); }
+[data-view=card] > .rows tr:has(> .cellPick input:checked) { border-color:var(--accent); }
+[data-view=card] > .rows td {
+  display:grid; grid-template-columns:auto minmax(0,1fr); gap:0 18px; width:auto; min-width:0; max-width:none; height:auto;
+  padding:4px 0; border:0; background:none; text-align:right; font-size:13px; line-height:20px; overflow:visible;
+}
+[data-view=card] > .rows td::before { content:attr(data-label); max-width:9em; color:var(--mute); font-weight:400; text-align:left; }
+[data-view=card] > .rows td > * { grid-column:2; justify-self:end; max-width:100%; min-width:0; }
+[data-view=card] > .rows td > small { margin-top:1px; }
+[data-view=card] > .rows :is(.cellTitle,.cellState,.cellPick,.cellActs) > * { justify-self:auto; }
+[data-view=card] > .rows .cellTitle {
+  order:-1; display:block; padding:0 84px 10px 0; text-align:left; font-size:15px; font-weight:600; line-height:22px;
+}
+[data-view=card] > .rows .cellTitle :is(.link,button) { justify-content:flex-start; max-width:100%; text-align:left; font-size:inherit; font-weight:inherit; }
+[data-view=card] > .rows .cellPick ~ .cellTitle { padding-left:28px; }
+[data-view=card] > .rows :is(.cellTitle,.cellState,.cellPick,.cellActs)::before { content:none; }
+[data-view=card] > .rows .cellState { position:absolute; top:16px; right:16px; display:block; padding:0; }
+[data-view=card] > .rows .cellPick { position:absolute; top:17px; left:16px; z-index:1; display:block; padding:0; }
+[data-view=card] > .rows .cellPick .t-checkbox { padding:0; min-height:0; }
+[data-view=card] > .rows .cellActs {
+  order:1; position:relative; display:flex; flex-wrap:wrap; gap:8px; margin-top:auto; padding:25px 0 0; white-space:normal;
+}
+[data-view=card] > .rows .cellActs::after { content:''; position:absolute; top:12px; left:0; right:0; border-top:1px solid var(--edge); }
+[data-view=card] > .rows .cellActs:not(:has(> *)) { display:none; }
+[data-view=card] > .rows .cellActs > * { flex:1 1 auto; margin:0; }
+[data-view=card] > .rows .cellActs > :is(.link,button:not(.t-button)),
+[data-view=card] > .rows .cellActs .ops-actions > .link {
+  display:inline-flex; align-items:center; justify-content:center; gap:5px; height:34px; min-height:34px; padding:0 12px;
+  border:1px solid var(--stroke); border-radius:8px; font-size:13px; font-weight:400; text-align:center; text-decoration:none; white-space:nowrap;
+}
+[data-view=card] > .rows .cellActs > .link:not(.danger),
+[data-view=card] > .rows .cellActs .ops-actions > .link:not(.danger) { color:var(--ink); }
+[data-view=card] > .rows .cellActs .ops-actions { display:flex; flex-wrap:wrap; gap:8px; margin:0; }
+[data-view=card] > .rows .cellActs .ops-actions > * { flex:1 1 auto; margin:0; }
+[data-view=card] > .rows .cellActs > :has(form) { flex-basis:100%; }
+[data-view=card] > .rows .cellActs > :is(.link,button:not(.t-button)):enabled:hover { border-color:currentColor; }
+[data-view=card] > .rows .cellActs > .t-button { height:34px; }
+.emptyValue { color:var(--mute); }
+
+@media (max-width:760px) {
+  /* 手机上选了列表：横向滑动看全部字段，标题列固定在左边 */
+  [data-view=list] > .rows { width:max-content; min-width:100%; }
+  [data-view=list] > .rows td { max-width:240px; }
+  [data-view=list] > .rows td.cellActs { max-width:none; }
+  [data-view=list] > .rows :is(td.cellTitle,th:first-child:not(.cellPick),th.cellPick + th) {
+    position:sticky; left:0; z-index:1; width:146px; min-width:146px; max-width:166px; background:var(--surface); box-shadow:9px 0 10px -10px #0000004d;
+  }
+  [data-view=list] > .rows :is(th:first-child:not(.cellPick),th.cellPick + th) { background:var(--soft); }
+  /* 带头像的标题列放宽，邮箱不从中间断开 */
+  [data-view=list] > .rows td.cellTitle:has(.who) { max-width:212px; }
+  [data-view=list] > .rows td.cellTitle .who small { white-space:nowrap; }
+  [data-view=card] > .rows tr { padding:14px; }
+  [data-view=card] > .rows .cellState { top:14px; right:14px; }
+  [data-view=card] > .rows .cellPick { top:15px; left:14px; }
+  [data-view=card] > .rows .cellActs > :is(.link,button:not(.t-button),.t-button),
+  [data-view=card] > .rows .cellActs .ops-actions > .link { height:38px; padding-inline:9px; }
+}

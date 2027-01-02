@@ -1,12 +1,15 @@
 <script setup>
 import {computed,onMounted,ref,watch} from 'vue'
+import {onPageRefresh} from '../pageRefresh'
 import {api,uuid} from '../api'
 import {money,time} from './model'
 import {OperatorFields,useVerification} from './StaffDesk.vue'
 import SectionTabs from '../SectionTabs.vue'
 import Pager from '../Pager.vue'
+import {useView} from '../viewMode'
 
 const base='/admin/payments'
+const view=useView()
 const bar=ref(),number=ref(''),comparison=ref(null),queryError=ref(''),querying=ref(false)
 async function query(id){
   if(querying.value||!id.trim())return
@@ -45,6 +48,7 @@ function filter(){
 }
 watch(tab,filter)
 onMounted(refresh)
+onPageRefresh(refresh)
 
 const verification=useVerification()
 const selected=ref(null),action=ref(''),note=ref(''),busy=ref(false)
@@ -116,31 +120,33 @@ async function resolve(){
     </section>
   </article>
   <article class="panel payDesk">
-    <div class="line"><h2>支付回调异常队列</h2><span v-if="result.openCount!=null" class="badge">待处理 {{result.openCount}}</span></div>
+    <div class="line"><h2>回调异常队列 <span v-if="result.openCount!=null" class="badge">待处理 {{result.openCount}}</span></h2><ViewSwitch v-model="view"/></div>
     <SectionTabs v-model="tab" :items="['待处理异常','全部异常记录']"/>
     <form class="filters" @submit.prevent="filter">
       <t-input v-model="search" :maxlength="300" placeholder="搜索单号、渠道或失败原因" aria-label="搜索异常" clearable/>
-      <t-button type="submit" theme="default" :loading="loading">搜索</t-button>
+      <t-button type="submit" theme="default" variant="outline" :loading="loading">搜索</t-button>
     </form>
     <p v-if="notice" role="status" class="good">{{notice}}</p>
     <p v-if="error" role="alert">{{error}}</p>
     <Pager v-model:page="page" v-model:size="size" :total="result.total||0" :disabled="loading" @turn="refresh">
-      <div v-for="row in result.items" :key="row.id" class="entry">
-        <div><span class="badge" :class="row.status==='open'?'red':'good'">{{row.status==='open'?'待处理':'已处理'}}</span>
-          <p>异常 {{row.id}}</p>{{time(row.created)}}
-        </div>
-        <div><b>{{row.channel||'未知渠道'}} · {{money(row.amountFen)}}</b>
-          <p>商户单号 {{row.outTradeNo||'—'}}</p>流水号 {{row.tradeNo||'—'}}<p>订单 {{row.orderId||'—'}}</p>
-        </div>
-        <div><b class="red">{{row.reason||'未知原因'}}</b><p v-if="row.resolutionNote">处理说明 {{row.resolutionNote}}</p></div>
-        <div class="buttons">
-          <t-button theme="default" size="small" :disabled="!row.outTradeNo||querying||loading" @click="query(row.outTradeNo)">查单核验</t-button>
-          <template v-if="row.status==='open'">
-            <t-button size="small" :disabled="!row.outTradeNo||loading||querying" @click="open(row,'compensate')">补单入账</t-button>
-            <t-button size="small" theme="default" :disabled="loading||querying" @click="open(row,'dismiss')">核实关闭</t-button>
-          </template>
-        </div>
-      </div>
+      <div v-if="result.items?.length" class="tableWrap" :data-view="view"><table class="rows">
+        <thead><tr><th>异常 / 时间</th><th>渠道 / 金额</th><th>商户单号</th><th>订单</th><th>原因</th><th>状态</th><th>操作</th></tr></thead>
+        <tbody><tr v-for="row in result.items" :key="row.id">
+          <td class="cellTitle">{{row.id}}<small>{{time(row.created)}}</small></td>
+          <td data-label="渠道 / 金额"><div>{{row.channel||'未知渠道'}}<small>{{money(row.amountFen)}}</small></div></td>
+          <td data-label="商户单号"><div>{{row.outTradeNo||'—'}}<small v-if="row.tradeNo">流水号 {{row.tradeNo}}</small></div></td>
+          <td data-label="订单">{{row.orderId||'—'}}</td>
+          <td data-label="原因"><div><span :class="{red:row.status==='open'}">{{row.reason||'未知原因'}}</span><small v-if="row.resolutionNote">处理说明 {{row.resolutionNote}}</small></div></td>
+          <td class="cellState"><span class="mark" :class="row.status==='open'?'bad':'good'">{{row.status==='open'?'待处理':'已处理'}}</span></td>
+          <td class="cellActs">
+            <button class="link" :disabled="!row.outTradeNo||querying||loading" @click="query(row.outTradeNo)">查单核验</button>
+            <template v-if="row.status==='open'">
+              <button class="link" :disabled="!row.outTradeNo||loading||querying" @click="open(row,'compensate')">补单入账</button>
+              <button class="link" :disabled="loading||querying" @click="open(row,'dismiss')">核实关闭</button>
+            </template>
+          </td>
+        </tr></tbody>
+      </table></div>
       <p v-if="!error&&!result.items?.length" class="empty">{{loading?'正在读取…':'暂无符合条件的异常'}}</p>
     </Pager>
   </article>
@@ -162,20 +168,19 @@ async function resolve(){
 .line{justify-content:space-between;margin-bottom:12px}
 .filters{margin:14px 0}
 .filters>:first-child{min-width:0;flex:1 1 155px}
-.compare,.entry,.resolve{display:grid;gap:14px;line-height:1.65}
+.compare,.resolve{display:grid;gap:14px;line-height:1.65}
 .compare{grid-template-columns:repeat(2,minmax(0,1fr))}
 .compare>div,.badge{background:var(--soft);border-radius:10px;padding:14px;color:var(--sub)}
+.line .badge{margin-left:6px;font-weight:400;vertical-align:2px}
 .badge{display:inline-block;border-radius:20px;padding:2px 10px;font-size:12px}
-.entry{grid-template-columns:1fr 1.4fr 1fr 88px;padding:16px 0;border-top:1px solid var(--stroke);color:var(--sub);font-size:13px}
-.entry>*,.resolve>*{min-width:0}
+.resolve>*{min-width:0}
 .buttons{justify-content:flex-end;align-content:start}
 .empty{padding:30px 0;color:var(--sub);text-align:center}
 .payDesk b,.resolve{color:var(--ink)}
 .payDesk .red,.payDesk [role=alert]{color:var(--danger)}
 .payDesk .good{color:var(--ok)}
 .resolve{grid-template-columns:minmax(0,1fr);max-height:70dvh;overflow:auto;padding:2px}
-@media(max-width:900px){.entry{grid-template-columns:repeat(2,minmax(0,1fr))}.entry>:nth-child(n+3){grid-column:1/-1}}
-@media(max-width:560px){.compare,.entry{grid-template-columns:minmax(0,1fr);gap:10px}.buttons{gap:6px}}
+@media(max-width:560px){.compare{grid-template-columns:minmax(0,1fr);gap:10px}.buttons{gap:6px}}
 .payDesk{--td-brand-color:var(--mint-solid,#007c70);--td-brand-color-hover:var(--mint-solid,#007c70);--action-text:white}
 :root[theme-mode="dark"] .payDesk{--td-brand-color:var(--mint,#39C5BB);--td-brand-color-hover:var(--mint,#39C5BB);--action-text:var(--surface)}
 </style>

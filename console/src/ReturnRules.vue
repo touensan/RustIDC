@@ -30,8 +30,9 @@ const lines=computed(()=>(props.policy.text||'').split('\n').filter(Boolean))
 .returnRules dt{flex:none;width:5em;color:var(--sub);font-weight:400}
 .returnRules dd{margin:0;min-width:0;display:flex;flex-wrap:wrap;align-items:baseline;gap:0 8px;color:var(--ink);overflow-wrap:anywhere}
 .returnRules b{font-weight:600;font-variant-numeric:tabular-nums}
-.returnRules small{font-size:12px;color:var(--sub)}
+.returnRules small{display:inline;margin:0;font-size:12px;color:var(--sub)}
 .returnLines{margin:8px 0 0;padding-left:17px;display:grid;gap:4px;font-size:12px;line-height:1.65;color:var(--sub)}
+.returnMore{margin-top:4px}
 .returnMore summary{display:inline-flex;align-items:center;gap:4px;min-height:28px;cursor:pointer;color:var(--choice-accent);list-style:none}
 .returnMore summary::-webkit-details-marker{display:none}
 .returnMore[open] summary svg{transform:rotate(180deg)}

@@ -79,7 +79,7 @@ onUnmounted(() => {
           <div><dt>发件邮箱</dt><dd>{{ info.sender || '—' }}</dd></div>
           <div><dt>固定测试邮箱</dt><dd>{{ info.recipient || '—' }}</dd></div>
           <div><dt>上次测试</dt><dd>{{ time(info.lastAt) }}</dd></div>
-          <div><dt>测试结果</dt><dd>{{ info.status }}</dd></div>
+          <div><dt>测试结果</dt><dd>{{ info.status || '—' }}</dd></div>
         </dl>
         <form v-if="info.enabled" @submit.prevent="send">
           <p class="quiet">测试邮件仅发送至固定测试邮箱，每分钟限发一封。</p>

@@ -1,7 +1,9 @@
 <script setup>
 import {OperatorFields,useVerification} from './StaffDesk.vue'
 const verification=useVerification()
-import {onMounted,ref} from 'vue'
+import {computed,onMounted,ref} from 'vue'
+import {useView} from '../viewMode'
+import {onPageRefresh} from '../pageRefresh'
 import {api} from '../api'
 import {money,time} from './model'
 import TransferPlugin from './TransferPlugin.vue'
@@ -14,6 +16,8 @@ function saved(result){
 const props=defineProps({online:Boolean,reviewAllowed:Boolean,settingsAllowed:Boolean})
 const reviewVisible=ref(false)
 const cfg=ref(null),rows=ref([]),active=ref(''),image=ref(''),receipt=ref(''),busy=ref(false),message=ref('')
+const mode=useView(),current=computed(()=>rows.value.find(r=>r.id===active.value))
+const ways=[['alipay','支付宝','在线付款，自动到账'],['wechat','微信支付','在线付款，自动到账'],['offline','人工转账','上传凭证，人工核款']]
 async function run(action){
   if(busy.value)return
   busy.value=true
@@ -38,6 +42,7 @@ onMounted(()=>run(async()=>{
   ])
   message.value=results.filter(r=>r.status==='rejected'&&r.reason.status!==403).map(r=>r.reason.message).join(' ')
 }))
+onPageRefresh(()=>{if(reviewVisible.value)run(refresh)})
 function save(){
   run(async()=>{cfg.value=await api('/admin/recharge-channels',cfg.value,'PATCH');message.value='已保存'})
 }
@@ -75,30 +80,44 @@ async function submitReview(){
 <template>
   <section class="channels">
     <TransferPlugin v-if="editing" @saved="saved" @close="editing=false"/>
-    <h2>充值中心</h2>
-    <fieldset v-if="cfg" :disabled="busy">
-      <label><input v-model="cfg.alipay" type="checkbox" :disabled="!online"/>支付宝</label>
-      <label><input v-model="cfg.wechat" type="checkbox" :disabled="!online"/>微信支付</label>
-      <label><input v-model="cfg.offline" type="checkbox"/>人工转账</label>
-      <button type="button" class="link" @click="editing=true">人工转账插件设置</button>
-      <t-button @click="save">保存付款方式</t-button>
-    </fieldset>
-    <p v-if="cfg" class="quiet">在线充值共用易支付，请先核对商户已开通对应通道。人工转账可上传收款码并自定义 HTML，按实际到账流水核款。</p>
-    <h3 v-if="reviewVisible">待核款 {{rows.length}} <button class="link" @click="run(refresh)">刷新</button></h3>
-    <p v-if="message" role="status">{{message}}</p>
-    <article v-for="row in rows" :key="row.id">
-      <b>ID {{row.accountNo}} · ¥{{money(row.amount)}}</b> {{time(row.submitted)}} · {{row.id}}
-      <button class="link" @click="view(row.id)">查看凭证</button>
-      <template v-if="active===row.id">
+    <p v-if="message" role="status" class="ops-box">{{message}}</p>
+    <template v-if="cfg">
+      <div class="head"><div><h2>付款方式</h2><p class="quiet">支付宝和微信共用易支付，请先确认商户已开通对应通道。</p></div>
+        <t-button :loading="busy" @click="save">保存付款方式</t-button></div>
+      <div class="ways">
+        <div v-for="[key,label,hint] in ways" :key="key">
+          <div><b>{{label}}</b><small>{{key==='offline'||online?hint:'未配置易支付'}}</small></div>
+          <button v-if="key==='offline'" type="button" class="link" @click="editing=true">设置</button>
+          <t-switch v-model="cfg[key]" :aria-label="label" :disabled="busy||key!=='offline'&&!online"/>
+        </div>
+      </div>
+    </template>
+    <template v-if="reviewVisible">
+      <div class="head"><h2>待核款 <small>共 {{rows.length}} 笔</small></h2><ViewSwitch v-if="rows.length" v-model="mode"/></div>
+      <p v-if="!rows.length" class="none">没有等待核款的充值</p>
+      <div v-else class="tableWrap" :data-view="mode"><table class="rows">
+        <thead><tr><th>客户</th><th>金额</th><th>提交时间</th><th>充值单号</th><th>操作</th></tr></thead>
+        <tbody><tr v-for="row in rows" :key="row.id">
+          <td class="cellTitle">客户 {{row.accountNo}}</td>
+          <td data-label="金额"><b>{{money(row.amount)}}</b></td>
+          <td data-label="提交时间">{{time(row.submitted)}}</td>
+          <td data-label="充值单号">{{row.id}}</td>
+          <td class="cellActs"><button class="link" :disabled="busy" @click="view(row.id)">查看凭证并核款</button></td>
+        </tr></tbody>
+      </table></div>
+    </template>
+    <t-dialog v-if="current&&!review" visible header="核对付款凭证" width="min(520px,94vw)" placement="center" :footer="false" :close-on-overlay-click="false" @close="active=''">
+      <div class="reviewForm">
+        <b>客户 {{current.accountNo}} · {{money(current.amount)}}</b>
         <img :src="'data:image/jpeg;base64,'+image" alt="付款截图"/>
-        <input v-model.trim="receipt" type="text" placeholder="实际收款流水号" maxlength="64"/>
-        <t-button :disabled="busy||receipt.length<6" @click="decide(row,true)">确认到账</t-button>
-        <t-button theme="default" :disabled="busy" @click="decide(row,false)">驳回</t-button>
-      </template>
-    </article>
+        <label>实际收款流水号<input v-model.trim="receipt" type="text" placeholder="至少 6 位" maxlength="64"/></label>
+        <div><t-button theme="default" variant="outline" :disabled="busy" @click="decide(current,false)">驳回</t-button>
+          <t-button :disabled="busy||receipt.length<6" @click="decide(current,true)">确认到账</t-button></div>
+      </div>
+    </t-dialog>
     <t-dialog v-if="review" visible :header="review.approve?'确认充值入账':'驳回充值'" width="min(440px,94vw)" placement="center" :footer="false" :close-on-overlay-click="false" @close="!busy&&cancel()">
       <form class="reviewForm" @submit.prevent="submitReview">
-        <b>ID {{review.row.accountNo}} · ¥{{money(review.row.amount)}}</b>
+        <b>客户 {{review.row.accountNo}} · {{money(review.row.amount)}}</b>
         <span v-if="review.approve">请核实实际到账，收款流水号为 {{review.receipt}}</span>
         <span v-else>驳回后本次申请不会入账。</span>
         <OperatorFields :verification="verification"/>
@@ -109,11 +128,22 @@ async function submitReview(){
   </section>
 </template>
 <style scoped>
-.channels{display:grid;min-width:0;gap:12px;padding:18px 0;border-top:1px solid var(--edge)}
-fieldset,article,label{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0;border:0;padding:0;overflow-wrap:anywhere}
-article{border-top:1px solid var(--edge);padding:12px 0}
-input[type=text]{min-width:0;max-width:100%;border:1px solid var(--stroke);border-radius:8px;padding:8px;color:inherit;background:var(--surface)}
-img{display:block;width:min(100%,520px)}
+.channels{display:grid;grid-template-columns:minmax(0,1fr);min-width:0;gap:14px;overflow-wrap:anywhere}
+.channels :is(h2,p){margin:0}
+.channels h2{font-size:16px}
+.channels h2 small{margin-left:4px;font-size:12px;font-weight:400;color:var(--mute)}
+.head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px 16px}
+.head>div:first-child{flex:1 1 220px;min-width:0}
+.head p{margin-top:4px;font-size:13px}
+.ways{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:12px;margin-bottom:10px}
+.ways>div{display:flex;align-items:center;gap:12px;min-width:0;padding:14px 16px;border:1px solid var(--stroke);border-radius:14px}
+.ways>div>div:first-child{flex:1;min-width:0}
+.ways b{font-weight:600}
+.ways small{display:block;margin-top:2px;font-size:12px;color:var(--sub)}
+.none{padding:28px 16px;border-radius:10px;text-align:center;color:var(--sub);background:var(--soft)}
+label{display:grid;gap:6px;min-width:0}
+input[type=text]{box-sizing:border-box;width:100%;min-width:0;border:1px solid var(--stroke);border-radius:8px;padding:9px 11px;color:inherit;background:var(--surface);font-size:16px}
+img{display:block;width:100%;max-height:46dvh;object-fit:contain;border-radius:10px;background:var(--soft)}
 .reviewForm{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;max-height:68dvh;overflow:auto;overflow-wrap:anywhere;padding:3px}
 .reviewForm>div:last-child{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:10px}
 </style>

@@ -1,5 +1,6 @@
 <script setup>
 import { onMounted, onUnmounted, ref } from 'vue'
+import { onPageRefresh } from './pageRefresh'
 import { api } from './api'
 import { time } from './model'
 const props=defineProps({admin:Boolean})
@@ -20,6 +21,7 @@ async function refresh(){
   } catch(e){error.value=e.message}
 }
 onMounted(refresh)
+onPageRefresh(refresh)
 onUnmounted(()=>{disposed=true;clearTimeout(timer)})
 function ask(title,host,action,params={}){
   reason.value='';error.value='';dialog.value={title,host,action,params}
@@ -43,8 +45,8 @@ function confirm(){
 </script>
 <template>
  <section class="hosting">
-  <header class="row"><div><h2>{{admin?'主机域名管理':'主机域名'}}</h2>
-   <p>{{admin?'核对域名绑定、公开状态与举报记录。':'在域名服务商处添加解析，完成验证后即可接入。'}}</p></div>
+  <header v-if="!admin" class="row"><div><h2>主机域名</h2>
+   <p>在域名服务商处添加解析，完成验证后即可接入。</p></div>
    <t-button theme="default" variant="outline" :disabled="busy" @click="refresh">刷新</t-button>
   </header>
   <div v-if="error&&!dialog" role="alert" class="danger">{{error}}</div>

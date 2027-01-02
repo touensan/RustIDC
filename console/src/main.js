@@ -88,6 +88,8 @@ import './account.css'
 import './layout.css'
 import './i18n/layout.css'
 import './soft.css'
+import './views.css'
+import ViewSwitch from './ViewSwitch.vue'
 const glyphs = {
   Cart: CartGlyph,
   CartAdd: CartAddGlyph,
@@ -180,6 +182,7 @@ for (const [name, component] of Object.entries({
 }
 app.component('Glyph', { props: ['n'], setup: (props) => () => h(glyphs[props.n] || glyphs.App) })
 app.component('LanguageMenu', LanguageMenu)
+app.component('ViewSwitch', ViewSwitch)
 initializeLanguage().finally(()=>app.mount('#app'))
 
 // Safari can ignore maximum-scale. Leave normal scrolling, taps and mouse zoom alone.

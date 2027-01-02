@@ -1,11 +1,10 @@
 <script setup>
 import {siteName as defaultSiteName} from '../brand.js'
 import InstanceStatus from '../InstanceStatus.vue'
-import HostSummary from '../HostSummary.vue'
 import ChoiceMenu from '../ChoiceMenu.vue'
-import SectionTabs from '../SectionTabs.vue'
+import { copy } from '../cloud'
+import { useView } from '../viewMode'
 import { api } from '../api'
-const cards=ref(0)
 import Pager from '../Pager.vue'
 import { computed, ref, watch } from 'vue'
 import { OperatorFields, useVerification } from './StaffDesk.vue'
@@ -15,6 +14,7 @@ const props = defineProps({
   canCredit: Boolean, section: String, updated: Number, initialState: String, rows: {type:Array, default:()=>[]}, users: Map, imported: Set, initial: String, busy: Boolean, preview: Boolean,
 })
 const selected = defineModel({ type: Array, default: () => [] })
+const view = useView()
 const kind = computed(() => props.section === 'bills' ? 'invoices' : props.section)
 const remote = computed(() => !props.preview && ['orders','invoices','ledger','credits','jobs','instances','audit'].includes(kind.value))
 const uid = ref(remote.value ? props.initial || '' : '')
@@ -241,6 +241,8 @@ function download(csv,filename) {
 }
 const total = computed(()=>remote.value ? matches.value : results.value.length)
 const visible = computed(() => remote.value ? items.value : results.value.slice((page.value - 1) * size.value, page.value * size.value))
+const stateAt = computed(() => ({ catalog:3, offers:4, bills:6, orders:5, instances:4 })[props.section])
+const tone = v => ['已上架','已支付','已对接','已完成','已核销'].includes(v) ? 'good' : ['需同步','需复核','待核对','核对中','部分交付','待核款'].includes(v) ? 'bad' : ''
 const available = computed(() => visible.value.map(row => row.pid))
 const count = computed(() => available.value.filter(pid => selected.value.includes(pid)).length)
 function toggle(ids, value) {
@@ -275,29 +277,20 @@ if (!remote.value) watch(results, rows => page.value = Math.min(page.value, Math
       <button v-if="uid || from || to || ordering!=='newest' || filter || type || source || group || query || sort >= 0" class="link" @click="reset">重置</button>
       <span v-if="!catalog" class="quiet">共 {{ total }} 条</span>
       <div class="grow"></div>
-      <SectionTabs v-if="section==='instances'" v-model="cards" :items="['表格','卡片']"/>
       <slot name="tools" />
       <t-button v-if="orderTools" :disabled="busy" @click="editOrder('manual-create')">手工代客建单</t-button>
       <t-button v-if="!catalog" theme="default" variant="outline" :loading="exporting" :disabled="!total || loading || exporting" @click="exportCsv">
         <template #icon><Glyph n="Download" /></template>导出 CSV
       </t-button>
+      <ViewSwitch v-model="view"/>
     </div>
     <p v-if="notice && orderTools" class="ops-good" role="status">{{notice}}</p>
     <p v-if="report" role="status" :class="truncated?'ops-warn':'ops-good'">{{report}}</p>
     <p v-if="failure" class="ops-warn" role="alert">{{failure}}</p>
     <Pager v-else :disabled="loading" v-model:page="page" v-model:size="size" :total="total">
       <div v-if="loading" class="empty" role="status">正在读取记录…</div>
-      <div v-else-if="section==='instances'&&cards&&visible.length" class="hostCards">
-        <section v-for="r in visible" :key="r.id">
-          <header><strong>{{r.name}}</strong><InstanceStatus :row="r"/></header>
-          <div class="quiet">{{r.id}} · {{r.region}}</div>
-          <HostSummary :host="r" :owner="r.email||users.get(r.userId)?.email||r.userId"/>
-          <div>{{r.spec}}</div>
-          <div class="ops-actions"><slot name="action" :row="r"/></div>
-        </section>
-      </div>
-      <div v-else-if="visible.length" class="tableWrap">
-        <table class="ops-table">
+      <div v-else-if="visible.length" class="tableWrap" :data-view="view">
+        <table class="rows">
           <thead><tr>
             <th v-if="selectable">
               <t-checkbox :checked="!!count && count === available.length" :indeterminate="!!count && count < available.length"
@@ -310,21 +303,23 @@ if (!remote.value) watch(results, rows => page.value = Math.min(page.value, Math
           </tr></thead>
           <tbody>
             <tr v-for="r in visible" :key="r.id ?? r.pid ?? r.orderId">
-              <td v-if="selectable" data-label="选择">
+              <td v-if="selectable" class="cellPick">
                 <t-checkbox :checked="selected.includes(r.pid)" :disabled="busy"
                   :aria-label="'选择 ' + r.name" @change="toggle([r.pid], $event)" />
               </td>
-              <td v-for="(v, i) in display(r)" :key="i" :data-label="columns[section][i]">
+              <td v-for="(v, i) in display(r)" :key="i" :data-label="columns[section][i]" :class="{ cellTitle: !i, cellState: stateAt === i }">
                 <InstanceStatus v-if="section==='instances'&&i===4" :row="r"/>
-                <div v-else-if="Array.isArray(v)">{{ v[0] || '—' }}<small>{{ v[1] || '—' }}</small></div>
-                <span v-else :class="{ 'ops-warn': ['需同步', '待核对', '核对中', '部分交付'].includes(v), 'ops-good': ['已上架', '已支付', '已对接','运行中','已激活'].includes(v) }">{{ v ?? '—' }}</span>
+                <div v-else-if="section==='instances'&&i===2">{{ v[0] || '—' }}<small v-if="v[1]"><button class="link" aria-label="复制公网 IP" @click="copy(v[1])">{{ v[1] }} <Glyph n="Copy"/></button></small><small v-else>—</small></div>
+                <span v-else-if="stateAt===i" class="mark" :class="tone(v)">{{ v ?? '—' }}</span>
+                <div v-else-if="Array.isArray(v)">{{ v[0] || '—' }}<small v-if="v[1]">{{ v[1] }}</small></div>
+                <span v-else>{{ v || '—' }}</span>
               </td>
-              <td v-if="$slots.action || orderTools" data-label="操作"><div class="ops-actions"><slot name="action" :row="r" />
+              <td v-if="$slots.action || orderTools" class="cellActs"><slot name="action" :row="r" />
                 <template v-if="orderTools && unpaid(r)">
                   <button class="link" :disabled="busy" @click="editOrder('adjust-price',r)">改价</button>
-                  <button class="link orderDanger" :disabled="busy" @click="editOrder('void',r)">作废</button>
+                  <button class="link danger" :disabled="busy" @click="editOrder('void',r)">作废</button>
                 </template>
-              </div></td>
+              </td>
             </tr>
           </tbody>
         </table>
@@ -384,10 +379,13 @@ if (!remote.value) watch(results, rows => page.value = Math.min(page.value, Math
 .recordFilters label{display:grid;gap:3px;color:var(--sub);font-size:12px;min-width:0}
 .recordFilters input{min-width:0;width:100%;box-sizing:border-box;background:var(--surface);color:var(--ink);border:1px solid var(--stroke);border-radius:7px;padding:6px}
 :root[theme-mode="dark"] .recordFilters input{color-scheme:dark}
+.ops-bar>.viewSwitch{margin-left:auto}
+@media(max-width:760px){
+  .ops-bar>.t-button{flex:1 1 45%}
+  .ops-bar>:is(.quiet,.link){order:1}
+  .ops-bar>.quiet{flex:1 1 calc(100% - 160px)}
+  .ops-bar>.grow~.quiet{order:0;flex-basis:100%}
+  .ops-bar>.viewSwitch{order:2}
+}
 @media(max-width:600px){.recordFilters{grid-template-columns:repeat(2,minmax(0,1fr))}.recordFilters>:first-child{grid-column:1/-1}}
-.hostCards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));gap:16px}
-.hostCards section{border:1px solid var(--stroke);border-radius:10px;display:flex;flex-direction:column;gap:10px;padding:16px;min-width:0;overflow-wrap:anywhere}
-.hostCards header{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
-.hostCards strong{font-size:16px}
-.hostCards .ops-actions{margin-top:auto;border-top:1px solid var(--stroke);padding-top:12px;gap:20px;justify-content:flex-start}
 </style>

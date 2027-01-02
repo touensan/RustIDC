@@ -2,6 +2,7 @@
 import SectionTabs from '../SectionTabs.vue'
 import ChoiceMenu from '../ChoiceMenu.vue'
 import Pager from '../Pager.vue'
+import { useView } from '../viewMode'
 import { computed, inject, ref, reactive, watch, onMounted } from 'vue'
 
 import { api, downloadAttachment } from '../api'
@@ -11,6 +12,7 @@ import { options,sampleThread } from './desk'
 const {props,desk,busy,write,go}=inject('services')
 const emit=defineEmits(['customer','trace'])
 const staff=__STAFF__&&props.staff
+const view=useView()
 const states=['待处理','处理中','待客户回复','已关闭']
 const cfg=computed(()=>desk.value.plugins.support)
 const tickets=computed(()=>desk.value.tickets)
@@ -218,21 +220,22 @@ onMounted(()=>{if(!staff&&props.initial&&!creating.value)select(props.initial)})
         <t-select style="width:130px" v-model="urgency" clearable placeholder="全部优先级" :options="options(['低','普通','高','紧急'])"/>
         <button v-if="q||dep||state||urgency" class="link" @click="reset">清除筛选</button>
         <div class="grow"/><span class="quiet">共 {{results.length}} 条</span>
+        <ViewSwitch v-model="view"/>
       </div>
       <p v-if="!cfg.enabled" class="ops-warn">新工单受理已关闭，已有工单仍可处理。</p>
       <Pager v-model:page="page" v-model:size="size" :total="results.length">
-        <div v-if="visible.length" class="tableWrap">
-          <table class="ops-table desk-table">
-            <thead><tr><th>工单主题 / 编号</th><th v-if="staff">客户</th><th>受理部门</th><th>优先级</th><th>状态</th><th>最近更新</th><th>操作</th></tr></thead>
+        <div v-if="visible.length" class="tableWrap desk-rows" :data-view="view">
+          <table class="rows desk-table">
+            <thead><tr><th>工单主题 / 编号</th><th v-if="staff">客户</th><th>受理部门</th><th>优先级</th><th>状态</th><th v-if="staff">时限 / 受理人</th><th>最近更新</th><th>操作</th></tr></thead>
             <tbody><tr v-for="t in visible" :key="t.id">
-              <td data-label="工单主题"><div><button class="link desk-subject" translate="no" @click="select(t.id)">{{ t.subject }}</button><small :title="t.id">{{ t.id }}</small></div></td>
+              <td class="cellTitle"><button class="link desk-subject" translate="no" @click="select(t.id)">{{ t.subject }}</button><small :title="t.id">{{ t.id }}</small></td>
               <td v-if="staff" data-label="客户"><button class="link" @click="emit('customer',t.userId)">{{ customers.get(t.userId)?.name||t.userId }}</button></td>
               <td data-label="受理部门">{{ t.department }}</td>
               <td data-label="优先级"><span :class="{late:t.urgency==='紧急'}">{{t.urgency}}</span></td>
-              <td data-label="状态"><span class="status" :class="{success:t.status==='已关闭'}">{{t.status}}</span>
-                <small v-if="staff&&sla[t.id]"><span class="sla" :class="{late:sla[t.id].breached,soon:sla[t.id].dueSoon}">{{slaLabel(sla[t.id])}}</span> {{owner(t)}}</small></td>
+              <td class="cellState"><span class="mark" :class="{good:t.status==='待客户回复',bad:staff&&t.status==='待处理'}">{{t.status}}</span></td>
+              <td v-if="staff" data-label="时限 / 受理人"><div v-if="sla[t.id]"><span class="sla" :class="{late:sla[t.id].breached,soon:sla[t.id].dueSoon}">{{slaLabel(sla[t.id])}}</span><small>{{owner(t)}}</small></div><span v-else>—</span></td>
               <td data-label="最近更新">{{ time(t.updated) }}</td>
-              <td data-label="操作"><button class="link" @click="select(t.id)">{{ staff && t.status!=='已关闭'?'处理':'查看' }} <Glyph n="ChevronRight"/></button></td>
+              <td class="cellActs"><button class="link" @click="select(t.id)">{{ staff && t.status!=='已关闭'?'处理':'查看' }} <Glyph n="ChevronRight"/></button></td>
             </tr></tbody>
           </table>
         </div>

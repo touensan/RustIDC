@@ -1,6 +1,7 @@
 <script setup>
 import SectionTabs from '../SectionTabs.vue'
 import Pager from '../Pager.vue'
+import { useView } from '../viewMode'
 import { computed, inject, ref, watch } from 'vue'
 
 import { time } from '../model'
@@ -8,6 +9,7 @@ import { options,types } from './desk'
 const {props,desk,busy,write,go,canRead,privateRows,privateError,loadingInbox}=inject('services')
 const staff=props.staff, inbox=props.page==='messages'
 const tab=ref(0)
+const view=useView()
 const personal=computed(()=>canRead.value && tab.value===1)
 const privateCount=computed(()=>desk.value.unreadMessages||0)
 const q=ref(''),filter=ref(''),onlyUnread=ref(false),page=ref(1),size=ref(10)
@@ -50,8 +52,8 @@ async function all(){
 <template>
   <article class="panel">
     <SectionTabs v-if="canRead" v-model="tab" :items="['公告与提醒','站内私信'+(privateCount?'（'+privateCount+'）':'')]"/>
-    <div class="desk-bar desk-tabs" v-if="staff">
-      <button v-for="(label,k) in types" :key="k" :class="{chosen:kind===k}" @click="kind=k">{{label}}</button>
+    <div class="contentHead" v-if="staff">
+      <SectionTabs :items="Object.values(types)" :model-value="Object.keys(types).indexOf(kind)" @update:model-value="kind=Object.keys(types)[$event]"/>
       <div class="grow"/><t-button @click="edit()"><template #icon><Glyph n="Add"/></template>新建{{types[kind]}}</t-button>
     </div>
     <p v-if="!staff&&!inbox&&!desk.plugins.knowledge.enabled" class="desk-hint">帮助中心暂未开放。</p>
@@ -63,19 +65,20 @@ async function all(){
       <span class="quiet">共 {{rows.length}} 条{{inbox&&source.length===500?' · 仅展示最近 500 条':''}}</span><div class="grow"/>
       <button v-if="personal" class="link" :disabled="busy || loadingInbox || !privateCount" @click="markPrivate()">全部已读</button>
       <button class="link" v-else-if="inbox" :disabled="busy||!unread.length" @click="all">全部标为已读</button>
+      <ViewSwitch v-if="staff" v-model="view"/>
     </div>
     <p v-if="personal && privateError" class="desk-hint" role="alert">{{privateError}}</p>
     <p v-else-if="personal && loadingInbox && !privateRows.length" class="desk-hint">正在读取私信…</p>
     <Pager v-else v-model:page="page" v-model:size="size" :total="rows.length">
       <div v-if="!visible.length" class="empty"><Glyph :n="inbox?'Notification':'Folder'"/>{{filter||q||onlyUnread?'没有匹配的记录':inbox?'暂无站内消息':'暂无内容'}}</div>
-      <div v-else-if="staff" class="tableWrap">
-        <table class="ops-table desk-table">
+      <div v-else-if="staff" class="tableWrap desk-rows" :data-view="view">
+        <table class="rows desk-table">
           <thead><tr><th>标题</th><th>分类</th><th>状态</th><th>更新时间</th><th>操作</th></tr></thead>
           <tbody><tr v-for="r in visible" :key="r.id">
-            <td data-label="标题"><button class="link desk-subject" @click="edit(r)">{{r.title}}</button></td><td data-label="分类">{{r.category}}</td>
-            <td data-label="状态"><span class="status" :class="{success:r.status==='发布'}">{{r.status}}</span></td>
+            <td class="cellTitle"><button class="link desk-subject" @click="edit(r)">{{r.title}}</button></td><td data-label="分类">{{r.category}}</td>
+            <td class="cellState"><span class="mark" :class="{good:r.status==='发布'}">{{r.status}}</span></td>
             <td data-label="更新时间">{{time(r.updated)}}</td>
-            <td data-label="操作"><button class="link" @click="edit(r)">编辑</button></td>
+            <td class="cellActs"><button class="link" @click="edit(r)">编辑</button></td>
           </tr></tbody>
         </table>
       </div>

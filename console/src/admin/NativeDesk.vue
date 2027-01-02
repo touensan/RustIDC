@@ -9,12 +9,17 @@ import '../native.css'
 defineProps({local:Boolean,canPrice:Boolean})
 const db=ref({nodes:[],hosts:[],offers:[]}),editing=ref(),dialog=ref(),error=ref(''),busy=ref(false),access=ref(),auth=useVerification()
 import {copy} from '../cloud'
+import {useView} from '../viewMode'
+import {onPageRefresh} from '../pageRefresh'
+const view=useView('card')
+const gigs=mib=>Number((mib/1024).toFixed(1))
 const labels={cpu_millis:'CPU',memory_mib:'内存',disk_bytes:'磁盘',mbps:'带宽'}
 async function load(){
  error.value=''
  try{db.value=await api('/admin/native')}catch(e){error.value=e.message}
 }
 onMounted(load)
+onPageRefresh(load)
 function product(o={}){
  editing.value={...o,supplier:'native',nodes:db.value.nodes,count:db.value.hosts.filter(h=>h.offerId===o.id&&['running','suspended','isolated'].includes(h.state)).length}
 }
@@ -40,29 +45,68 @@ async function submit(){
 <template>
  <section class="native-area">
   <article class="native-card">
-   <div class="native-tools"><strong>自营主机 · {{local?'商品来源':'节点管理'}}</strong><t-button theme="default" variant="outline" @click="load">刷新</t-button>
-    <t-button v-if="local&&canPrice" @click="product()">新增自营主机</t-button><t-button v-if="!local&&db.direct!=null" @click="open('node')">新增节点</t-button></div>
+   <header class="nodeHead">
+    <div><h2>{{local?'自营主机商品':'自营主机节点'}}</h2>
+     <p>{{local?'在自己的节点上开通网站空间。新商品默认不上架。':'节点主动连接平台，连续三次没有心跳就停止分配。停用只影响新分配，已有实例照常管理。'}}</p></div>
+    <div class="nodeTools">
+     <ViewSwitch v-if="local?db.offers.length:db.nodes.length" v-model="view"/>
+     <t-button v-if="local&&canPrice" @click="product()"><template #icon><Glyph n="Add"/></template>新增主机商品</t-button>
+     <t-button v-if="!local&&db.direct!=null" @click="open('node')"><template #icon><Glyph n="Add"/></template>新增节点</t-button>
+    </div>
+   </header>
    <p role="alert" v-if="error&&!dialog" class="native-warn">{{error}}</p>
    <template v-if="local">
-    <p v-if="!db.offers.length">创建商品前，请先在供应商管理添加节点。新商品默认不上架。</p>
-    <div v-for="o in db.offers" :key="o.id" class="native-tools"><strong>{{o.name}}</strong><span>{{o.active?'已上架':'未上架'}} · 余 {{o.available}} / {{o.stock}}</span><t-button v-if="canPrice" theme="default" @click="product(o)">编辑商品</t-button></div>
+    <p v-if="!db.offers.length" class="nodeEmpty">还没有自营主机商品。创建前请先在供应商管理添加节点。</p>
+    <div v-else class="tableWrap" :data-view="view"><table class="rows">
+     <thead><tr><th>商品</th><th>可售 / 总量</th><th>状态</th><th v-if="canPrice">操作</th></tr></thead>
+     <tbody><tr v-for="o in db.offers" :key="o.id">
+      <td class="cellTitle">{{o.name}}</td>
+      <td data-label="可售 / 总量">{{o.available}} / {{o.stock}}</td>
+      <td class="cellState"><span class="mark" :class="{good:o.active}">{{o.active?'已上架':'未上架'}}</span></td>
+      <td v-if="canPrice" class="cellActs"><button class="link" @click="product(o)">编辑商品</button></td>
+     </tr></tbody>
+    </table></div>
    </template>
    <template v-else>
-    <p>节点主动连接平台。停用仅停止新分配，已有实例仍可管理。连续三次未收到心跳即停止调度。</p>
-    <div v-for="n in db.nodes" :key="n.id" class="native-tools">
-     <strong>{{n.name}} · {{n.group}} / {{n.region==='mainland'?'国内':'海外'}}<br>{{n.public}}</strong>
-     <span>{{n.online?'在线':'离线'}} · {{n.enabled?'已启用':'已停用'}}<br>余 {{n.capacity.available_mib??'—'}} MiB / {{n.capacity.free_gib??'—'}} GiB<br><span class="native-warn" v-if="n.capacity.certificates">临期证书 {{n.capacity.certificates}} 份</span><span class="native-warn" v-if="n.capacity.accepting===false"> 暂无容量</span></span>
-     <span :class="{'native-warn':n.capacity.address?.blocked}">
-      {{n.capacity.address?.blocked?(n.capacity.address.pending?'地址待同步':'节点地址异常'):(n.capacity.address?.current?'地址正常':'地址未上报')}}
-      <template v-if="n.capacity.address?.current"><br>监听 {{n.capacity.address.current.source}} {{n.capacity.address.current.usable?'可用':'不可用'}}<br>全局 IPv4 {{n.capacity.address.current.global.join('、')||'无'}}</template>
-      <template v-if="n.capacity.address?.blocked"><br>暂停新售卖与开站</template>
-     </span>
-     <t-button theme="default" @click="open('node',n)">设置</t-button><t-button theme="default" @click="open('rotate',n)">{{n.enrolled?'更换令牌':'安装命令'}}</t-button><t-button theme="danger" variant="text" @click="open('revoke',n)">吊销</t-button>
+    <div v-if="access" class="nodeAccess">
+     <b>仅显示一次，10 分钟内有效</b>
+     <div><code>{{access.command}}</code><t-button theme="default" variant="outline" @click="copy(access.command)">{{access.enrolled?'复制轮换命令':'复制安装命令'}}</t-button></div>
+     <p>在节点终端按提示输入一次码，勿写入命令历史。</p>
+     <div><code>{{access.ticket}}</code><t-button theme="default" variant="outline" @click="copy(access.ticket)">复制一次码</t-button></div>
+     <t-button @click="access=null">已保存，隐藏</t-button>
     </div>
-    <div v-if="access" class="native-card"><b>仅显示一次，10 分钟内有效</b><code>{{access.command}}</code><t-button @click="copy(access.command)">{{access.enrolled?'复制轮换命令':'复制安装命令'}}</t-button><p>在节点终端按提示输入一次码，勿写入命令历史。</p><code>{{access.ticket}}</code><t-button theme="default" @click="copy(access.ticket)">复制一次码</t-button><t-button @click="access=null">已保存，隐藏</t-button></div>
-    <h3 v-if="db.hosts.length">实例管理</h3>
-    <div v-for="h in db.hosts" :key="h.id" class="native-tools"><strong>{{h.name}} · {{h.node}}<br>实例编号 {{h.id}}</strong><span>{{states[h.state]}} · {{h.expires?time(h.expires)+' 到期':'待交付'}}<br>最近操作　{{taskLabel(h.task).replace(' · 完成','成功').replace(' · ','，')}}<span v-if="h.taskReason"><br>{{h.taskReason}}</span></span><t-button theme="default" @click="open('action',h)">操作</t-button></div>
+    <p v-if="!db.nodes.length" class="nodeEmpty">还没有节点。添加后按提示在服务器上执行安装命令。</p>
+    <div v-else class="tableWrap" :data-view="view"><table class="rows">
+     <thead><tr><th>节点</th><th>公网地址</th><th>剩余资源</th><th>地址检查</th><th>新分配</th><th>状态</th><th>操作</th></tr></thead>
+     <tbody><tr v-for="n in db.nodes" :key="n.id">
+      <td class="cellTitle">{{n.name}}<small>{{n.id}} · {{n.group}} · {{n.region==='mainland'?'国内':'海外'}}</small></td>
+      <td data-label="公网地址">{{n.public}}</td>
+      <td data-label="剩余资源"><div v-if="n.capacity.available_mib!=null">内存 {{gigs(n.capacity.available_mib)}} GB<small>磁盘 {{n.capacity.free_gib??'—'}} GB</small></div><span v-else class="emptyValue">未上报</span></td>
+      <td data-label="地址检查"><div v-if="n.capacity.address?.current||n.capacity.address?.blocked" :class="{danger:n.capacity.address.blocked}">{{n.capacity.address.blocked?(n.capacity.address.pending?'地址待同步':'节点地址异常'):'正常'}}
+       <small v-if="n.capacity.address.blocked">暂停新售卖与开站</small>
+       <small v-if="n.capacity.address.current">监听 {{n.capacity.address.current.source}} {{n.capacity.address.current.usable?'可用':'不可用'}}</small>
+       <small v-if="n.capacity.address.current&&n.capacity.address.current.global.join()!==n.public">全局 IPv4 {{n.capacity.address.current.global.join('、')||'无'}}</small></div>
+       <span v-else class="emptyValue">未上报</span></td>
+      <td data-label="新分配"><div>{{n.enabled?'允许':'已停用'}}<small v-if="n.capacity.accepting===false" class="danger">暂无容量</small><small v-if="n.capacity.certificates" class="danger">临期证书 {{n.capacity.certificates}} 份</small></div></td>
+      <td class="cellState"><span class="mark" :class="n.online?'good':'bad'">{{n.online?'在线':'离线'}}</span></td>
+      <td class="cellActs"><button class="link" @click="open('node',n)">设置</button><button class="link" @click="open('rotate',n)">{{n.enrolled?'更换令牌':'安装命令'}}</button><button class="link danger" @click="open('revoke',n)">吊销</button></td>
+     </tr></tbody>
+    </table></div>
    </template>
+  </article>
+  <article v-if="!local&&db.hosts.length" class="native-card">
+   <header class="nodeHead"><div><h2>主机实例 <small>共 {{db.hosts.length}} 台</small></h2></div><ViewSwitch v-if="!db.nodes.length" v-model="view"/></header>
+   <div class="tableWrap" :data-view="view"><table class="rows">
+    <thead><tr><th>实例</th><th>所在节点</th><th>到期时间</th><th>最近操作</th><th>状态</th><th>操作</th></tr></thead>
+    <tbody><tr v-for="h in db.hosts" :key="h.id">
+     <td class="cellTitle">{{h.name}}<small>{{h.id}}</small></td>
+     <td data-label="所在节点">{{h.node||'—'}}</td>
+     <td data-label="到期时间">{{h.expires?time(h.expires):'待交付'}}</td>
+     <td data-label="最近操作"><div>{{taskLabel(h.task).replace(' · 完成','成功').replace(' · ','，')||'—'}}<small v-if="h.taskReason">{{h.taskReason}}</small></div></td>
+     <td class="cellState"><span class="mark" :class="{good:h.state==='running',bad:h.state==='isolated'}">{{states[h.state]}}</span></td>
+     <td class="cellActs"><button class="link" @click="open('action',h)">管理</button></td>
+    </tr></tbody>
+   </table></div>
   </article>
   <Editor v-if="editing" kind="offer" :row="editing" @close="editing=null" @save="editing=null;load()"/>
   <t-dialog placement="center" v-if="dialog" visible :header="{node:'主机节点',rotate:dialog.f.enrolled?'更换令牌':'安装命令',revoke:'吊销节点凭据',action:'管理实例'}[dialog.type]" :footer="false" width="min(680px,95vw)" @close="dialog=null;auth.reset()">

@@ -59,7 +59,7 @@ async function save(){
 }
 </script>
 <template>
-  <section class="panel identity">
+  <section class="panel">
     <h3>站点名称与图标</h3>
     <p class="quiet">保存后，官网、登录页、控制台和浏览器标签页会一起更新。</p>
     <p v-if="error" role="alert">{{error}} <t-button v-if="!saved" variant="text" @click="load">重试</t-button></p>
@@ -87,9 +87,8 @@ async function save(){
   </section>
 </template>
 <style scoped>
-.identity{padding:clamp(16px,3vw,32px);border-radius:12px;background:var(--td-bg-color-container)}
-h3{margin:0 0 8px}p{margin:6px 0 16px}
-form{display:grid;grid-template-columns:1.25fr 1fr;gap:clamp(24px,5vw,72px);max-width:980px;margin-top:30px}
+h3{margin:0 0 4px}p{margin:0 0 12px}
+form{display:grid;grid-template-columns:1.25fr 1fr;gap:clamp(24px,5vw,72px);max-width:980px;margin-top:20px}
 .fields,aside{display:grid;align-content:start;gap:14px;min-width:0}
 label{display:grid;gap:10px}.controls,.sample{display:flex;align-items:center;gap:12px}.controls{flex-wrap:wrap}
 .upload{position:relative;cursor:pointer;padding:7px 14px;border:1px solid var(--td-component-border);border-radius:6px;overflow:hidden}

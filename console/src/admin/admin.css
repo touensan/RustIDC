@@ -8,14 +8,6 @@
 .ops-bar { margin-bottom: 14px; }
 .ops-bar .ops-search { width: min(280px, 100%); }
 .ops-pages { justify-content: flex-end; margin-top: 16px; }
-.ops-table { white-space: normal; }
-.ops-table th { white-space: nowrap; }
-.ops-table td { min-width: 76px; max-width: 340px; overflow-wrap: anywhere; }
-.ops-table td:first-child { min-width: 145px; font-weight: 500; }
-.ops-table td[data-label="选择"] { min-width: 74px; width: 74px; }
-.ops-table td[data-label="操作"] { min-width: 94px; }
-.ops-table td small { display: block; font-weight: 400; }
-.ops-table tr:last-child td { border-bottom: 0; }
 .ops .tableWrap { border-radius: 7px; }
 .ops button:disabled { cursor: not-allowed; opacity: .55; }
 .ops-line {
@@ -56,25 +48,6 @@
 .ops-message.ops-warn { border-color: var(--warning-edge); }
 @media (max-width: 760px) {
   .ops-bar .ops-search { width: 100%; }
-  .ops-table, .ops-table tbody, .ops-table tr { display: block; }
-  .ops-table thead { display: none; }
-  .ops-table tr + tr { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--edge); }
-  .ops-table tr:hover td { background: transparent; }
-  .ops-table tr td, .ops-table tr td:first-child, .ops-table tr td[data-label] {
-    display: grid;
-    grid-template-columns: 90px minmax(0, 1fr);
-    gap: 8px;
-    width: 100%;
-    max-width: none;
-    min-width: 0;
-    border: 0;
-    padding: 5px 0;
-    text-align: right;
-  }
-  .ops-table td::before { content: attr(data-label); color: var(--mute); text-align: left; font-weight: 400; }
-  .ops-table td > * { justify-self: end; max-width: 100%; }
-  .ops-table .ops-actions { justify-content: flex-end; }
-  .ops-table td button { min-height: 32px; }
   .ops-metrics, .ops-trace .ops-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ops-metrics > div:nth-child(odd) { border: 0; padding-left: 0; }
   .ops-line { display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 4px 8px; }
@@ -91,11 +64,10 @@
 .ops-sort { font: inherit; color: inherit; gap: 5px; padding: 0; white-space: nowrap; }
 .ops-sort i { font: 13px/1 system-ui; color: var(--mute); opacity: .65; }
 .ops-sort:hover i, th:not([aria-sort=none]) .ops-sort i { opacity: 1; color: var(--accent); }
-.ops-trace small, .ops-table small { display: block; color: var(--mute); margin-top: 3px; font-size: 12px; }
+.ops-trace small { display: block; color: var(--mute); margin-top: 3px; font-size: 12px; }
 .ops-trace h2 small { display: inline; font-weight: 400; }
 .customer-links { margin: 18px 0; padding: 10px 0; gap: 12px; }
-.ops-table td, .ops-metrics strong { font-variant-numeric: tabular-nums; }
-.ops-table td[data-label="操作"] button { white-space: nowrap; }
+.ops-metrics strong { font-variant-numeric: tabular-nums; }
 .guest-note {
   display: flex; align-items: center; gap: 8px; padding: 9px 13px; margin-bottom: var(--g);
   background: var(--surface); color: var(--sub); font-size: 13px;
@@ -125,7 +97,6 @@
 
 .catalog-list .sectionHead small { font-size:12px; font-weight:400; margin-left:6px; color:var(--mute) }
 .catalog-list .ops-bar .t-select__wrap { width:154px }
-.catalog-list .ops-table td[data-label="分类 / 分组"] { white-space:normal }
 .catalog-list .sectionHead .link { min-height:32px }
 @media (max-width:760px) {
   .catalog-list .ops-bar { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px }
@@ -133,27 +104,5 @@
   .catalog-list .ops-bar .t-select__wrap { width:100%; min-width:0 }
   .catalog-list .ops-bar .t-input, .plugin-filter .t-input { min-height:36px }
   .catalog-list .ops-bar :is(.t-button,.link), .plugin-filter .link { min-height:36px }
-  .catalog-list .ops-table tr {
-    display:grid;
-    grid-template-columns:minmax(0,1fr) auto;
-    align-items:center;
-    padding:13px 0;
-    gap:4px 10px;
-    border-top:1px solid var(--edge);
-  }
-  .catalog-list .ops-table tr + tr { margin:0 }
-  .catalog-list .ops-table tr:last-child { padding-bottom:0 }
-  .catalog-list .ops-table tr td[data-label] { display:block; padding:0; text-align:left; color:var(--sub); font-size:12px }
-  .catalog-list .ops-table tr td[data-label] > * { justify-self:stretch }
-  .catalog-list .ops-table td::before { display:none }
-  .catalog-list .ops-table tr td[data-label="选择"] { grid-row:1/4; grid-column:1; align-self:start }
-  .catalog-list .ops-table tr td[data-label="上游商品"] { grid-column:-3; grid-row:1; color:var(--ink); font-size:14px }
-  .catalog-list .ops-table tr td[data-label="上游商品"] small { display:inline-block; margin:0 0 0 8px; font-size:12px }
-  .catalog-list .ops-table tr td[data-label="分类 / 分组"] { grid-column:-3; grid-row:2 }
-  .catalog-list .ops-table tr td[data-label="规格与库存"] { grid-column:-3; grid-row:3 }
-  .catalog-list .ops-table tr td[data-label="对接状态"] { grid-column:-2; grid-row:1; text-align:right }
-  .catalog-list .ops-table tr td[data-label="操作"] { grid-column:-2; grid-row:2/4 }
-  .catalog-list.has-selection .ops-table tr { grid-template-columns:18px minmax(0,1fr) auto }
-  .catalog-list .ops-table .ops-actions button { min-height:36px; font-size:13px }
-  .ops .ops-table td[data-label="选择"] .t-checkbox { min-height:28px; padding:0 }
 }
+@media (max-width:760px) { .ops .ops-bar > .quiet.toolNote { order:3; flex:0 0 100%; } }

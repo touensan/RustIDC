@@ -72,21 +72,23 @@ function banner() {
   const here = () => workspacePage ? 2 : location.pathname.startsWith(ROOT + 'console') ? 1 : 0
   bar.innerHTML = '<b>演示站</b><span>数据虚构，操作只在本页生效</span><a href="' + ROOT + '">官网</a><a href="' + ENTRY.user + '" data-to="user">用户中心</a><a href="' + ENTRY.admin + '" data-to="admin">运营后台</a><a href="https://github.com/touensan/RustIDC">GitHub</a><button type="button" data-do="reset">重置</button><button type="button" data-do="close" aria-label="收起演示提示">×</button>'
   bar.querySelectorAll('a')[here()].setAttribute('aria-current', 'page')
-  // 手机上先收成一小块，免得盖住底部的购买栏
-  if (matchMedia('(max-width:640px)').matches) bar.className = 'small'
   bar.onclick = e => {
     const to = e.target.dataset.to, act = e.target.dataset.do
-    if (e.target.tagName === 'B') bar.classList.toggle('small')
-    if (act === 'close') bar.remove()
+    if (act === 'close') { bar.remove(); document.documentElement.classList.remove('demoBarred') }
     if (act === 'reset') { reset(); location.assign(ROOT) }
     // 已经登录过的身份直接进去，不用再点一次登录
     if (to && db.signed[to]) { e.preventDefault(); location.assign(ROOT + (to === 'admin' ? 'workspace/#/admin' : 'console/#/home')) }
   }
   const css = document.createElement('style')
-  css.textContent = '#demoBar{position:fixed;left:50%;bottom:12px;transform:translateX(-50%);z-index:900;display:flex;align-items:center;gap:12px;padding:7px 8px 7px 14px;border-radius:10px;background:#17211f;color:#e8efed;font:13px/20px system-ui,sans-serif;white-space:nowrap;box-shadow:0 4px 18px #0003}#demoBar a{color:#b9cfca;text-decoration:none}#demoBar a:hover,#demoBar a[aria-current]{color:#fff}#demoBar a[aria-current]{font-weight:600}#demoBar span{color:#93a8a3}#demoBar button{min-width:26px;height:26px;padding:0 6px;border:0;border-radius:6px;background:none;color:#b9cfca;font:inherit;cursor:pointer}#demoBar button:hover{background:#ffffff1f}#demoBar [data-do=close]{font-size:16px;margin-left:-8px}@media(max-width:640px){#demoBar{gap:9px;font-size:12px;padding-left:10px;bottom:84px}#demoBar span{display:none}#demoBar.small{left:0;transform:none;padding:5px 10px;border-radius:0 8px 8px 0}#demoBar.small>:not(b){display:none}}@media print{#demoBar{display:none}}'
+  // 固定在最上面单独占一行，页头和侧栏整体下移，不压住任何内容
+  css.textContent = ':root{--demo:0px}:root.demoBarred{--demo:34px}:root.demoBarred body{padding-top:34px}'
+    + '#demoBar{position:fixed;inset:0 0 auto;z-index:900;box-sizing:border-box;height:34px;display:flex;align-items:center;justify-content:center;gap:16px;padding:0 10px;overflow-x:auto;scrollbar-width:none;background:#17211f;color:#e8efed;font:13px/20px system-ui,sans-serif;white-space:nowrap}#demoBar>*{flex:none}#demoBar a{color:#b9cfca;text-decoration:none}#demoBar a:hover,#demoBar a[aria-current]{color:#fff}#demoBar a[aria-current]{font-weight:600}#demoBar span{color:#93a8a3}#demoBar button{min-width:26px;height:26px;padding:0 6px;border:0;border-radius:6px;background:none;color:#b9cfca;font:inherit;cursor:pointer}#demoBar button:hover{background:#ffffff1f}#demoBar [data-do=close]{font-size:16px}'
+    + '.demoBarred .top.t-layout__header{top:var(--demo)}.demoBarred .shell .sidebar.t-layout__sider{top:calc(var(--top) + var(--demo))}.demoBarred .shell .overlay{top:calc(var(--top) + var(--demo))}.demoBarred .mast{top:var(--demo)}.demoBarred .impersonationBanner{top:calc(var(--top) + var(--demo))}.demoBarred .languagePanel{top:calc(56px + var(--demo))}.demoBarred .reader nav{top:calc(var(--bar) + var(--gap) + var(--demo))}.demoBarred .veil{top:calc(var(--bar) + var(--demo))}.demoBarred :is(.shell,.workspace){min-height:calc(100vh - var(--demo))}.demoBarred .shopColumns .shopSummary{top:calc(var(--top) + var(--g) + var(--demo))}'
+    + '@media(max-width:640px){#demoBar{gap:13px;justify-content:space-between;font-size:12px}#demoBar span{display:none}#demoBar button{padding:0 2px}.demoBarred .bar nav{top:calc(var(--bar) + 8px + var(--demo))}}@media print{#demoBar{display:none}:root.demoBarred body{padding-top:0}}'
     + '.demoEntry{display:grid;gap:10px;margin:0 0 16px;padding:12px;border:1px solid var(--stroke,#dfe6e4);border-radius:10px;font-size:13px;line-height:20px}.demoEntry p{margin:0;color:var(--auth-muted,#5c6b68)}.demoEntry div{display:grid;grid-template-columns:1fr 1fr;gap:8px}.demoEntry button{height:36px;border:1px solid var(--stroke,#dfe6e4);border-radius:8px;background:none;color:inherit;font:inherit;cursor:pointer}.demoEntry button[aria-pressed=true]{border-color:#168a7d;color:#168a7d;font-weight:600}'
   document.head.append(css)
-  document.body.append(bar)
+  document.body.prepend(bar)
+  document.documentElement.classList.add('demoBarred')
 }
 document.addEventListener('DOMContentLoaded', () => {
   banner()

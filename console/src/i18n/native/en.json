@@ -3129,5 +3129,17 @@
   "确认退订并停机": "Confirm return and shut down",
   "小时内": "hours",
   "自开通起": "from activation",
-  "按实付": "if you pay"
+  "按实付": "if you pay",
+  "卡片": "Cards",
+  "列表": "List",
+  "排列方式": "Layout",
+  "在线": "Online",
+  "离线": "Offline",
+  "公网地址": "Public address",
+  "剩余资源": "Free resources",
+  "未上报": "Not reported",
+  "新分配": "New allocations",
+  "地址检查": "Address check",
+  "所在节点": "Node",
+  "最近操作": "Last action"
 }

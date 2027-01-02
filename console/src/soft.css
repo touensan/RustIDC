@@ -22,9 +22,8 @@
 .shell .sidebar .t-menu .t-menu__item { border-radius: 10px; }
 .top .globalSearch, .top .logoutBtn { border-radius: 10px; }
 
-:root:not([theme-mode="dark"]) :is(.shell, .byPromo) :is(.panel, .native-card, .prCard, .prAnnouncement),
-:root:not([theme-mode="dark"]) .ex .ex-cards .ex-row { border-color: transparent; }
-.shell .native-card, .shell .ex-cards .ex-row, .byPromo .prCard.prCard { border-radius: var(--radius); box-shadow: var(--panel-shadow); }
+:root:not([theme-mode="dark"]) :is(.shell, .byPromo) :is(.panel, .native-card, .prCard, .prAnnouncement) { border-color: transparent; }
+.shell .native-card, .byPromo .prCard.prCard { border-radius: var(--radius); box-shadow: var(--panel-shadow); }
 
 /* Purchase flow */
 .shop.shop .shopColumns .shopBody > .panel, .shop.shop:not(.basket) .shopColumns > .shopSummary,

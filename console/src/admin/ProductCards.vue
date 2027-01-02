@@ -5,6 +5,7 @@ import ChoiceMenu from '../ChoiceMenu.vue'
 import LossWarning from './LossWarning.vue'
 import { copy } from '../cloud'
 import Pager from '../Pager.vue'
+import { useView } from '../viewMode'
 import { computed, ref, watch } from 'vue'
 import { cells, columns, offerState, options, money, rule, pricingUnits } from './model'
 import { unique } from '../selection'
@@ -14,6 +15,7 @@ const props = defineProps({
 })
 const selected = defineModel({ type:Array, default:()=>[] })
 const catalog = computed(()=>props.section==='catalog')
+const view = useView('card')
 const query = ref(props.initial || '')
 const source = ref(''), type = ref(''), group = ref(''), filter = ref(''), trial = ref(''), stocked = ref('')
 const hasTrial=computed(()=>catalog.value&&props.rows.some(r=>typeof r.trial==='boolean'))
@@ -146,9 +148,12 @@ async function priceBatch(dryRun,lossConsent){
     <article class="panel product-tools">
       <div class="sectionHead">
         <h2>{{catalog?'上游商品':'本地商品'}} <small>共 {{results.length}} 项</small></h2>
-        <t-button theme="default" variant="outline" :disabled="!results.length" @click="exportCsv">
-          <template #icon><Glyph n="Download"/></template>{{catalog?'导出表格':'导出 CSV'}}
-        </t-button>
+        <div class="productHeadTools">
+          <t-button theme="default" variant="outline" :disabled="!results.length" @click="exportCsv">
+            <template #icon><Glyph n="Download"/></template>{{catalog?'导出表格':'导出 CSV'}}
+          </t-button>
+          <ViewSwitch v-model="view"/>
+        </div>
       </div>
       <div class="product-filters">
         <t-input class="ops-search" v-model="query" clearable :placeholder="catalog?'搜索商品名称或编号':'搜索名称、编号或关键词'" aria-label="搜索记录">
@@ -177,7 +182,23 @@ async function priceBatch(dryRun,lossConsent){
       <p v-if="!catalog && canPrice && selected.length>200" class="ops-warn">批量调价每次最多 200 项。</p>
     </article>
     <Pager v-model:page="page" v-model:size="size" :total="results.length">
-      <div v-if="visible.length" class="product-grid">
+      <div v-if="visible.length&&view==='list'" class="panel tableWrap productRows" data-view="list">
+        <table class="rows">
+          <thead><tr><th v-if="!preview" class="cellPick"></th><th>商品</th><th>规格</th><th>库存</th><th>参考价</th><th v-if="!catalog">定价</th><th>状态</th><th>操作</th></tr></thead>
+          <tbody><tr v-for="r in visible" :key="rowKey(r)" :data-pid="r.pid">
+            <td v-if="!preview" class="cellPick"><t-checkbox :checked="selected.includes(rowKey(r))" :disabled="busy" :aria-label="'选择 '+r.name" @change="toggle([rowKey(r)],$event)"/></td>
+            <td class="cellTitle">{{r.name}}<small>{{r.pid}}<template v-if="!catalog && r.version!=null"> · v{{r.version}}</template><template v-if="r.trial"> · 支持试用</template></small>
+              <small v-if="!catalog && r.visibility==='unlisted'"><button class="link" @click="copyLink(r)">复制直购链接</button></small></td>
+            <td>{{r.spec||r.category||'云服务器'}}<small v-if="r.group || r.region">{{unique([r.group,r.region]).join(' · ')}}</small></td>
+            <td><span :class="{'ops-warn':r.stock===0}">{{r.stock==null?'以上游为准':r.stock}}</span></td>
+            <td>{{r.metered?'仅展示':money(r.guide??r.cost)}}</td>
+            <td v-if="!catalog"><template v-if="!r.metered">{{rule(r.mode,r.value)}}<small v-if="r.supplier!=='rainyun'">续费 {{rule(r.renewMode,r.renewValue)}}</small></template><span v-else>—</span></td>
+            <td><span class="mark" :class="{good:['已上架','已对接'].includes(state(r)),bad:!catalog&&(r.stale||r.unavailable)}">{{state(r)}}</span></td>
+            <td class="cellActs"><slot name="action" :row="r"/></td>
+          </tr></tbody>
+        </table>
+      </div>
+      <div v-else-if="visible.length" class="product-grid">
         <article v-for="r in visible" :key="rowKey(r)" class="panel product-card" :class="{chosen:selected.includes(rowKey(r))}" :data-pid="r.pid">
           <div class="product-head">
             <t-checkbox v-if="!preview" :checked="selected.includes(rowKey(r))" :disabled="busy" :aria-label="'选择 '+r.name" @change="toggle([rowKey(r)],$event)"/>
@@ -281,6 +302,10 @@ async function priceBatch(dryRun,lossConsent){
 .catalog-list,.offers-list{margin-top:var(--g);min-width:0}
 .product-tools small,.product-id{font-size:12px;font-weight:400;color:var(--mute)}
 .product-tools small{margin-left:5px;white-space:nowrap}
+.productHeadTools{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.productRows{margin-top:var(--g);padding:6px 10px}
+.productRows :deep(.cellActs .t-button:not(.t-is-disabled)){min-height:32px;background:var(--surface);color:var(--ink);border:1px solid var(--stroke)}
+.productRows :deep(.cellActs .t-button:not(.t-is-disabled):hover){border-color:currentColor}
 .product-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(144px,1fr));gap:9px}
 .product-filters .ops-search{grid-column:span 2}
 .product-sort{display:flex;gap:4px}
@@ -307,10 +332,11 @@ async function priceBatch(dryRun,lossConsent){
 .catalog-list .product-foot :deep(.t-button){width:100%}
 @media(max-width:680px){
   .product-filters{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .product-sort:nth-child(even){grid-column:1/-1}
   .product-filters :deep(.t-input),.product-tools :deep(.t-button),.product-batch :deep(.link){min-height:36px}
   .product-batch{gap:8px}
   .product-batch :deep(.grow){display:none}
-  .product-batch :deep(.t-button){flex:1;padding-inline:8px}
+  .product-batch :deep(.t-button){flex:1 1 auto;margin:0;padding-inline:10px;white-space:nowrap}
   .product-tools .sectionHead{flex-wrap:wrap;gap:6px}
   .product-foot :deep(.t-button){min-height:40px}
 }

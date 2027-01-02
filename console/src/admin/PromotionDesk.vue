@@ -2,6 +2,7 @@
 import {OperatorFields,useVerification} from './StaffDesk.vue'
 const verification=useVerification()
 import { ref, computed, onMounted } from 'vue'
+import { onPageRefresh } from '../pageRefresh'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { api } from '../api'
 import { money, time, units } from './model'
@@ -10,6 +11,8 @@ import ChoiceMenu from '../ChoiceMenu.vue'
 import LossWarning from './LossWarning.vue'
 import Promotion from '../Promotion.vue'
 import '../promotion.css'
+import {useView} from '../viewMode'
+const view=useView()
 
 const tabs=['代理模板与规则','代理申请审核','代理与证书管理','提现审批','优惠券监管']
 const props=defineProps({payoutOnly:Boolean})
@@ -45,6 +48,7 @@ async function load(reset=false){
   }catch(e){failure.value=e.message}
 }
 onMounted(()=>load(true))
+onPageRefresh(load)
 async function save(preview=false,lossConsent){
   if(busy.value)return
   busy.value=true
@@ -119,24 +123,44 @@ async function confirm(){
     </section>
     <Promotion v-else-if="tab===4" :platform-template="data.template"/>
     <section v-else class="prCard">
-      <div class="prLine"><h2>{{tabs[tab]}}</h2><t-button variant="outline" :disabled="busy" @click="load()">刷新</t-button></div>
+      <div class="prLine"><h2>{{tabs[tab]}}</h2><ViewSwitch v-model="view"/></div>
       <t-input v-if="tab===2" v-model="search" placeholder="查找代理账号、推广码或证书编号"/>
-      <div class="prScroll">
-        <table v-if="tab===1"><thead><tr><th>申请时间</th><th>申请人</th><th>申请等级</th><th>联系方式 / 说明</th><th>审核状态</th><th>操作</th></tr></thead>
-          <tbody><tr v-for="r in data.applications" :key="r.id"><td>{{time(r.created)}}</td><td>{{name(r.uid)}}</td><td>{{tier(r.currentTier)}} → {{tier(r.targetTier)}}</td><td class="prText">{{r.contact}}<br>{{r.note}}</td><td class="prText">{{state[r.status]}} {{r.rejectReason}}</td>
-            <td><template v-if="r.status==='pending'"><button @click="open(r,'approve','通过申请并签发证书')">通过</button> <button @click="open(r,'reject','驳回申请')">驳回</button></template><template v-else>{{time(r.reviewed)}}</template></td></tr></tbody>
-        </table>
-        <table v-else-if="tab===2"><thead><tr><th>代理 / 账号</th><th>代理等级</th><th>推广码 / 自定义码</th><th>季度进货</th><th>状态</th><th>证书编号 / 状态</th><th>操作</th></tr></thead>
-          <tbody><tr v-for="r in agents" :key="r.uid"><td>{{r.username}}<br>{{r.uid}}</td><td>{{tier(r.tierCode)}}</td><td>{{r.promoCode}} / {{r.customCode||'—'}}</td><td>{{money(r.quarterVolumeFen??r.directVolumeFen)}}</td><td>{{state[r.status]}}</td><td>{{r.certNo||'—'}}<br>{{!r.certNo?'未签发':r.certRevoked?'已吊销':r.status==='active'?'有效':'已暂停'}}</td>
-          <td><button @click="open(r,'tier','调整代理等级')">调整等级</button> <button v-if="r.status==='active'" @click="open(r,'suspend','暂停代理')">暂停</button><button v-else @click="open(r,'activate','恢复代理')">恢复</button>
-          <template v-if="r.tierCode!=='promoter'"> <button @click="open(r,'reissue','重新签发证书')">补发</button> <button v-if="r.certNo&&!r.certRevoked" @click="open(r,'revoke','吊销代理证书')">吊销</button></template></td></tr></tbody>
-        </table>
-        <table v-else><thead><tr><th>申请时间</th><th>账号</th><th>金额</th><th>收款信息</th><th>状态 / 备注</th><th>操作</th></tr></thead>
-          <tbody><tr v-for="r in data.payouts" :key="r.id"><td>{{time(r.created)}}</td><td>{{name(r.uid)}}</td><td>{{money(r.amountFen)}}</td><td class="prText">{{r.accountInfo}}</td><td class="prText">{{state[r.status]}} {{r.note}}</td>
-          <td><template v-if="r.status==='pending'&&r.channel==='withdraw'"><button @click="open(r,'paid','标记已打款')">标记已打款</button> <button @click="open(r,'reject','驳回提现')">驳回</button></template><template v-else>{{time(r.updated)}}</template></td></tr></tbody>
-        </table>
-      </div>
-      <p v-if="!(tab===1?data.applications:tab===2?agents:data.payouts).length">暂无记录</p>
+      <div v-if="tab===1&&data.applications.length" class="tableWrap" :data-view="view"><table class="rows">
+        <thead><tr><th>申请人</th><th>申请等级</th><th>联系方式</th><th>说明</th><th>申请时间</th><th>状态</th><th>操作</th></tr></thead>
+        <tbody><tr v-for="r in data.applications" :key="r.id">
+          <td class="cellTitle">{{name(r.uid)}}<small>{{r.uid}}</small></td>
+          <td data-label="申请等级">{{tier(r.currentTier)}} → {{tier(r.targetTier)}}</td>
+          <td data-label="联系方式">{{r.contact||'—'}}</td>
+          <td data-label="说明"><div>{{r.note||'—'}}<small v-if="r.rejectReason" class="danger">{{r.rejectReason}}</small></div></td>
+          <td data-label="申请时间"><div>{{time(r.created)}}<small v-if="r.reviewed">审核 {{time(r.reviewed)}}</small></div></td>
+          <td class="cellState"><span class="mark" :class="{good:r.status==='approved',bad:r.status==='rejected'}">{{state[r.status]}}</span></td>
+          <td class="cellActs"><template v-if="r.status==='pending'"><button class="link" @click="open(r,'approve','通过申请并签发证书')">通过</button><button class="link danger" @click="open(r,'reject','驳回申请')">驳回</button></template></td>
+        </tr></tbody></table></div>
+      <div v-else-if="tab===2&&agents.length" class="tableWrap" :data-view="view"><table class="rows">
+        <thead><tr><th>代理</th><th>代理等级</th><th>推广码</th><th>季度进货</th><th>证书</th><th>状态</th><th>操作</th></tr></thead>
+        <tbody><tr v-for="r in agents" :key="r.uid">
+          <td class="cellTitle">{{r.username}}<small>{{r.uid}}</small></td>
+          <td data-label="代理等级">{{tier(r.tierCode)}}</td>
+          <td data-label="推广码"><div>{{r.promoCode}}<small v-if="r.customCode">自定义 {{r.customCode}}</small></div></td>
+          <td data-label="季度进货">{{money(r.quarterVolumeFen??r.directVolumeFen)}}</td>
+          <td data-label="证书"><div>{{r.certNo||'未签发'}}<small v-if="r.certNo">{{r.certRevoked?'已吊销':r.status==='active'?'有效':'已暂停'}}</small></div></td>
+          <td class="cellState"><span class="mark" :class="{good:r.status==='active',bad:r.status==='suspended'}">{{state[r.status]}}</span></td>
+          <td class="cellActs"><button class="link" @click="open(r,'tier','调整代理等级')">调整等级</button>
+            <template v-if="r.tierCode!=='promoter'"><button class="link" @click="open(r,'reissue','重新签发证书')">补发证书</button><button v-if="r.certNo&&!r.certRevoked" class="link danger" @click="open(r,'revoke','吊销代理证书')">吊销证书</button></template>
+            <button v-if="r.status==='active'" class="link danger" @click="open(r,'suspend','暂停代理')">暂停</button><button v-else class="link" @click="open(r,'activate','恢复代理')">恢复</button></td>
+        </tr></tbody></table></div>
+      <div v-else-if="tab===3&&data.payouts.length" class="tableWrap" :data-view="view"><table class="rows">
+        <thead><tr><th>账号</th><th>金额</th><th>收款信息</th><th>备注</th><th>申请时间</th><th>状态</th><th>操作</th></tr></thead>
+        <tbody><tr v-for="r in data.payouts" :key="r.id">
+          <td class="cellTitle">{{name(r.uid)}}<small>{{r.uid}}</small></td>
+          <td data-label="金额">{{money(r.amountFen)}}</td>
+          <td data-label="收款信息">{{r.accountInfo||'—'}}</td>
+          <td data-label="备注">{{r.note||'—'}}</td>
+          <td data-label="申请时间"><div>{{time(r.created)}}<small v-if="r.status!=='pending'&&r.updated">处理 {{time(r.updated)}}</small></div></td>
+          <td class="cellState"><span class="mark" :class="{good:['paid','approved'].includes(r.status),bad:r.status==='rejected'}">{{state[r.status]}}</span></td>
+          <td class="cellActs"><template v-if="r.status==='pending'&&r.channel==='withdraw'"><button class="link" @click="open(r,'paid','标记已打款')">标记已打款</button><button class="link danger" @click="open(r,'reject','驳回提现')">驳回</button></template></td>
+        </tr></tbody></table></div>
+      <p v-else class="prBlank">暂无记录</p>
     </section>
   </template>
   <LossWarning :visible="!!warning" :evaluation="warning" :loading="busy" @close="warning=null" @confirm="save(false,$event)"/>
@@ -155,6 +179,7 @@ async function confirm(){
 </template>
 
 <style scoped>
+.prBlank{padding:36px 12px;text-align:center;color:var(--sub);background:var(--soft);border-radius:10px}
 .prEditor{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
 .prEditor label,.prGrid label{display:grid;gap:4px;grid-template-columns:minmax(0,1fr)}
 </style>

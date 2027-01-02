@@ -9,12 +9,16 @@ import { time, units } from './admin/model'
 import SectionTabs from './SectionTabs.vue'
 import ChoiceMenu from './ChoiceMenu.vue'
 import Pager from './Pager.vue'
+import ViewSwitch from './ViewSwitch.vue'
+import {useView} from './viewMode'
 import './promotion.css'
 
 const props = defineProps({ avatar:[Object,Number,String], user:[Object,String], platformTemplate:Object })
 const emit = defineEmits(['refresh'])
 const platform = computed(()=>!!props.platformTemplate)
 const tabs = ['推广信息','优惠券','发送站内信','收益明细','客户消费','我的客户']
+const view=useView()
+const heads=computed(()=>tab.value===3?['类型','时间','说明 / 来源订单','计入采购量','收益金额','状态']:tab.value===4?['客户','时间','订单号','消费金额','采购量','来源渠道','产生收益','状态']:['客户名称 / 账号','注册时间','来源渠道','有效状态','累计消费','快捷操作'])
 const tab=ref(platform.value?1:0), data=ref(), ranks=ref([]), expanded=ref(false)
 const tpl=computed(()=>props.platformTemplate || data.value?.template)
 const defaultTips=[
@@ -316,11 +320,19 @@ function printCert(){window.print()}
       <div class="prGrid"><div v-for="(label,key) in {cases:'优秀推广案例',methods:'常用推广方式'}" :key="key" class="prInset"><h3>{{label}}</h3><ul><li v-for="(v,i) in tpl[key]" :key="i">{{v}}</li></ul></div></div>
     </template>
     <template v-else-if="tab===1">
-      <div class="prLine"><h2>优惠券</h2><t-button :disabled="!platform&&!agent" @click="newCoupon()">{{platform?'新建平台优惠券':'新建下级优惠券'}}</t-button></div>
+      <div class="prLine"><h2>优惠券</h2><t-button :disabled="!platform&&!agent" @click="newCoupon()">{{platform?'新建平台优惠券':'新建下级优惠券'}}</t-button><ViewSwitch v-if="rows.length" v-model="view"/></div>
       <p>最低折扣底线 {{pct(tpl.minPayBps)}}。{{platform?'平台券同样受模板底线限制。':'仅生效合作伙伴可发券，发券不可低于您的采购折率或系统模板底线。'}}</p>
-      <div class="prScroll"><table><thead><tr><th v-if="platform">发行方</th><th>优惠码 / 名称</th><th>规则</th><th>已用 / 上限</th><th>对象</th><th>过期时间</th><th>状态</th><th>操作</th></tr></thead>
-        <tbody><tr v-for="r in rows" :key="r.id"><td v-if="platform">{{r.scope==='admin'?'平台':r.issuerUid}}</td><td>{{r.code}}<br>{{r.title}}</td><td>满 {{money(r.minOrderFen)}} {{r.kind==='percent'?'付 '+pct(r.valueNum):'减 '+money(r.valueNum)}}</td><td>{{r.usedCount}} / {{r.maxUses}}</td><td>{{clientName(r.targetUid)||'公开领用'}}</td><td>{{time(r.expiresAt)}}</td><td>{{!r.active?'已停用':r.expiresAt<=Date.now()?'已过期':r.usedCount>=r.maxUses?'已用完':'已启用'}}</td>
-        <td><button @click="copy(r.code)">复制码</button> <button :disabled="busy" @click="submit(couponPath+'/'+r.id+'/toggle',{active:!r.active},'状态已更新')">{{r.active?'停用':'启用'}}</button></td></tr></tbody></table></div>
+      <div v-if="rows.length" class="tableWrap" :data-view="view"><table class="rows"><thead><tr><th>优惠码 / 名称</th><th v-if="platform">发行方</th><th>规则</th><th>已用 / 上限</th><th>对象</th><th>过期时间</th><th>状态</th><th>操作</th></tr></thead>
+        <tbody><tr v-for="r in rows" :key="r.id">
+          <td class="cellTitle">{{r.code}}<small>{{r.title}}</small></td>
+          <td v-if="platform" data-label="发行方">{{r.scope==='admin'?'平台':r.issuerUid}}</td>
+          <td data-label="规则">满 {{money(r.minOrderFen)}} {{r.kind==='percent'?'付 '+pct(r.valueNum):'减 '+money(r.valueNum)}}</td>
+          <td data-label="已用 / 上限">{{r.usedCount}} / {{r.maxUses}}</td>
+          <td data-label="对象">{{clientName(r.targetUid)||'公开领用'}}</td>
+          <td data-label="过期时间">{{time(r.expiresAt)}}</td>
+          <td class="cellState"><span class="mark" :class="{good:r.active&&r.expiresAt>Date.now()&&r.usedCount<r.maxUses}">{{!r.active?'已停用':r.expiresAt<=Date.now()?'已过期':r.usedCount>=r.maxUses?'已用完':'已启用'}}</span></td>
+          <td class="cellActs"><button type="button" class="link" @click="copy(r.code)">复制码</button><button type="button" class="link" :disabled="busy" @click="submit(couponPath+'/'+r.id+'/toggle',{active:!r.active},'状态已更新')">{{r.active?'停用':'启用'}}</button></td>
+        </tr></tbody></table></div>
     </template>
     <template v-else-if="tab===2">
       <div class="prLine"><ChoiceMenu v-if="!broadcast" v-model="target" label="接收客户" search="查找客户" :choices="choices" v-slot="{item}">{{item.label}}</ChoiceMenu><t-checkbox v-model="broadcast">群发给全部名下客户</t-checkbox></div>
@@ -329,15 +341,39 @@ function printCert(){window.print()}
       <h3>发送记录</h3><div v-for="r in rows" :key="r.id" class="prInset"><small>{{time(r.created)}}　发给 {{clientName(r.recipientUid)}}</small><h3>{{r.title}}</h3>{{r.body.slice(0,120)}}</div>
     </template>
     <template v-else>
-      <div class="prLine" v-if="tab===3"><ChoiceMenu v-model="filter" label="收益类型" :choices="options(kinds)" v-slot="{item}">{{item.label}}</ChoiceMenu></div>
-      <div class="prLine" v-if="tab===5"><t-input v-model="search" placeholder="搜索客户名称、账号或来源" @enter="query=search.trim()"/><t-button @click="query=search.trim()">搜索</t-button></div>
+      <div class="prLine" v-if="tab===3"><ChoiceMenu v-model="filter" label="收益类型" :choices="options(kinds)" v-slot="{item}">{{item.label}}</ChoiceMenu><ViewSwitch v-if="rows.length" v-model="view"/></div>
+      <div class="prLine prEnd" v-if="tab===4&&rows.length"><ViewSwitch v-model="view"/></div>
+      <div class="prLine" v-if="tab===5"><t-input v-model="search" placeholder="搜索客户名称、账号或来源" @enter="query=search.trim()"/><t-button @click="query=search.trim()">搜索</t-button><ViewSwitch v-if="rows.length" v-model="view"/></div>
       <Pager v-model:page="page" v-model:size="size" :total="total" :disabled="loading" @turn="load">
-        <div class="prScroll"><table>
-          <thead><tr><th v-for="h in (tab===3?['时间','类型','说明 / 来源订单','计入采购量','收益金额','状态']:tab===4?['时间','客户','订单号','消费金额','采购量','来源渠道','产生收益','状态']:['客户名称 / 账号','注册时间','来源渠道','有效状态','累计消费','快捷操作'])" :key="h">{{h}}</th></tr></thead>
+        <div v-if="rows.length" class="tableWrap" :data-view="view"><table class="rows">
+          <thead><tr><th v-for="h in heads" :key="h">{{h}}</th></tr></thead>
           <tbody><tr v-for="r in rows" :key="r.id||r.uid">
-            <template v-if="tab===3"><td>{{time(r.created)}}</td><td>{{payout?(r.channel==='wallet'?'转余额':'提现'):kinds[r.kind]||r.kind}}</td><td>{{r.orderId||r.detail||r.note||r.id}}</td><td>{{money(r.volumeFen)}}</td><td :class="{prReversal:r.kind==='clawback'}">{{payout?'−':''}}{{money(r.amountFen)}}</td><td>{{r.channel==='wallet'&&r.status==='paid'?'已转入':status[r.status]||r.status}}</td></template>
-            <template v-else-if="tab===4"><td>{{time(r.created)}}</td><td>{{clientName(r.clientUid)}}</td><td>{{r.orderId}}</td><td>{{money(r.paidFen)}}</td><td>{{money(r.volumeFen)}}</td><td>{{r.s||'—'}}</td><td>{{money(r.earningsFen??r.commissionFen)}}</td><td>{{status[r.status]||r.status}}</td></template>
-            <template v-else><td>{{r.username}}<br>{{r.uid}}</td><td>{{time(r.created)}}</td><td>{{r.s||'—'}}</td><td>{{r.valid?'有效':'无效'}}</td><td>{{money(r.totalSpendFen)}}</td><td><button :disabled="!r.valid||!agent" @click="newCoupon(r.uid)">发券</button> <button :disabled="!r.valid||!active" @click="target=r.uid;broadcast=false;tab=2">发站内信</button></td></template>
+            <template v-if="tab===3">
+              <td class="cellTitle">{{payout?(r.channel==='wallet'?'转余额':'提现'):kinds[r.kind]||r.kind}}</td>
+              <td :data-label="heads[1]">{{time(r.created)}}</td>
+              <td :data-label="heads[2]">{{r.orderId||r.detail||r.note||r.id}}</td>
+              <td :data-label="heads[3]">{{money(r.volumeFen)}}</td>
+              <td :data-label="heads[4]" :class="{prReversal:r.kind==='clawback'}">{{payout?'−':''}}{{money(r.amountFen)}}</td>
+              <td class="cellState"><span class="mark">{{r.channel==='wallet'&&r.status==='paid'?'已转入':status[r.status]||r.status}}</span></td>
+            </template>
+            <template v-else-if="tab===4">
+              <td class="cellTitle">{{clientName(r.clientUid)}}</td>
+              <td :data-label="heads[1]">{{time(r.created)}}</td>
+              <td :data-label="heads[2]">{{r.orderId}}</td>
+              <td :data-label="heads[3]">{{money(r.paidFen)}}</td>
+              <td :data-label="heads[4]">{{money(r.volumeFen)}}</td>
+              <td :data-label="heads[5]">{{r.s||'—'}}</td>
+              <td :data-label="heads[6]">{{money(r.earningsFen??r.commissionFen)}}</td>
+              <td class="cellState"><span class="mark">{{status[r.status]||r.status}}</span></td>
+            </template>
+            <template v-else>
+              <td class="cellTitle">{{r.username}}<small>{{r.uid}}</small></td>
+              <td :data-label="heads[1]">{{time(r.created)}}</td>
+              <td :data-label="heads[2]">{{r.s||'—'}}</td>
+              <td class="cellState"><span class="mark" :class="{good:r.valid}">{{r.valid?'有效':'无效'}}</span></td>
+              <td :data-label="heads[4]">{{money(r.totalSpendFen)}}</td>
+              <td class="cellActs"><button type="button" class="link" :disabled="!r.valid||!agent" @click="newCoupon(r.uid)">发券</button><button type="button" class="link" :disabled="!r.valid||!active" @click="target=r.uid;broadcast=false;tab=2">发站内信</button></td>
+            </template>
           </tr></tbody>
         </table></div>
       </Pager>

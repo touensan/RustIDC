@@ -260,8 +260,6 @@ svg.t-icon {
 .emptyInventory .t-button { margin-top: 6px; }
 .inventory .tableWrap { border-radius: 7px; }
 .inventory th { font-weight: 600; }
-.inventory .links .link { text-decoration: underline; text-underline-offset: 4px; text-decoration-color: var(--stroke); }
-.inventory .links .link:hover { text-decoration-color: currentColor; }
 
 /* Keep TDesign states and keyboard focus while giving actions a clear hierarchy. */
 .t-checkbox .t-checkbox__input {
@@ -1038,60 +1036,6 @@ tr:hover td {
   }
 }
 @media (max-width: 650px) {
-  .inventory .tableWrap {
-    overflow: visible;
-  }
-  .inventory table.resources,
-  .inventory .resources tbody {
-    display: block;
-    white-space: normal;
-  }
-  .inventory .resources thead {
-    display: none;
-  }
-  .inventory .resources tr {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 10px;
-    padding: 16px 0;
-    border-top: 1px solid var(--edge);
-    align-items: start;
-  }
-  .inventory .resources td {
-    border: 0;
-    padding: 0;
-    font-size: 13px;
-    overflow-wrap: anywhere;
-  }
-  .inventory .resources td:first-child {
-    grid-column: 1;
-    grid-row: 1;
-  }
-  .inventory .resources td:nth-child(4) {
-    grid-column: 2;
-    grid-row: 1;
-    text-align: right;
-  }
-  .inventory .resources td:nth-child(3) {
-    text-align: right;
-  }
-  .inventory .resources td:nth-child(3) small {
-    justify-content: flex-end;
-  }
-  .inventory .resources td:nth-child(5) {
-    align-self: center;
-  }
-  .inventory .resources td:last-child {
-    align-self: center;
-    justify-self: end;
-  }
-  .inventory .resources .name {
-    max-width: 100%;
-    font-size: 14px;
-  }
-  .inventory .resourceName > div {
-    min-width: 0;
-  }
   .inventory .t-pagination {
     flex-wrap: wrap;
     gap: 10px;
@@ -1120,9 +1064,6 @@ tr:hover td {
   max-width: 100%;
 }
 @media (max-width: 650px) {
-  .inventory .resources tr:hover td {
-    background: none;
-  }
   .detailBody .tabsRow {
     font-size: 13px;
   }

@@ -41,8 +41,11 @@ import {time} from './model'
 import UserAvatar from '../UserAvatar.vue'
 import SectionTabs from '../SectionTabs.vue'
 import ChoiceMenu from '../ChoiceMenu.vue'
+import {useView} from '../viewMode'
+import {onPageRefresh} from '../pageRefresh'
 
 const props=defineProps({user:Object})
+const view=useView()
 const fallback=ref(), actor=computed(()=>props.user||fallback.value)
 const manage=computed(()=>actor.value?.permissions?.some(p=>p==='*'||p==='security.manage')
   ?? (actor.value?.roleCode==='super_admin'))
@@ -80,6 +83,7 @@ onMounted(async()=>{
 })
 watch(()=>props.user?.id,()=>{tab.value=0;close();load()})
 watch(tab,()=>policyAuth.reset())
+onPageRefresh(()=>{if(tab.value<2)load()})
 function close(){
   dialog.value=draft.value=null
   operator.reset()
@@ -135,33 +139,34 @@ async function savePolicy(){
   <SectionTabs v-model="tab" :items="tabs"/>
   <p v-if="failure" role="alert">{{failure}} <button class="link" @click="load">重新加载</button></p>
   <section v-if="tab===0" class="panel">
-    <div class="line"><div><h2>员工账号</h2><small>共 {{staff.length}} 人，可分别设置角色和启停</small></div><t-button :disabled="!roles.length||busy" @click="edit('staff')"><template #icon><Glyph n="Add"/></template>新增员工</t-button></div>
+    <div class="line"><div><h2>员工账号</h2><small>共 {{staff.length}} 人，可分别设置角色和启停</small></div><div class="line"><ViewSwitch v-if="staff.length" v-model="view"/><t-button :disabled="!roles.length||busy" @click="edit('staff')"><template #icon><Glyph n="Add"/></template>新增员工</t-button></div></div>
     <p v-if="!staff.length" class="blank">{{loading?'正在读取员工…':'暂无员工账号'}}</p>
-    <ul v-else class="people">
-      <li v-for="s in staff" :key="s.uid" :class="{stopped:!s.active}">
-        <UserAvatar :seed="s.username||s.name||s.uid" size="40px"/>
-        <div class="who"><b>{{s.username||s.name}}<span v-if="s.uid===actor?.id" class="badge">当前账号</span></b><small>{{s.email}}</small></div>
-        <dl>
-          <div><dt>账号</dt><dd>{{s.accountNo??'—'}}</dd></div>
-          <div><dt>角色</dt><dd><span class="badge" :class="{active:s.roleName}">{{s.roleName||'角色已失效'}}</span></dd></div>
-          <div><dt>在线会话</dt><dd>{{s.activeSessions??s.sessionCount??'—'}}</dd></div>
-          <div><dt>状态</dt><dd><span class="badge" :class="s.active?'active':'off'">{{s.active?'启用':'停用'}}</span></dd></div>
-        </dl>
-        <t-button v-if="s.uid!==actor?.id" theme="default" variant="outline" :disabled="busy||!roles.length" @click="edit('staff',s)">编辑</t-button>
-      </li>
-    </ul>
+    <div v-else class="tableWrap" :data-view="view"><table class="rows">
+      <thead><tr><th>员工</th><th>账号</th><th>角色</th><th>在线会话</th><th>状态</th><th>操作</th></tr></thead>
+      <tbody><tr v-for="s in staff" :key="s.uid">
+        <td class="cellTitle"><div class="who"><UserAvatar :seed="s.username||s.name||s.uid" size="36px"/><div>{{s.username||s.name}}<small>{{s.email}}</small></div></div></td>
+        <td data-label="账号">{{s.accountNo??'—'}}</td>
+        <td data-label="角色"><span :class="{danger:!s.roleName}">{{s.roleName||'角色已失效'}}</span></td>
+        <td data-label="在线会话">{{s.activeSessions??s.sessionCount??'—'}}</td>
+        <td class="cellState"><span class="mark" :class="s.active?'good':'bad'">{{s.active?'启用':'停用'}}</span></td>
+        <td class="cellActs"><button v-if="s.uid!==actor?.id" class="link" :disabled="busy||!roles.length" @click="edit('staff',s)">编辑</button><span v-else class="quiet">当前账号</span></td>
+      </tr></tbody>
+    </table></div>
   </section>
   <template v-else-if="tab===1">
-    <div class="line"><h2>角色与权限</h2><t-button :disabled="busy||!catalog.length" @click="edit('role')">新建角色</t-button></div>
-    <div class="cards">
-      <article v-for="r in roles" :key="r.id" class="panel">
-        <div class="line"><b>{{r.name}}</b><span class="badge">{{r.isSystem?'系统内置':'自定义'}}</span></div>
-        <small>{{r.code}} · {{r.permissions.includes('*')?'全部权限':r.permissions.length+' 项权限'}}</small>
-        <p v-if="r.description">{{r.description}}</p>
-        <div class="actions"><button class="link" :disabled="busy" @click="edit('role',r)">编辑权限</button>
-          <button v-if="!r.isSystem" class="danger" :disabled="busy" @click="edit('delete',r)">删除角色</button></div>
-      </article>
-    </div>
+    <section class="panel">
+    <div class="line"><div><h2>角色与权限</h2><small>共 {{roles.length}} 个角色</small></div><div class="line"><ViewSwitch v-model="view"/><t-button :disabled="busy||!catalog.length" @click="edit('role')"><template #icon><Glyph n="Add"/></template>新建角色</t-button></div></div>
+    <div class="tableWrap" :data-view="view"><table class="rows">
+      <thead><tr><th>角色</th><th>权限</th><th>说明</th><th>类型</th><th>操作</th></tr></thead>
+      <tbody><tr v-for="r in roles" :key="r.id">
+        <td class="cellTitle">{{r.name}}<small>{{r.code}}</small></td>
+        <td data-label="权限">{{r.permissions.includes('*')?'全部权限':r.permissions.length+' 项'}}</td>
+        <td data-label="说明">{{r.description||'—'}}</td>
+        <td class="cellState"><span class="mark">{{r.isSystem?'系统内置':'自定义'}}</span></td>
+        <td class="cellActs"><button class="link" :disabled="busy" @click="edit('role',r)">编辑权限</button><button v-if="!r.isSystem" class="link danger" :disabled="busy" @click="edit('delete',r)">删除</button></td>
+      </tr></tbody>
+    </table></div>
+    </section>
   </template>
     <form v-else-if="policy" class="panel narrow" @submit.prevent="savePolicy">
       <div><h2>后台访问限制</h2><small>只允许名单内的 IP 打开运营后台。留空不限制。</small></div>
@@ -237,33 +242,19 @@ async function savePolicy(){
 .staffDesk>.panel{margin-top:14px;padding:20px}
 .panel h2+small{display:block;margin-top:3px}
 .blank{text-align:center;color:var(--sub);padding:30px 12px}
-.people{display:grid;gap:10px;list-style:none;margin:0;padding:0}
-.people li{display:grid;grid-template-columns:40px minmax(150px,1.1fr) minmax(0,2fr) auto;align-items:center;gap:14px;padding:14px 16px;border:1px solid var(--edge);border-radius:12px;min-width:0}
-.people li.stopped{background:var(--soft)}
-.who{display:grid;gap:2px;min-width:0}
-.who b{display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-weight:600}
-.people dl{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:0}
-.people dt{font-size:12px;color:var(--sub);margin-bottom:3px}
-.people dd{margin:0;font-variant-numeric:tabular-nums}
-.badge.off{color:var(--danger);background:color-mix(in srgb,var(--danger) 9%,var(--surface))}
+.who{display:flex;align-items:center;gap:10px;min-width:0}
+.who>div:last-child{min-width:0}
 .panel{padding:16px;border:1px solid var(--edge);background:var(--surface);border-radius:12px}
 .soft{background:var(--soft);gap:9px}
 .panel .link{justify-self:start}
-.badge{display:inline-block;border-radius:20px;padding:4px 9px;background:var(--soft);color:var(--sub);font-size:13px}
-.badge.active{color:var(--accent);background:var(--mint-wash)}
 .modalBody{max-height:68dvh;overflow:auto;padding:3px 6px}
 label:not(.check){gap:6px}
 input[type=checkbox]{accent-color:var(--mint-solid)}
 input:not([type=checkbox]),textarea{box-sizing:border-box;width:100%;min-width:0;border:1px solid var(--stroke);border-radius:8px;color:inherit;background:var(--surface);padding:9px 11px;font-size:16px}
 textarea{resize:vertical}
-@media(max-width:900px){
-  .people li{grid-template-columns:40px minmax(0,1fr) auto}
-  .people dl{grid-column:1/-1;grid-row:2;padding-top:12px;border-top:1px solid var(--edge)}
-}
 @media(max-width:540px){
-  .people dl{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .line>.line{width:100%}
   .staffDesk>.panel{padding:14px}
-  .people li{padding:12px}
 }
 @media(max-width:540px){.panel{padding:12px}.staffDesk :deep(.sectionTabs button){flex:1 1 0;white-space:normal;padding-inline:4px;min-width:0}}
 </style>

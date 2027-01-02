@@ -1,9 +1,12 @@
 <script setup>
 import {onMounted,ref} from 'vue'
+import {onPageRefresh} from '../pageRefresh'
 import {api} from '../api'
 import {money,units} from './model'
 import {OperatorFields,useVerification} from './StaffDesk.vue'
 import ChoiceMenu from '../ChoiceMenu.vue'
+import {useView} from '../viewMode'
+const view=useView()
 const props=defineProps({write:Boolean,costs:Boolean})
 const states={estimated:"按报价暂估",exception:"余额差异常",reviewed:"已人工核销",submitted:'已向上游提交工单',refunded:'上游已退',rejected:'上游拒绝'}
 const choices=Object.entries(states).slice(3).map(([id,label])=>({id,label}))
@@ -27,23 +30,25 @@ async function submit(){
   catch(e){verification.failed(e)}finally{busy.value=false}
 }
 onMounted(()=>load())
+onPageRefresh(()=>load(page.value))
 </script>
 <template>
 <p v-if="costs">按报价暂估。余额变化仅供核对，实际支出与报价一致时才能核销。</p>
 <p v-else>这里仅登记雨云工单。向客户退款需另行审批，登记不会退订或释放实例。</p>
-<form class="rdFilter" @submit.prevent="load()"><t-input v-model="term" :placeholder="costs?'订单号':'订单号或工单号'"  clearable/><t-button type="submit" variant="outline" :disabled="busy">查询</t-button><t-button v-if="write&&!costs" @click="edit()">登记工单</t-button></form>
+<form class="rdFilter" @submit.prevent="load()"><t-input v-model="term" :placeholder="costs?'订单号':'订单号或工单号'"  clearable/><t-button type="submit" variant="outline" :disabled="busy">查询</t-button><t-button v-if="write&&!costs" @click="edit()">登记工单</t-button><ViewSwitch v-if="data.items?.length" v-model="view"/></form>
 <p v-if="err" role="alert">{{err}}</p>
 <div v-if="data.items&&!costs" class="rdKpi"><div>上游实退<strong>{{money(data.upstream)}}</strong></div><div>客户已批退款<strong>{{money(data.customer)}}</strong></div><div>差额（上游减客户）<strong>{{money(data.upstream-data.customer)}}</strong></div></div>
 <p v-if="!data.total && !busy">暂无记录</p>
-<div class="rdBox" v-for="r in data.items" :key="r.oid">
-<template v-if="costs">
-<div class="rdFlex"><b>{{r.oid}}</b>{{states[r.settlement]}} · {{money(r.cost)}}<t-button v-if="write&&r.settlement!=='reviewed'" variant="text" @click="edit(r)">核销</t-button></div>
-<p>余额旁证 {{money(r.beforeFen)}} → {{money(r.afterFen)}}</p>{{r.note}}
-</template>
-<template v-else>
-<div class="rdFlex"><b>{{r.oid}} · {{r.ticket}}</b>{{states[r.state]}}<t-button v-if="write && r.state==='submitted'" variant="text" @click="edit(r)">更新结果</t-button></div>
-<p>上游 {{money(r.amount)}}　客户 {{money(r.customer)}}　差额 {{money(r.amount-r.customer)}}</p>{{r.note}}</template>
-</div>
+<div v-if="data.items?.length" class="tableWrap" :data-view="view"><table class="rows">
+<thead v-if="costs"><tr><th>订单号</th><th>暂估成本</th><th>余额旁证</th><th>备注</th><th>状态</th><th v-if="write">操作</th></tr></thead>
+<thead v-else><tr><th>订单 / 工单</th><th>上游实退</th><th>客户已退</th><th>差额</th><th>备注</th><th>状态</th><th v-if="write">操作</th></tr></thead>
+<tbody><tr v-for="r in data.items" :key="r.oid">
+<template v-if="costs"><td class="cellTitle">{{r.oid}}</td><td data-label="暂估成本">{{money(r.cost)}}</td><td data-label="余额旁证">{{money(r.beforeFen)}} → {{money(r.afterFen)}}</td></template>
+<template v-else><td class="cellTitle">{{r.oid}}<small>工单 {{r.ticket}}</small></td><td data-label="上游实退">{{money(r.amount)}}</td><td data-label="客户已退">{{money(r.customer)}}</td><td data-label="差额">{{money(r.amount-r.customer)}}</td></template>
+<td data-label="备注">{{r.note||'—'}}</td>
+<td class="cellState"><span class="mark" :class="{good:['reviewed','refunded'].includes(costs?r.settlement:r.state),bad:['exception','rejected'].includes(costs?r.settlement:r.state)}">{{states[costs?r.settlement:r.state]}}</span></td>
+<td v-if="write" class="cellActs"><button v-if="costs&&r.settlement!=='reviewed'" class="link" @click="edit(r)">核销</button><button v-else-if="!costs&&r.state==='submitted'" class="link" @click="edit(r)">更新结果</button></td>
+</tr></tbody></table></div>
 <div class="rdFlex" v-if="data.total>10"><t-button :disabled="page===1||busy" @click="load(page-1)">上一页</t-button>{{page}}<t-button :disabled="page*10>=data.total||busy" @click="load(page+1)">下一页</t-button></div>
 <t-dialog v-if="form" visible :header="costs?'核销试用成本':'登记雨云工单'"  width="min(460px,94vw)" :footer="false" :close-on-overlay-click="false" @close="!busy&&(form=null)">
 <form class="rdForm" @submit.prevent="submit">
@@ -62,8 +67,7 @@ onMounted(()=>load())
 .rdFlex{justify-content:space-between}
 .rdFilter{margin:14px 0}.rdFilter>:first-child{flex:1 1 240px;min-width:0}
 .rdKpi{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:18px 0;color:var(--sub)}
-.rdKpi>div,.rdBox{background:var(--soft);border-radius:10px;padding:14px;overflow-wrap:anywhere}
-.rdBox{margin:10px 0;line-height:1.8}
+.rdKpi>div{background:var(--soft);border-radius:10px;padding:14px;overflow-wrap:anywhere}
 .rdKpi strong{display:block;color:var(--ink);font-size:21px;margin-top:6px;font-variant-numeric:tabular-nums}
 .rdForm,.rdForm>label{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
 .rdForm{gap:14px;max-height:68dvh;overflow:auto;padding:2px;color:var(--ink)}

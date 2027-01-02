@@ -8,9 +8,10 @@
 .ex-bar,.ex-actions,.ex-filter,.ex-title,.ex-chips,.ex-range,.ex-switch{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 .ex-bar{justify-content:space-between;margin-bottom:14px}
 .ex :is(h1,h2){font-size:20px;letter-spacing:.02em;margin:0}
-.ex :is(.ex-bar,.ex-filter,.ex-row,.ex-line,.ex-actions)>*,.ex-form>*{min-width:0;max-width:100%}
+.ex :is(.ex-bar,.ex-filter,.ex-row,.ex-actions)>*,.ex-form>*{min-width:0;max-width:100%}
 .ex-kpi{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:16px 0;margin:18px 0 20px;background:var(--soft);border:1px solid var(--edge);border-radius:var(--radius);color:var(--sub);font-size:13px}
 .ex-kpi.ex-admin{grid-template-columns:repeat(6,minmax(0,1fr))}
+.ex>.ex-kpi:first-child{margin-top:0}
 .ex-kpi>div{padding:0 clamp(12px,2cqw,26px);border-inline-start:1px solid var(--stroke)}
 .ex-kpi>div:first-child{border:0}
 .ex-kpi strong{display:block;color:var(--ink);font-size:clamp(18px,2cqw,24px);font-weight:600;line-height:1.3;margin-top:5px}
@@ -28,9 +29,9 @@
 .ex-tools{font-size:13px;color:var(--sub)}
 .ex-tools>span{margin-right:auto}
 .ex-tools .choiceMenu{width:160px}
-.ex-shelf,.ex-table{border-block-start:1px solid var(--edge)}
-.ex-row,.ex-line{display:grid;align-items:center;gap:16px;padding:16px 8px;border-bottom:1px solid var(--edge);font-size:13px;grid-template-columns:minmax(0,1.7fr) minmax(135px,.68fr) minmax(186px,1fr) minmax(100px,.52fr)}
-.ex-row:hover,.ex-line:hover{background:color-mix(in srgb,var(--mint-wash) 33%,var(--surface))}
+.ex-shelf{border-block-start:1px solid var(--edge)}
+.ex-row{display:grid;align-items:center;gap:16px;padding:16px 8px;border-bottom:1px solid var(--edge);font-size:13px;grid-template-columns:minmax(0,1.7fr) minmax(135px,.68fr) minmax(186px,1fr) minmax(100px,.52fr)}
+.ex-row:hover{background:color-mix(in srgb,var(--mint-wash) 33%,var(--surface))}
 .ex-title b{font-size:15px}
 .ex-chips{gap:4px;margin-top:7px}
 .ex-chips span,.ex .tag{font-size:12px;border-radius:4px;padding:2px 6px;background:var(--soft);color:var(--sub)}
@@ -38,11 +39,11 @@
 .ex .tag[data-state=rejected]{background:var(--surface);border:1px solid var(--edge);color:var(--ex-error)}
 .ex .tag:is([data-state=review],[data-state=expired],[data-state=withdrawn]),.ex .tag.ex-premium{background:var(--soft);color:var(--sub)}
 .ex-price{color:var(--ex-accent);font-size:21px;letter-spacing:-.02em}
-.ex-row .ex-actions,.ex-line .ex-actions,.ex-form .ex-actions{justify-content:flex-end}
+.ex-row .ex-actions,.ex-form .ex-actions{justify-content:flex-end}
 .ex-row .ex-actions .t-button{padding-inline:10px}
 .ex-note{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .ex-cards{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(365px,100%),1fr));border:0}
-.ex-cards .ex-row{grid-template-columns:1fr 1.25fr;align-content:space-between;padding:16px;border:1px solid var(--stroke);border-radius:var(--radius);box-shadow:var(--panel-shadow)}
+.ex-cards .ex-row{grid-template-columns:1fr 1.25fr;align-content:space-between;padding:16px;border:1px solid var(--stroke);border-radius:14px}
 .ex-cards .ex-row>:is(:first-child,:last-child){grid-column:1/-1}
 .ex-cards .ex-row .ex-actions{border-top:1px solid var(--edge);padding-top:12px}
 .ex-empty{text-align:center;padding:46px 8px;color:var(--sub)}
@@ -58,8 +59,6 @@
 .ex-grid small{display:block}
 .ex-events{margin:0 0 0 8px;padding-left:18px;list-style:disc;border-left:1px solid var(--stroke);color:var(--sub);font-size:13px}
 .ex-events li::marker{color:var(--mint-line)}
-.ex-line{grid-template-columns:1fr 1.75fr 1fr 1.2fr 1.2fr .85fr 90px;gap:12px;padding:12px 10px}
-.ex-head{background:var(--soft);color:var(--sub)}
 .ex-rules{max-width:780px;padding:8px 0}
 .ex-fields{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
 .ex-rules .ex-bar{margin:0;border-bottom:1px solid var(--edge);padding-bottom:12px}
@@ -67,17 +66,13 @@
 @container(max-width:980px){
  .ex-kpi.ex-admin{grid-template-columns:repeat(3,minmax(0,1fr));row-gap:16px}
  .ex-admin>div:nth-child(4){border:0}
- .ex-line{grid-template-columns:repeat(3,minmax(0,1fr))}
- .ex-head{display:none}
- .ex-line .ex-actions{grid-column:1/-1}
 }
 @container(max-width:800px){
- .ex-view{display:none}
- .ex-shelf,.ex-table{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;border:0}
- .ex-row,.ex-cards .ex-row,.ex-line{grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);border-radius:var(--radius);border:1px solid var(--stroke);padding:14px;gap:12px;box-shadow:var(--panel-shadow)}
- .ex-row>:is(:first-child,:last-child),.ex-line>:nth-child(2){grid-column:1/-1}
- .ex-row .ex-actions,.ex-line .ex-actions{padding-top:12px;border-top:1px solid var(--edge)}
- .ex-line>div:first-child{grid-column:1/-1}
+ .ex .ex-toolbar .ex-view{display:none}
+ .ex-shelf{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;border:0}
+ .ex-row,.ex-cards .ex-row{grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);border-radius:14px;border:1px solid var(--stroke);padding:14px;gap:12px}
+ .ex-row>:is(:first-child,:last-child){grid-column:1/-1}
+ .ex-row .ex-actions{padding-top:12px;border-top:1px solid var(--edge)}
  .ex-filter{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
  .ex-filter :is(.ex-search,.ex-range){grid-column:1/-1}
  .ex-filter .choiceMenu{width:100%}
@@ -90,7 +85,7 @@
  .ex .sectionTabs button{padding-inline:3px;font-size:12px}
  .ex-fields{grid-template-columns:minmax(0,1fr)}
  .ex-bar>.ex-actions{width:100%;justify-content:flex-end}
- .ex-row,.ex-cards .ex-row,.ex-line{padding:12px;gap:10px}
+ .ex-row,.ex-cards .ex-row{padding:12px;gap:10px}
  .ex-row .ex-actions>*{flex:auto;text-align:center}
  .ex-switch button{padding-inline:7px}
  .ex-price{font-size:18px}
@@ -140,7 +135,7 @@
  .ex-toolbar,.ex-drawer{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
  .ex-toolbar .ex-search,.ex-drawer>div,.ex-renew{grid-column:1/-1}
  .ex-toolbar .choiceMenu,.ex-selling .ex-secondary{width:100%}
- .ex-toolbar .ex-view{display:none}
+ .ex .ex-filter .viewSwitch{justify-self:end}
  .ex-stats{gap:4px;font-size:12px}
  .ex-stats span{padding:4px 7px}
  .ex-push{max-width:none}

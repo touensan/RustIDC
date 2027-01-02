@@ -51,6 +51,18 @@
 .native-form p.native-tip{color:var(--td-brand-color)}
 @media(pointer:coarse){.native-form .native-period>input[type=number],.native-form .native-period .t-button{height:38px}}
 
+.nodeHead{display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:12px 20px}
+.nodeHead>div:first-child{flex:1 1 300px;min-width:0}
+.native-area .nodeHead h2{font-size:16px;font-weight:600}
+.nodeHead h2 small{margin-left:4px;font-size:12px;font-weight:400;color:var(--mute)}
+.nodeHead p{margin-top:4px!important}
+.nodeTools{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.native-area .nodeEmpty{padding:28px 16px;text-align:center;border-radius:10px;background:var(--soft)}
+.nodeAccess{display:grid;justify-items:start;gap:10px;padding:16px;border:1px solid var(--stroke);border-radius:12px}
+.nodeAccess>div{display:flex;align-items:center;gap:10px;width:100%}
+.nodeAccess code{flex:1;min-width:0;padding:9px 12px;border-radius:8px;background:var(--soft);overflow-wrap:anywhere;user-select:all}
+@media(max-width:600px){.nodeTools{width:100%;justify-content:space-between}.nodeAccess>div{display:grid}}
+
 .native-head{grid-template-columns:minmax(0,1fr) auto;align-items:center}
 .native-head h1{margin:0 0 4px;font-size:20px;line-height:1.4}
 .native-empty{justify-items:center;text-align:center;gap:10px;padding:44px 20px}
