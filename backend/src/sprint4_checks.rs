@@ -706,8 +706,12 @@ async fn final_security_boundaries() -> Result<()> {
         .bind(now()+60000).execute(db).await?;
     q("INSERT INTO jobs(id,order_id,uid,unit_no,price,cost,state,step,payload,receipt,updated,due)
         VALUES('unpaid','Bopen',?,1,1000,990,'unpaid','','{}','{}',0,0)").bind(&f.user).execute(db).await?;
-    f.call("user","orders/Bopen/pay",json!({}),202).await?;
-    assert_eq!(scalar::<_,i64>("SELECT held FROM orders WHERE id='Bopen'").fetch_one(db).await?,1000);
+    // Maintenance alone permits an existing order. A legacy Public grant without
+    // item/channel scope must still fail closed outside the synthetic driver.
+    let synthetic=cfg!(feature="lab");
+    let result=f.call("user","orders/Bopen/pay",json!({}),if synthetic {202}else{403}).await?;
+    if !synthetic {assert_eq!(result["code"],"NOT_OPEN");}
+    assert_eq!(scalar::<_,i64>("SELECT held FROM orders WHERE id='Bopen'").fetch_one(db).await?,if synthetic {1000}else{0});
     Ok(())
 }
 
@@ -716,7 +720,7 @@ async fn final_security_boundaries() -> Result<()> {
 async fn avatar_contract_mysql() -> Result<()> {
     let f = Fixture::new().await?;
     let db = &f.server.db;
-    assert_eq!(MIGRATIONS.len(), 19);
+    assert_eq!(MIGRATIONS.len(), 24);
     let ids: Vec<String> = scalar("SELECT id FROM agreement_versions WHERE active=1")
         .fetch_all(db).await?;
     let (cookie, proof) = challenge::fixture_proof(db, "auth/register").await?;
@@ -1034,5 +1038,182 @@ async fn enterprise_blocks_personal_mysql() -> Result<()> {
         json!({"realName":"测试","idCard":"000000200001010005","consent":true}),409).await?;
     assert_eq!(result["code"],"KYC_APPROVED");
     assert_eq!(scalar::<_,i64>("SELECT COUNT(*) FROM identity_attempts WHERE uid=?").bind(&f.user).fetch_one(db).await?,0);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore="fresh rustidc_test_* MySQL database and isolated config required"]
+async fn connections_mysql()->Result<()>{
+    let f=Fixture::new().await?;
+    let db=&f.server.db;
+    let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    connections::MOCK.set(listener.local_addr()?).unwrap();
+    static LEGACY:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
+    use std::sync::atomic::Ordering::SeqCst;
+    let mock=Router::new().fallback(|uri:Uri| async move {
+        let data=match uri.path(){
+            "/zjmf_api_login"=>return Json(json!({"status":200,"jwt":id("mock")})).into_response(),
+            "/cart/get_shop_data"=>json!({"currency":{"code":"CNY"},"cart_products":[]}),
+            "/cart/check_page"=>json!({"user_login":true,"user_info":{"id":17,"credit":"80.00"}}),
+            "/host/renewpage" if !LEGACY.load(SeqCst)=>json!({"currency":{"code":"CNY"},"host":{"id":7,"productid":7,"uid":17},"cycle":[{"id":2,"price":"12.00","billingcycle":"monthly"}]}),
+            "/cart/all"=>json!({"count":1,"products":[{"name":"Cloud","products":[{"name":"VM","type":"dcimcloud","id":7}]}]}),
+            "/cart/get_product_config"=>json!({"products":{"id":7,"name":"VM","type":"dcimcloud","hidden":0,"retired":0,"prorata_billing":0,"stock_control":0,"allow_qty":0},
+                "customfields":[],"advanced":[],"product_pricings":[{"code":"CNY","currency":1,"relid":7,"monthly":"10.00"}],
+                "config_links":[1],"config_groups":[{"id":1,"options":[{"id":2,"option_name":"area|Region","linkage_pid":0,"linkage_top_pid":0,"linkage_level":0,"hidden":0,"option_type":6,
+                    "sub":[{"id":3,"config_id":2,"linkage_pid":0,"linkage_top_pid":0,"linkage_level":0,"hidden":0,"option_name":"HK"}]}]}]}),
+            "/cart/get_total"=>return Json(json!({"status":200,"currency":{"code":"CNY","id":1},"products":{"billingcycle":"monthly","product_name":"VM","stock_control":0,
+                "child":[{"option_name":"Region","suboption_name":"HK"}],"signal_price":"10","signal_setupfee":"0","sale_total":"10","setupfee_total":"0","sale_setupfee_total":"0","total":"10"}})).into_response(),
+            _=>return StatusCode::NOT_FOUND.into_response()
+        };
+        Json(json!({"status":200,"data":data})).into_response()
+    });
+    tokio::spawn(async move{axum::serve(listener,mock).await.unwrap()});
+    let key=id("K");
+    let base="admin/providers/connections";
+    let create=format!("{base}/create");
+    let mut body=json!({"name":"A","driver":"mofang","origin":"https://a.invalid","owner":"17","login":id("L"),"apiKey":key});
+    f.call("audit",&create,body.clone(),403).await?;
+    f.call("admin",&create,body.clone(),403).await?;
+    body["password"]=json!(f.password);
+    f.call("admin",&create,body.clone(),422).await?;
+    body["upstreamMinRateBps"]=json!(9000);
+    body["owner"]=json!("18");
+    f.call("admin",&create,body.clone(),422).await?;
+    let mut keys=vec![];
+    let mut lines=vec![];
+    for name in ["a","b"]{
+        body["owner"]=json!(if name=="a"{""}else{"17"});
+        LEGACY.store(name=="b",SeqCst);
+        body["origin"]=json!(format!("https://{name}.invalid"));
+        body["lossConsent"]=V::Null;
+        let risk=f.call("admin",&create,body.clone(),409).await?;
+        assert_eq!(risk["code"],"LOSS_RISK_CONFIRM_REQUIRED");
+        body["lossConsent"]=json!({"acknowledged":true,"snapshotHash":risk["details"]["snapshotHash"]});
+        let response=f.call("admin",&create,body.clone(),200).await?;
+        assert!(!response.to_string().contains(&key));
+        let k=field(&response,"key",32)?.to_owned();
+        let data=json!({"connection":k});
+        f.call("admin",&format!("{base}/sync"),data.clone(),409).await?;
+        for action in ["test","sync"]{f.call("admin",&format!("{base}/{action}"),data.clone(),200).await?;}
+        let profiles=rain::profiles(&f.server).await?;
+        assert!(!profiles.to_string().contains(&key));
+        assert_eq!(profiles[&k]["connection"]["owner"],"17");
+        let pid=&profiles[&k]["connection"]["items"][0]["pid"];
+        let offer=f.call("admin","admin/offers/import",json!({"connection":k,"pid":pid}),200).await?;
+        let mut o=market::fetch(&f.server,st(&offer,"id")).await?;
+        assert_eq!(connections::quote(&f.server,&o,&json!({"quantity":1,"period":"monthly","options":{"2":"3"}})).await?,(1000,0));
+        let mut tx=db.begin().await?;
+        o["mode"]=json!("fixed");o["value"]=json!(500);
+        let eval=pricing::offer_in_tx(&mut tx,&o).await?;
+        assert!(eval["hasLossRisk"]==true);
+        assert!(pricing::enforce_loss_consent(&mut tx,&f.admin,"offer",st(&o,"id"),&k,&eval,&V::Null).await.is_err());
+        let line=json!({"_merchant":k,"_pid":pid,"offerId":o["id"],"amount":1500,"quantity":1,"version":1,"period":"monthly"});
+        assert!(checkout::supported(&line));
+        assert!(gate::reserve(&mut tx,&f.server,"j",&f.user,"b",&line,"web",1000).await.is_err());
+        tx.rollback().await?;
+        let mut o=market::fetch(&f.server,st(&offer,"id")).await?;
+        o["active"]=json!(true);o["value"]=json!(5000);
+        let mut tx=db.begin().await?;
+        market::store_offer(&mut tx,&mut o,false).await?;
+        tx.commit().await?;
+        let public=market::offer_rows(&f.server,false,Some(st(&o,"id"))).await?;
+        assert_eq!(public[0]["manualFulfilment"],true);
+        assert!(public[0]["supplier"].is_null());
+        let quoted=f.call("user","quotes",json!({"offerId":o["id"],"name":"test","quantity":1,"period":"monthly","options":{"2":"3"}}),200).await?;
+        let order=f.call("user","orders",json!({"quoteId":quoted["quoteId"]}),200).await?;
+        let oid=field(&order,"id",40)?;
+        f.call("user",&format!("orders/{oid}/pay"),json!({}),202).await?;
+        let jid:String=scalar("SELECT id FROM jobs WHERE order_id=? AND state='manual'").bind(oid).fetch_one(db).await?;
+        let expires=chrono::Utc::now().checked_add_months(chrono::Months::new(1)).unwrap().timestamp_millis();
+        let request=json!({"offerId":o["id"],"name":"test","quantity":1,"period":"monthly","options":{"2":"3"}});
+        let disable=|off:bool|q("UPDATE supplier_connections SET enabled=? WHERE id=?").bind(!off).bind(k.clone()).execute(db);
+        let release=json!({"password":f.password,"decision":"release","confirmedNoUpstreamCharge":true,"reason":"模拟未扣款退回"});
+        if name=="a"{
+            let spare=f.call("user","quotes",request.clone(),200).await?;
+            let spare=f.call("user","orders",json!({"quoteId":spare["quoteId"]}),200).await?;
+            let id=st(&spare,"id");
+            f.call("user",&format!("orders/{id}/pay"),json!({}),202).await?;
+            let extra:String=scalar("SELECT id FROM jobs WHERE order_id=?").bind(id).fetch_one(db).await?;
+            disable(true).await?;
+            f.call("admin",&format!("admin/jobs/{extra}/manual"),release.clone(),200).await?;
+            assert_eq!(scalar::<_,i64>("SELECT released-total FROM orders WHERE id=?").bind(id).fetch_one(db).await?,0);
+        }
+        let delivered=f.call("admin",&format!("admin/jobs/{jid}/manual"),json!({"password":f.password,"reference":"7","decision":"deliver",
+            "externalId":"7","reason":"模拟交付核对","address":"192.0.2.7","expires":expires}),200).await?;
+        assert_eq!(delivered["state"],"done");
+        let saved:String=scalar("SELECT external_id FROM instances WHERE source_job=?").bind(&jid).fetch_one(db).await?;
+        assert_eq!(saved,connections::scoped(&k,"7"));
+        let rid:String=scalar("SELECT id FROM instances WHERE source_job=?").bind(&jid).fetch_one(db).await?;
+        let renew=format!("instances/{rid}/renewal-quotes");
+        if name=="a"{
+            f.call("user",&renew,request.clone(),404).await?;
+            disable(false).await?;
+        }
+        let wallet=||scalar::<_,i64>("SELECT balance FROM wallets WHERE uid=?").bind(&f.user).fetch_one(db);
+        let initial=wallet().await?;
+        for refund in [true,false]{
+            if refund && name!="a"{continue}
+            let quoted=f.call("user",&renew,request.clone(),200).await?;
+            let amount=num(&quoted,"amount");
+            assert_eq!(amount,if name=="a"{1560}else{1300});
+            let duplicate=f.call("user",&renew,request.clone(),200).await?;
+            let order=f.call("user","orders",json!({"quoteId":quoted["quoteId"]}),200).await?;
+            let oid=field(&order,"id",40)?;
+            f.call("user","orders",json!({"quoteId":duplicate["quoteId"]}),409).await?;
+            f.call("user",&format!("orders/{oid}/offline"),json!({}),409).await?;
+            f.call("user",&format!("orders/{oid}/pay"),json!({}),202).await?;
+            f.call("user",&format!("orders/{oid}/pay"),json!({}),409).await?;
+            let id:String=scalar("SELECT id FROM jobs WHERE order_id=? AND state='manual' AND step='待人工续费'").bind(oid).fetch_one(db).await?;
+            let path=format!("admin/jobs/{id}/manual");
+            let mut snapshot=parse(scalar("SELECT payload FROM jobs WHERE id=?").bind(&id).fetch_one(db).await?)?;
+            let mut tx=db.begin().await?;
+            connections::paid_snapshot(&mut tx,&snapshot).await?;
+            snapshot["_fulfilment"]["site"]["origin"]=json!("https://other.invalid");
+            assert!(connections::paid_snapshot(&mut tx,&snapshot).await.is_err());
+            tx.rollback().await?;
+            if name=="a"{disable(true).await?;}
+            if refund{
+                f.call("admin",&path,release.clone(),200).await?;
+                assert_eq!(wallet().await?,initial);
+                assert_eq!(views::instance(db,&f.user,&rid).await?["expires"],expires);
+                disable(false).await?;
+                continue
+            }
+            let due=chrono::DateTime::from_timestamp_millis(expires).unwrap().checked_add_months(chrono::Months::new(1)).unwrap().timestamp_millis();
+            let mut proof=json!({"password":f.password,"reference":"8","decision":"deliver","externalId":"7","reason":"模拟续费核对","expires":due});
+            if name=="a"{
+                proof["externalId"]=json!("9");
+                f.call("admin",&path,proof.clone(),409).await?;
+                proof["externalId"]=json!("7");proof["expires"]=json!(expires+86400000);
+                f.call("admin",&path,proof.clone(),409).await?;
+                proof["expires"]=json!(due);
+            }
+            f.call("admin",&path,proof,200).await?;
+            assert_eq!(wallet().await?,initial-amount);
+            let host=views::instance(db,&f.user,&rid).await?;
+            assert_eq!(host["expires"],due);
+            assert_eq!(host["capabilities"],json!(["renew"]));
+            assert_eq!(host["auto"],false);
+            assert_eq!(host["merchant"],k);
+            assert_eq!(host["externalId"],"7");
+        }
+        if name=="a"{
+            let mut host=views::instance(db,&f.user,&rid).await?;
+            host["expires"]=json!(now()+86400000);
+            q("UPDATE instances SET body=? WHERE id=?").bind(host.to_string()).bind(&rid).execute(db).await?;
+            assert_eq!(lifecycle::run_expiry_reminders(&f.server).await?,(1,0));
+            assert_eq!(lifecycle::run_expiry_reminders(&f.server).await?,(0,0));
+        }
+        keys.push(k);lines.push(line);
+    }
+    assert_ne!(lines[0]["_pid"],lines[1]["_pid"]);
+    assert_eq!(scalar::<_,i64>("SELECT COUNT(*) FROM supplier_refs WHERE remote_id='8' AND kind='invoice'").fetch_one(db).await?,2);
+    assert_eq!(scalar::<_,i64>("SELECT COUNT(*) FROM supplier_refs WHERE remote_id='7'").fetch_one(db).await?,6);
+    f.call("admin",&format!("{base}/disable"),json!({"connection":keys[0],"password":f.password}),200).await?;
+    let mut t=db.begin().await?;
+    assert!(connections::active(&mut t,&keys[0]).await.is_err());
+    connections::active(&mut t,&keys[1]).await?;
+    assert!(checkout::available(&mut t,&lines[..1],true).await.is_err());
+    assert_eq!(lines[0]["_merchant"],keys[0]);
     Ok(())
 }

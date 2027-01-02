@@ -62,7 +62,15 @@ pub async fn enqueue_event_in_tx(
         return Ok(());
     };
     event_key.into_checked(96)?;
-    let (subject, body) = render(row.try_get("subject")?, row.try_get("body")?, vars);
+    let (subject, mut body) = render(row.try_get("subject")?, row.try_get("body")?, vars);
+    if event_code=="order_delivered"&&!st(vars,"instructions").is_empty(){
+        let note=st(vars,"instructions");
+        if !body.contains(note){
+            let mut end=body.len().min(65534usize.saturating_sub(note.len()));
+            while !body.is_char_boundary(end){end-=1}
+            body.truncate(end);body.push('\n');body.push_str(note);
+        }
+    }
     let ts = now();
     if row.try_get::<i8,_>("channel_site")? == 1 {
         // The sent record and the message commit together. Separate keys allow both channels.

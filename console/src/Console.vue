@@ -1,5 +1,7 @@
 <script setup>
 import {siteName as defaultSiteName, siteLogo} from './brand.js'
+import { localizedEntry } from './i18n/languages'
+import NativeHosts from './NativeHosts.vue'
 import { LogoutIcon } from 'tdesign-icons-vue-next'
 import UserAvatar from './UserAvatar.vue'
 import { computed,ref,onUnmounted,watch } from 'vue'
@@ -21,6 +23,7 @@ import Account from './Account.vue'
 import { api, getImpersonationState, clearImpersonationState } from './api'
 import PaymentDialog from './PaymentDialog.vue'
 import Modal from './Modal.vue'
+import BrandLogo from './BrandLogo.vue'
 const props = defineProps({ session:Object, gateway: { type: Object, required: true } })
 const c = install(props.gateway,()=>props.session)
 const checkout = ref(null)
@@ -45,6 +48,7 @@ watch([impersonating,expiry],([active,at])=>{
   if(active&&at)expiryTimer=setTimeout(endImpersonation,Math.max(0,at-Date.now()))
 },{immediate:true})
 onUnmounted(()=>clearTimeout(expiryTimer))
+function openWorkspace(){location.assign(localizedEntry(props.session.workspace))}
 async function endImpersonation(){
   if(ending.value)return
   ending.value=true
@@ -58,8 +62,8 @@ async function endImpersonation(){
     }
   }
   clearImpersonationState(localToken)
-  window.history.replaceState(null,'','/console/#/admin/users')
-  location.reload()
+  const target=localizedEntry((await api('/auth/state')).user?.workspace)
+  location.replace(target?target+'/users':'/console/#/login')
 }
 async function logout() {
   if(impersonating.value)return endImpersonation()
@@ -81,8 +85,8 @@ async function logout() {
         <Glyph n="ViewList" />
       </button>
       <button class="brand" @click="c.go()">
-        <img :src="siteLogo" width="32" height="32" alt="" />
-        <b :title="siteName">{{siteName}}</b><span>控制台</span>
+        <BrandLogo><img :src="siteLogo" width="32" height="32" alt="" />
+          <b :title="siteName">{{siteName}}</b></BrandLogo><span>控制台</span>
       </button>
       <button v-if="!c.shop" class="ico wide" :aria-label="c.mini ? '展开侧栏' : '收起侧栏'" @click="c.mini = !c.mini">
         <Glyph :n="c.mini ? 'MenuUnfold' : 'MenuFold'" />
@@ -105,7 +109,7 @@ async function logout() {
       <button class="user" aria-label="我的主页" title="我的主页" @click="c.go('account')">
         <UserAvatar :avatar="c.db.avatar" :seed="c.avatarSeed" :email="c.db.email" size="28px"/><span translate="no">{{ customer }}</span>
       </button>
-      <button v-if="c.db.admin&&!impersonating" class="support" @click="c.go('admin')" aria-label="管理后台"><Glyph n="Setting" class="compactAction"/><span>管理后台</span></button>
+      <button v-if="session?.workspace&&!impersonating" class="support" @click="openWorkspace" :aria-label="session.workspaceLabel"><Glyph n="Setting" class="compactAction"/><span>{{session.workspaceLabel}}</span></button>
       <button v-if="!impersonating" class="logoutBtn" :disabled="c.busy" @click="logout" aria-label="退出" title="退出">
         <LogoutIcon aria-hidden="true"/><span>退出</span>
       </button>
@@ -125,6 +129,7 @@ async function logout() {
           :page="c.page" :db="c.db" :preview="c.db.visitor" :initial="c.param" :related="c.tab" :traffic-request="c.route[3]==='traffic'?(c.route[4]||'any'):''" :disk-request="c.route[3]==='disk'" :refresh="() => c.refresh(false)" />
         <Promotion :avatar="c.db.avatar" v-else-if="c.page==='promotion'" :user="c.db.visitor ? null : c.db.user" @refresh="c.refresh(false)" />
         <Exchange v-else-if="c.page==='exchange'" :cloud="c"/>
+        <NativeHosts v-else-if="c.page==='hosting' && !c.db.visitor && !c.sandbox"/>
         <Developer v-else-if="c.page==='developer'"/>
         <Overview v-else-if="c.page === 'home' || c.page === 'overview'" />
         <Detail v-else-if="c.item" :key="c.param" />

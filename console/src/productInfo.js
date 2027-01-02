@@ -41,10 +41,12 @@ export function specParts(spec){
     .replace(/^系统盘\s*([.\d]+)\s*GB$/i,'$1 GB 系统盘')
     .replace(/^带宽\s*([.\d]+)\s*Mbps$/i,'$1 Mbps'))
 }
+// Dedicated x86 servers are sold by thread count.
+export const coreUnit=o=>/\d 线程/.test(o?.spec)?'线程':'核'
 export function computeSize(o){
   const h=o.hardware
   if(h?.cores>0 && h.memoryGB>0)return [Number(h.cores),Number(h.memoryGB)]
-  const match=o.spec?.match(/([.\d]+)\s*核\s*·\s*(?:内存\s*)?([.\d]+)\s*GB/i)
+  const match=o.spec?.match(/([.\d]+)\s*(?:核|线程)\s*·\s*(?:内存\s*)?([.\d]+)\s*GB/i)
   return match?match.slice(1).map(Number):[]
 }
 export function selectedOptions(config,options){
@@ -61,7 +63,7 @@ export function title(o) {
   const [cpu,ram]=computeSize(o)
   if(o.family==='rgs' && +o.hardware?.cores>0 && +o.hardware?.memoryGB>0)
     return [area(o),o.spec.split(' · ')[0],o.hardware.cores+' 核 '+o.hardware.memoryGB+' GB 起'].join(' · ')
-  const spec=cpu>0&&ram>0?cpu+' 核 '+ram+' GB':o.family==='ros'?o.spec.split(' · ').slice(0,2).join(' · '):o.name
+  const spec=cpu>0&&ram>0?cpu+' '+coreUnit(o)+' '+ram+' GB':o.family==='ros'?o.spec.split(' · ').slice(0,2).join(' · '):o.name
   return unique([area(o)!=='全球'&&area(o),spec]).join(' · ')
 }
 // These are published reference prices, never inputs to the quote request.
@@ -73,13 +75,13 @@ export const perGB = pack => {
   return (exact?'':'约 ')+'¥'+(exact?n.toFixed(2):n.toFixed(4).replace(/0+$/,''))+'/GB'
 }
 export const diskRule='选购时可来回调整。系统盘开通后只能扩容，不能缩小。独立数据盘可以删除，删除前请备份数据。'
-export const packRule='流量用完后会限速。加购按整包收费，单价按包价除以容量折算，不能按 1 GB 单买。'
+export const packRule='上行和下行共用额度，每月补充，剩余叠加到下月。用完后限速，可随时加购，按整包收费。'
 export function details(o) {
   const h=o.hardware||{},cpu=processor(o)
   const spec=specParts(o.spec).filter(t=>!(
     (/流量$/.test(t)&&h.traffic>0)||(/Mbps$/.test(t)&&h.out>0)||t===h.cluster||
     (/硬盘$/.test(t)&&h.diskRates?.length)||(/^0 GB/.test(t))||
-    (computeSize(o).length&&(/核$/.test(t)||/GB 内存$/.test(t)))||
+    (computeSize(o).length&&(/(核|线程)$/.test(t)||/GB 内存$/.test(t)))||
     (o.family==='ros'&&/存储$/.test(t))
   )).join(' · ')
   const route=unique([o.group!==o.region && o.group!==o.region+' · '+o.line && o.group,
@@ -107,7 +109,7 @@ export function collections(rows) {
       const v=(active.length?active:list).map(x=>computeSize(x)[i]).filter(n=>n>0)
       return v.length?unique([String(Math.min(...v)),String(Math.max(...v))]).join('–')+' '+unit:''
     }
-    const range=[span(0,'核'),span(1,'GB')].filter(Boolean).join(' / ')
+    const range=[span(0,coreUnit(o)),span(1,'GB')].filter(Boolean).join(' / ')
     const line=unique([o.group!==location && o.group!==location+' · '+o.line && o.group,o.line!=='默认线路'&&o.line]).join(' · ')
     const prefix=location && location!=='全球'?location:o.category
     const name=unique([prefix,range||o.category]).join(' · ')

@@ -54,7 +54,7 @@ const cards = computed(()=>{
   return [
     ['总销售收入',s.totalSalesFen,'新购 '+money(s.newSalesFen)+' · 续费 '+money(s.renewSalesFen)],
     ['净毛利',s.netProfitFen,'含交易市场手续费',s.netProfitFen<0?'negative':'positive'],
-    ['采购成本',s.procurementCostFen,'已交付商品'],
+    ['采购成本',s.procurementCostFen,'含试用报价暂估，详见退款管理'],
     ['累计退款',s.refundFen,s.refundCount+' 笔'],
     ['渠道充值',s.rechargeFen,'不含订单支付'],
     ['通道手续费',s.gatewayFeeFen,'支付渠道收取'],

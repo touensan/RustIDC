@@ -8,7 +8,7 @@ import ConfigSheet from './ConfigSheet.vue'
 import BandwidthPicker from './BandwidthPicker.vue'
 import StockBadge from './StockBadge.vue'
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
-import { byEntry, families, unique, matches, soldOut } from './selection'
+import { byEntry, families, unique, matches, soldOut, stockLabel } from './selection'
 import { money } from './model'
 import OfferSpecs from './OfferSpecs.vue'
 import RegionFlag from './RegionFlag.vue'
@@ -149,7 +149,7 @@ const hint = computed(()=>props.plan.family==='ros'?'存储空间与带宽按套
   </div>
   <div class="specTools">
     <h3>{{plan.family==='domain'?'域名后缀':'套餐选择'}} <small>{{ results.length }} 项</small></h3>
-    <label v-if="candidates.some(o=>o.stock!=null)"><input type="checkbox" v-model="stock"> 仅看有货</label>
+    <label v-if="candidates.some(o=>o.stock!=null||o.soldOut!=null)"><input type="checkbox" v-model="stock"> 仅看有货</label>
     <input v-if="candidates.length>6" v-model="query" type="search" aria-label="搜索当前套餐" :placeholder="plan.family==='domain'?'搜索后缀':'名称、规格或机型'">
   </div>
   <div v-if="!choices.length" class="pickPages">当前筛选没有匹配项 <button class="link" @click="query='';stock=false">清除筛选</button></div>
@@ -170,7 +170,7 @@ const hint = computed(()=>props.plan.family==='ros'?'存储空间与带宽按套
           <span class="modelName">
             <span class="modelTitle"><span :title="trigger?v.label:undefined">{{v.label}}</span><b v-if="!trigger">{{v.price}}</b></span>
             <span v-if="!trigger" class="modelInfo">
-              <span>{{v.description}}</span><span v-if="!v.disabled && v.offer.stock!=null" class="modelStock">有货 {{v.offer.stock}} 台</span>
+              <span>{{v.description}}</span><span v-if="!v.disabled && (v.offer.stock!=null||v.offer.soldOut!=null)" class="modelStock">{{stockLabel(v.offer)}}</span>
             </span>
           </span>
           <span v-if="trigger" class="modelSwitch">切换</span>

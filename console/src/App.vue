@@ -1,5 +1,6 @@
 <script setup>
 import {siteName as defaultSiteName} from './brand.js'
+import { localizedEntry } from './i18n/languages'
 import PageMotion from './PageMotion.vue'
 import QqMark from './QqMark.vue'
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
@@ -9,7 +10,8 @@ import { newPasswordError, passwordHint } from './password'
 import { createGateway } from './gateway'
 import Console from './Console.vue'
 import StartupError from './StartupError.vue'
-import Admin from './admin/Admin.vue'
+import BrandLogo from './BrandLogo.vue'
+
 
 import SectionTabs from './SectionTabs.vue'
 
@@ -29,6 +31,11 @@ const accepted = shallowRef(false), agreementsLoading = shallowRef(false)
 const agreementFailed=shallowRef(false)
 const consentPending = computed(() => agreementFailed.value || agreementsLoading.value || (agreements.value.length && !accepted.value))
 const titles = {tos:'服务条款',privacy:'隐私政策',refund:'退款规则'}
+const highlights = [
+  ['Server','管理实例','开关机、重装系统和重置密码'],
+  ['Wallet','账单与流水','余额、续费和每笔收支'],
+  ['Service','工单中心','提交问题，随时查看进度'],
+]
 const brand = computed(() => site.value.siteName || defaultSiteName)
 const registrationClosed = computed(() => site.value.registrationOpen === false)
 async function loadSite() {
@@ -54,7 +61,7 @@ async function loadAgreements() {
   } catch { agreementFailed.value=true } finally { await settings; agreementsLoading.value = false }
 }
 function updateTitle() {
-  document.title = (register.value ? '注册' : admin.value ? '管理员登录' : '登录') + ' - ' + brand.value
+  document.title = (register.value ? '注册' : '登录') + ' - ' + brand.value
 }
 const session = shallowRef(null)
 const gateway = shallowRef(null)
@@ -142,7 +149,7 @@ function forgetEmail() {
   try { localStorage.removeItem(rememberedEmail) } catch {}
 }
 readEmail()
-const admin = ref(false), login = ref(false)
+const login = ref(false)
 // Keep a local destination while the user switches between sign-in and registration.
 let destination = ''
 const qqOrder = 'rustidc.qq-offer'
@@ -159,7 +166,7 @@ function resumeProduct(user) {
     sessionStorage.removeItem(qqOrder)
     const { path, expires } = JSON.parse(saved)
     if (Date.now() >= expires || !productRoute.test(path)) return
-    if (user && ['#/home','#/admin'].includes(location.hash)) history.replaceState(null,'',path)
+    if (user && location.hash==='#/home') history.replaceState(null,'',path)
     else if (!user && location.hash==='#/login/qq' && qq.value.pending) destination=path
   } catch {}
 }
@@ -167,7 +174,7 @@ const qq = ref({}), linking = ref(false), redirecting = ref(false)
 const captcha = ref(null), proof = ref(null)
 const submitPath = computed(() => 'auth/' + (linking.value ? 'qq/' : '') + (register.value ? 'register' : 'login'))
 const loginTab = ref(0), emailCode = ref(''), sending = ref(false), countdown = ref(0), sent = ref(false)
-const canChooseLogin = computed(() => !register.value && !admin.value && !linking.value && !resetStep.value && site.value.emailCodeLoginEnabled === true)
+const canChooseLogin = computed(() => !register.value && !linking.value && !resetStep.value && site.value.emailCodeLoginEnabled === true)
 const codeLogin = computed(() => canChooseLogin.value && loginTab.value === 1)
 const codeRegister = computed(() => register.value && site.value.requireEmailVerifyOnRegister === true)
 const useCode = computed(() => codeLogin.value || codeRegister.value)
@@ -261,14 +268,15 @@ function route() {
   linking.value=login.value && result==='qq' && !!qq.value.pending
   if(login.value && result==='failed')error.value='QQ 授权未完成或已过期，请重新授权或使用邮箱登录。'
   if(login.value && result==='qq' && !linking.value)error.value='QQ 授权已过期，请重新授权。'
-  admin.value = view==='admin'
+
   if (!session.value) updateTitle()
   if (login.value && session.value) {
-    const next = destination || (session.value.admin ? '#/admin' : '#/home')
+    const next = destination || localizedEntry(session.value.workspace) || '#/home'
     destination = ''
     location.replace(next)
   }
-  if (admin.value && session.value && !session.value.admin) location.replace('#/home')
+  const target=localizedEntry(session.value?.workspace)
+  if(target&&view===target.split('#/')[1]) location.replace(target+location.hash.slice(location.hash.indexOf(view)+view.length))
 }
 function enter(user) {
   session.value = user
@@ -283,7 +291,8 @@ async function check() {
   loading.value = true
   startupFailed.value = false
   try {
-    const state=await api('/auth/state')
+    const state=await api('/auth/state').catch(e => e.status === 401 ? Promise.reject(e)
+      : new Promise(done => setTimeout(done, 1500)).then(() => api('/auth/state')))
     if (request !== requestVersion) return
     qq.value=state.qq||{}
     // A partial pending OAuth snapshot only supports the auth flow.
@@ -334,6 +343,13 @@ async function submit() {
     }
     if (saveEmail) {
       try { localStorage.setItem(rememberedEmail, body.email) } catch {}
+      // Only offer verified passwords to the browser's own credential store.
+      if (body.password && window.PasswordCredential && navigator.credentials?.store) {
+        try {
+          const credential = new PasswordCredential({ id: body.email, password: body.password })
+          navigator.credentials.store(credential).catch(() => {})
+        } catch { /* Password saving may be disabled by browser policy. */ }
+      }
     }
     qq.value.pending=false
     enter(user)
@@ -373,8 +389,9 @@ async function revalidate() {
     if (!state.user) ended()
     else if (state.user.id !== user.id || state.user.admin !== user.admin) location.reload()
     else session.value=state.user
-  } catch {
-    if (request === requestVersion && user === session.value) startupFailed.value = true
+  } catch (e) {
+    // A network blip must not replace the page (and anything typed in it); the next return retries.
+    if (e.status === 401 && request === requestVersion && user === session.value) ended()
   }
 }
 function restored(event) {
@@ -406,12 +423,24 @@ onUnmounted(() => {
   <template v-if="!loading">
   <StartupError v-if="startupFailed" @retry="check" />
   <main v-else-if="!session" class="auth">
-    <div class="auth-tools">
-      <LanguageMenu />
-      <button type="button" class="auth-theme-btn" :aria-label="dark?'切换到日间模式':'切换到夜间模式'" @click="toggleTheme">
-        <Glyph :n="dark ? 'Sunny' : 'Moon'"/>
-      </button>
+    <div class="auth-top">
+      <a class="auth-logo" href="/"><BrandLogo full>{{brand}}</BrandLogo></a>
+      <div class="auth-tools">
+        <LanguageMenu />
+        <button type="button" class="auth-theme-btn" :aria-label="dark?'切换到日间模式':'切换到夜间模式'" @click="toggleTheme">
+          <Glyph :n="dark ? 'Sunny' : 'Moon'"/>
+        </button>
+      </div>
     </div>
+    <div class="auth-frame">
+    <aside class="auth-side">
+      <h2>一个控制台，管理全部云资源</h2>
+      <div class="auth-mock" aria-hidden="true">
+        <div><i></i><b></b><i></i></div><div><i></i><b></b><i></i><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="14"/><circle cx="18" cy="18" r="14" pathLength="100" stroke-dasharray="68 100"/></svg></div>
+        <section><p v-for="n in 3" :key="n"><Glyph n="Server"/><i></i><em></em></p></section>
+      </div>
+      <ul><li v-for="[icon,title,text] in highlights" :key="icon"><Glyph :n="icon"/><span><strong>{{title}}</strong>{{text}}</span></li></ul>
+    </aside>
     <PageMotion :path="register?'register':'login'" panel>
       <section :key="register" class="auth-content">
         <form v-if="resetStep" class="auth-card" @submit.prevent="recover">
@@ -437,10 +466,13 @@ onUnmounted(() => {
           </div>
         </form>
         <form v-else class="auth-card" @submit.prevent="submit">
+          <nav class="sectionTabs auth-mode" :aria-label="linking?'绑定 QQ':'登录或注册'">
+            <button v-for="(label,i) in linking?['绑定已有账户','注册并绑定']:['登录','注册']" :key="label" type="button" :class="{active:register===!!i}" :aria-current="register===!!i||undefined" :disabled="busy || redirecting" @click="locationHash(!!i)">{{label}}</button>
+          </nav>
           <header>
-            <h1>{{ linking ? (register?'注册并绑定 QQ':'绑定已有账户') : register ? '注册 ' + brand + ' 账户' : admin ? '运营后台' : '登录 ' + brand }}</h1>
+            <h1>{{ linking ? (register?'注册并绑定 QQ':'绑定已有账户') : register ? '注册'+brand : '登录 ' + brand }}</h1>
             <p v-if="linking">QQ 已授权，请在 5 分钟内{{ register?'创建账户并完成绑定':'用已有账户确认绑定' }}。</p>
-            <p v-else>{{ register ? '创建个人账户，开始使用 ' + brand + ' 服务' : admin ? '请使用管理员账户登录运营后台' : '使用 ' + brand + ' 账户登录控制台' }}</p>
+            <p v-else>{{ register ? '注册后即可订购和管理云产品' : '登录后可管理实例、账单和工单' }}</p>
           </header>
           <SectionTabs v-if="canChooseLogin" :model-value="loginTab" :items="['密码登录','邮箱验证码登录']" @update:model-value="value => { if (!busy) loginTab = value }"/>
           <aside v-if="site.maintenanceMode" class="maintenance" role="status"><strong>系统维护中</strong>{{site.maintenanceMessage || '请稍后再试'}}</aside>
@@ -482,12 +514,15 @@ onUnmounted(() => {
               @update:model-value="value => { if (value) error = '' }"/>
           </div>
           <div v-if="!register" class="auth-options">
-            <label><input v-model="remember" type="checkbox" @change="!remember && forgetEmail()">记住账号</label>
-            <a href="/docs/account/">帮助中心</a>
+            <label><input v-model="remember" type="checkbox" @change="!remember && forgetEmail()">{{codeLogin?'记住账号':'记住密码'}}</label>
+            <button v-if="!linking" type="button" class="link" :disabled="busy || redirecting" @click="showStep(1)">忘记密码？</button>
           </div>
           <p v-if="error" class="auth-error" role="alert">{{error}}</p>
           <button v-if="register && agreementFailed" type="button" class="link" :disabled="agreementsLoading" @click="loadAgreements">协议信息加载失败，点击重试</button>
           <label v-else-if="register && agreements.length" class="auth-consent"><input type="checkbox" required v-model="accepted">我已阅读并同意以下注册协议</label>
+          <nav v-if="register && agreements.length" class="auth-terms" aria-label="注册协议">
+            <button type="button" v-for="a in agreements" :key="a.id" class="link" @click="agreement=a">{{titles[a.kind]||a.title}}</button>
+          </nav>
           <t-button class="submit" type="submit" :loading="busy" :disabled="sending || redirecting || (register && (consentPending || registrationClosed || site.maintenanceMode))">{{ linking ? (register?'注册并绑定':'确认绑定并登录') : register ? '注册并登录' : '登录' }}</t-button>
           <template v-if="qq.enabled && !linking">
             <div class="alternative">其他登录方式</div>
@@ -495,111 +530,124 @@ onUnmounted(() => {
               <template #icon><QqMark /></template>QQ 快捷登录
             </t-button>
           </template>
-          <div class="auth-switch">
-            <button type="button" class="link" :disabled="busy || redirecting" @click="locationHash(!register)">{{register?'已有账户，去登录':linking?'没有账户，注册并绑定':'注册新账户'}}</button>
-            <a v-if="linking" href="#/login">取消绑定</a>
-            <a v-else href="/">返回首页</a>
-          </div>
-          <button v-if="!register && !admin && !linking" type="button" class="link forgot" :disabled="busy || redirecting" @click="showStep(1)">忘记密码？</button>
+          <div v-if="linking" class="auth-switch"><a href="#/login">取消绑定</a></div>
         </form>
-        <nav v-if="register && agreements.length" class="auth-links" aria-label="注册协议">
-          <button type="button" v-for="a in agreements" :key="a.id" @click="agreement=a">{{titles[a.kind]||a.title}}</button>
-        </nav>
-        <div class="auth-links"><a href="/">{{brand}}</a><i></i><a href="/docs/">帮助中心</a><i></i><a href="/docs/api/">API 文档</a></div>
-        <footer v-if="site.icpNumber">{{site.icpNumber}}</footer>
       </section>
     </PageMotion>
+    </div>
+    <div class="auth-links"><a href="/">返回首页</a><i></i><a href="/docs/">帮助中心</a><i></i><a href="/docs/api/">API 文档</a><template v-if="site.icpNumber"><i></i><span>{{site.icpNumber}}</span></template></div>
     <t-dialog v-if="agreement" visible header="协议详情" width="min(620px,94vw)" placement="center" :footer="false" @close="agreement=null">
       <article class="agreement" translate="no"><strong>{{agreement.title}} · {{agreement.versionTag}}</strong><p>{{agreement.body}}</p></article>
     </t-dialog>
   </main>
-  <Admin v-else-if="admin && session.admin" :key="session.id" />
+
   <Console v-else :key="session.id" :gateway="gateway" :session="session" />
   </template>
 </template>
 <style scoped>
 .auth{
-  --paper:#f6faf9;--card:rgb(255 255 255 / 90%);--field:#fff;--stroke:#d5e5e3;--rim:#ffffffcf;
-  --auth-ink:#172033;--auth-muted:#596b82;--auth-link:var(--mint-link);--label:#34465d;
-  display:grid;place-items:center;min-height:100dvh;padding:54px 16px 42px;
-  background:radial-gradient(ellipse at 15% 15%,#39c5bb33,transparent 50%),
-    radial-gradient(ellipse at 85% 85%,#25c99c24,transparent 50%),var(--paper);
-  font-family:var(--td-font-family);
+  --page:#f3f4f6;--tile:#f3f5f7;--sheet-shadow:0 1px 2px rgb(22 29 38 / 4%),0 12px 36px -16px rgb(22 29 38 / 14%);
+  display:flex;flex-direction:column;align-items:center;min-height:100dvh;padding:0 20px 22px;
+  background:var(--page);color:var(--ink);font-family:var(--td-font-family);
 }
-:global([theme-mode="dark"] .auth){
-  --paper:#090e10;--card:rgb(19 29 30 / 94%);--field:#1b292b;--stroke:#394b4b;--rim:#2a4141;
-  --auth-ink:#f1f5ff;--auth-muted:#bfcee2;--label:#dfe9ff;
-}
-.auth-tools{position:absolute;top:15px;right:18px;display:flex;align-items:center;gap:8px;z-index:4}
-.auth-tools :deep(.languageTrigger),.auth-theme-btn{height:34px;border-radius:8px;background:var(--surface);border:1px solid var(--edge);color:var(--auth-ink)}
-.auth-tools :deep(.languageTrigger){padding:0 10px}
-.auth-theme-btn{display:grid;place-items:center;width:34px;font-size:18px}
-.auth-theme-btn:hover,.email-code button:enabled:hover{border-color:var(--auth-link);color:var(--auth-link)}
-.auth-card .sectionTabs{position:static}
-.email-code>div{display:grid;grid-template-columns:minmax(0,1fr) minmax(104px,42%);gap:10px;margin-top:8px}
-.email-code input{min-width:0;height:40px;padding:0 11px;background:var(--field);color:var(--auth-ink);border:1px solid var(--stroke);border-radius:8px;font-size:14px}
-.email-code input:focus{outline:2px solid var(--mint-focus);outline-offset:1px}
-.email-code button,.sent{padding:6px 8px;border:1px solid var(--stroke);border-radius:8px;background:var(--field);color:var(--auth-link);font-size:13px;overflow-wrap:anywhere}
-.email-code button:disabled{color:var(--auth-muted);cursor:default}
-.sent{padding:10px 12px}
-.fields:has(.email-code){gap:13px}
-.maintenance{display:grid;gap:4px;padding:12px;border:1px solid var(--stroke);border-radius:10px;background:var(--field);margin-bottom:16px;font-size:14px}
-.maintenance strong{color:#bd2346}
-:global(:root[theme-mode="dark"] .auth .maintenance strong){color:#ff849a}
-.auth-consent{display:flex;align-items:center;gap:8px;margin:12px 0;font-size:14px}
+:global([theme-mode="dark"] .auth){--page:#121316;--tile:#292b30;--sheet-shadow:0 1px 2px #0005}
+.auth-top{display:flex;align-items:center;justify-content:space-between;gap:12px;width:min(1080px,100%);min-height:84px}
+.auth-logo{display:block;width:max-content;font-size:22px;font-weight:700;color:var(--ink);text-decoration:none}
+.auth-logo :deep(.logoArt.full svg){height:56px}
+.auth-tools{display:flex;align-items:center;gap:8px}
+.auth-tools :deep(.languageTrigger),.auth-theme-btn{height:36px;border-radius:10px;background:var(--surface);border:1px solid var(--edge);color:var(--ink)}
+.auth-tools :deep(.languageTrigger){padding:0 11px}
+.auth-theme-btn{display:grid;place-items:center;width:36px;font-size:17px}
+.auth-theme-btn:hover{background:var(--tile)}
+.auth-frame{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,440px);width:min(1080px,100%);margin:auto 0;padding:14px;border-radius:26px;background:var(--surface);box-shadow:var(--sheet-shadow)}
+:global([theme-mode="dark"] .auth-frame){border:1px solid var(--edge)}
+.auth-side{display:flex;flex-direction:column;justify-content:center;gap:26px;padding:34px 38px;border-radius:18px;
+  background:radial-gradient(ellipse at 90% 0,var(--mint-wash),transparent 55%),var(--tile)}
+.auth-side h2{font-size:25px;line-height:1.4;font-weight:700;letter-spacing:-.01em;text-wrap:balance}
+.auth-side ul{list-style:none;margin:0;padding:0;display:grid;gap:14px}
+.auth-side li{display:flex;align-items:center;gap:14px;font-size:13px;line-height:20px;color:var(--mute)}
+.auth-side li>svg{box-sizing:content-box;flex:none;font-size:18px;padding:11px;border-radius:50%;background:var(--surface);color:var(--ink);box-shadow:0 1px 2px rgb(22 29 38 / 6%)}
+.auth-side strong{display:block;font-size:15px;font-weight:620;color:var(--ink);line-height:22px}
+/* A miniature of the console overview, drawn with placeholders only. */
+.auth-mock{display:grid;grid-template-columns:1fr 1.25fr;gap:10px;--bar:var(--edge)}
+.auth-mock>*{position:relative;padding:14px 16px;border-radius:14px;background:var(--surface);box-shadow:0 1px 2px rgb(22 29 38 / 5%)}
+.auth-mock i,.auth-mock b,.auth-mock em{display:block;height:7px;border-radius:4px;background:var(--bar)}
+.auth-mock>div i:first-child{width:36%}
+.auth-mock>div b{width:58%;height:15px;border-radius:6px;margin:11px 0;background:var(--ink);opacity:.88}
+.auth-mock>div i:last-of-type{width:46%}
+.auth-mock>div:nth-child(2) b{width:38%}
+.auth-mock>div:nth-child(2) i:last-of-type{width:28%}
+.auth-mock div svg{position:absolute;right:16px;top:50%;width:52px;height:52px;margin-top:-26px;fill:none;stroke:var(--edge);stroke-width:5;transform:rotate(-90deg)}
+.auth-mock circle+circle{stroke:var(--mint-line);stroke-linecap:round}
+.auth-mock section{grid-column:1/-1;padding-block:5px}
+.auth-mock p{display:flex;align-items:center;gap:12px;height:36px}
+.auth-mock p+p{border-top:1px solid var(--edge)}
+.auth-mock p>svg{font-size:16px;color:var(--sub)}
+.auth-mock p i{width:34%}
+.auth-mock p:nth-child(2) i{width:26%}
+.auth-mock p:nth-child(3) i{width:41%}
+.auth-mock em{margin-left:auto;width:42px;height:16px;border-radius:8px;background:color-mix(in srgb,var(--mint-line) 20%,var(--surface))}
+.auth-content{overflow-wrap:anywhere;min-width:0;display:flex;flex-direction:column;justify-content:center;min-height:100%}
+.auth-card{padding:26px 34px 22px 42px;color:var(--ink)}
+.auth-card .sectionTabs{display:flex;position:static;margin-bottom:22px;border-radius:12px}
+.auth-card .sectionTabs :deep(button),.auth-mode button{flex:1;min-height:36px;border-radius:9px;font-size:14px}
+.auth-card header+.sectionTabs{margin-bottom:16px;padding:0;gap:6px;border:0;background:none}
+.auth-card header+.sectionTabs :deep(button){flex:none;min-height:32px;padding:0 14px}
+.auth-card header+.sectionTabs :deep(button[aria-selected=true]){background:var(--tile);box-shadow:none}
+header{margin-bottom:20px}
+h1{font-size:24px;font-weight:700;line-height:32px}
+header p,.auth-error{margin-top:4px;color:var(--mute);font-size:14px;line-height:1.6}
+.fields{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;min-width:0;margin-bottom:16px}
+.fields label{display:grid;gap:7px;min-width:0;color:var(--ink);font-weight:550;font-size:14px;line-height:20px}
+.required:before{content:"*";margin-right:4px;color:#ed5157;font-weight:400}
+.fields small{color:var(--mute);margin-left:5px;font-weight:400}
+.fields :deep(.t-input),.auth-card :deep(.t-button){width:100%;height:42px;font-size:14px;border-radius:11px;font-weight:500}
+.fields :deep(.t-input){padding-inline:13px;background:var(--surface);color:var(--ink)}
+.fields :deep(.t-input:not(:hover,:focus-within)){border-color:var(--stroke)}
+.fields :deep(input::placeholder),.email-code input::placeholder{color:#9aa1ac}
+.fields :deep(.t-input:focus-within),.email-code input:focus{border-color:var(--mint-line);box-shadow:0 0 0 3px color-mix(in srgb,var(--mint-line) 14%,transparent);outline:none}
+.email-code>div{display:grid;grid-template-columns:minmax(0,1fr) minmax(108px,38%);gap:10px;margin-top:7px}
+.email-code input{min-width:0;height:42px;padding:0 13px;background:var(--surface);color:var(--ink);border:1px solid var(--stroke);border-radius:11px;font-size:14px}
+.email-code button,.sent{padding:6px 10px;border:1px solid var(--stroke);border-radius:11px;background:var(--surface);color:var(--ink);font-size:13px;font-weight:550;overflow-wrap:anywhere}
+.email-code button:enabled:hover{background:var(--tile)}
+.email-code button:disabled{color:var(--mute);cursor:default}
+.sent{padding:11px 13px;color:var(--mint-link);background:var(--mint-wash);border-color:transparent}
+.maintenance{display:grid;gap:4px;padding:13px 15px;border-radius:12px;background:var(--tile);margin-bottom:16px;font-size:14px}
+.maintenance strong,.auth-error{color:#d54941}
+:global(:root[theme-mode="dark"] .auth :is(.maintenance strong,.auth-error)){color:#f87171}
+.auth-error{margin:0 0 12px}
+.auth-options{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 18px;font-size:14px}
+.auth-options label,.auth-consent{display:flex;align-items:center;gap:8px;cursor:pointer;color:var(--sub);font-size:14px}
+.auth-options input,.auth-consent input{width:16px;height:16px;margin:0;accent-color:var(--mint-solid)}
+.auth-card .link,.auth-switch a{font-size:13px;color:var(--mint-link);text-decoration:none}
+.auth-card .link:hover,.auth-switch a:hover,.auth-links a:hover{text-decoration:underline;text-underline-offset:4px}
+.auth-terms{display:flex;flex-wrap:wrap;gap:6px 14px;margin:7px 0 16px 24px}
+.auth-switch{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;margin-top:16px}
+.loginNotice{color:var(--mint-link);font-size:13px;margin-bottom:14px}
+.alternative{display:flex;align-items:center;gap:12px;margin:16px 0 14px;font-size:13px;color:var(--mute)}
+.alternative:before,.alternative:after{content:"";flex:1;height:1px;background:var(--edge)}
+.auth-card .qq-login :deep(svg){font-size:20px!important}
 .agreement{overflow-wrap:anywhere;max-height:65dvh;overflow:auto;color:var(--ink);line-height:1.8}
 .agreement p{white-space:pre-wrap;margin-top:12px}
-footer{text-align:center;margin-top:10px;color:var(--auth-muted);font-size:12px}
-.auth-links{flex-wrap:wrap}
-.auth-links button{color:var(--auth-link)}
-.auth-content{overflow-wrap:anywhere;width:min(420px,100%);min-width:0}
-.auth-card{
-  padding:30px;background:var(--card);color:var(--auth-ink);
-  border:1px solid var(--rim);border-radius:16px;box-shadow:0 18px 56px #1438301a;
-  backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);
-}
-header{text-align:center;margin-bottom:24px}
-h1{font-size:25px;font-weight:700;line-height:30px}
-header p,.auth-error{margin-top:8px;color:var(--auth-muted);font-size:14px;line-height:1.6}
-.fields{display:grid;grid-template-columns:minmax(0,1fr);gap:19px;min-width:0;margin-bottom:20px}
-.fields label{display:grid;gap:8px;min-width:0;color:var(--label);font-weight:550;font-size:14px;line-height:20px}
-.required:before{content:"*";margin-right:4px;color:#ed5157;font-weight:400}
-.fields small{color:var(--auth-muted);margin-left:5px;font-weight:400}
-.fields :deep(.t-input),.auth-card :deep(.t-button){width:100%;height:40px;font-size:14px;border-radius:8px;font-weight:500}
-.fields :deep(.t-input){padding-inline:11px;background:var(--field);color:var(--auth-ink)}
-.fields :deep(.t-input:not(:hover,:focus-within)){border-color:var(--stroke)}
-.fields :deep(input::placeholder){color:#9ba9bc}
-.fields :deep(.t-input:focus-within){border-color:#70bfb1;box-shadow:0 0 0 2px #168a7d16}
-.auth-switch,.auth-links,.auth-options,.alternative{display:flex;gap:10px;align-items:center;justify-content:space-between;font-size:13px;line-height:21px;color:var(--auth-muted)}
-.auth-switch{flex-wrap:wrap;margin-top:18px}
-.auth-options{margin:0 0 20px}
-.auth-options label{display:flex;align-items:center;gap:7px;cursor:pointer;color:var(--label);font-size:14px}
-.auth-options input{width:15px;height:15px;margin:0;accent-color:var(--auth-link)}
-.auth-card a,.auth-switch .link{font-size:13px;color:var(--auth-link);text-decoration:none}
-.auth-error{color:#d54941;margin:0 0 12px}
-:global(:root[theme-mode="dark"] .auth .auth-error){color:#f87171}
-.forgot,.loginNotice{color:var(--auth-link);font-size:13px}
-.forgot{display:block;margin:10px auto 0}
-.loginNotice{margin-bottom:16px;text-align:center}
-.auth-card .submit{
-  --td-brand-color:var(--mint-solid);--td-brand-color-hover:var(--mint-hover);--td-brand-color-active:var(--mint-active);
-  --action-text:#fff;
-}
-.auth-card .submit.t-button:not(.t-is-disabled){box-shadow:0 3px 8px #0675671a}
-.alternative{margin:14px 0;color:var(--auth-ink)}
-.alternative:before,.alternative:after{content:"";flex:1;height:1px;background:var(--stroke)}
-.auth-card .qq-login{height:35px;border-color:var(--stroke);background:var(--field);color:var(--label);font-weight:550}
-.auth-card .qq-login :deep(svg){font-size:20px!important}
-.auth-card .qq-login:hover{border-color:#7abdb5;color:var(--auth-link)}
-.auth-links{justify-content:center;margin-top:20px;gap:13px;font-size:12px}
-.auth-links i{height:10px;width:1px;background:var(--auth-muted);opacity:.5}
+.auth-links{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px 14px;margin-top:22px;font-size:13px;color:var(--mute)}
+.auth-links i{height:10px;width:1px;background:var(--stroke)}
 .auth-links a{color:inherit;text-decoration:none}
-.auth a:hover,.auth-switch .link:hover{text-decoration:underline;text-underline-offset:4px}
+@media(max-width:920px){
+  .auth-frame{grid-template-columns:minmax(0,1fr);width:min(460px,100%);padding:0;border-radius:22px}
+  .auth-top{width:min(460px,100%)}
+  .auth-side{display:none}
+  .auth-card{padding:26px 28px}
+}
 @media(max-width:480px){
-  .auth{padding:68px 16px 24px}
-  .auth-card{padding:23px 20px}
-  h1{font-size:22px}
-  .fields{gap:15px}
-  .fields :deep(input.t-input__inner){font-size:16px}
+  .auth{padding:0 12px 20px}
+  .auth-top{min-height:72px;padding-inline:4px}
+  .auth-logo :deep(.logoArt.full svg){height:46px}
+  .auth-frame{margin:0}
+  .auth-card{padding:18px}
+  .auth-card .sectionTabs{margin-bottom:18px}
+  h1{font-size:21px;line-height:28px}
+  .fields :deep(input.t-input__inner),.email-code input{font-size:16px}
+  .auth-links{gap:6px 18px}
+  .auth-links i{display:none}
 }
 </style>

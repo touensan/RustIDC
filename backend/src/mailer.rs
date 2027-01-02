@@ -61,9 +61,20 @@ fn masked(s: &str) -> String {
 }
 
 fn message(c: &Config) -> String {
-    mime(c, "__SITE_NAME__ · 邮件通道测试",include_str!("mail.html").replace("__SITE_NAME__",&branding::current().name).as_bytes())
+    let art = art();
+    mime(c, "__SITE_NAME__ · 邮件通道测试", test_page(art.as_ref()).as_bytes(), art.as_ref())
 }
-fn mime(c:&Config,title:&str,body:&[u8])->String {
+fn test_page(art:Option<&Art>)->String {
+    layout(&branding::current().name,"测试邮件已送达",&["这封邮件用于确认本站可以向此邮箱发送通知。收到即表示本次收件测试成功。".into(),"无需回复或进行任何操作。".into()],art)
+}
+fn encoded(out:&mut String,body:&[u8]) {
+    // Base64 never starts a line with the SMTP end-of-data marker.
+    for line in B64.encode(body).as_bytes().chunks(76) {
+        out.push_str(std::str::from_utf8(line).unwrap());
+        out.push_str("\r\n");
+    }
+}
+fn mime(c:&Config,title:&str,body:&[u8],art:Option<&Art>)->String {
     let subject = B64.encode(title.replace("__SITE_NAME__",&branding::current().name));
     let sender = B64.encode(&c.sender_name);
     let date = chrono::Utc::now().to_rfc2822();
@@ -72,12 +83,19 @@ fn mime(c:&Config,title:&str,body:&[u8])->String {
     let mid = id("M");
     let host = from.split_once('@').unwrap().1;
     let mut out = format!(
-        "Date: {date}\r\nMessage-ID: <{mid}@{host}>\r\nFrom: =?UTF-8?B?{sender}?= <{from}>\r\nTo: <{to}>\r\nSubject: =?UTF-8?B?{subject}?=\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+        "Date: {date}\r\nMessage-ID: <{mid}@{host}>\r\nFrom: =?UTF-8?B?{sender}?= <{from}>\r\nTo: <{to}>\r\nSubject: =?UTF-8?B?{subject}?=\r\nMIME-Version: 1.0\r\n"
     );
-    // Base64 never starts a line with the SMTP end-of-data marker.
-    for line in B64.encode(body).as_bytes().chunks(76) {
-        out.push_str(std::str::from_utf8(line).unwrap());
-        out.push_str("\r\n");
+    const PAGE:&str="Content-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n";
+    if let Some(art)=art {
+        let edge=format!("=_{mid}");
+        out.push_str(&format!("Content-Type: multipart/related; type=\"text/html\"; boundary=\"{edge}\"\r\n\r\n--{edge}\r\n{PAGE}"));
+        encoded(&mut out,body);
+        out.push_str(&format!("--{edge}\r\nContent-Type: image/gif; name=\"logo.gif\"\r\nContent-Transfer-Encoding: base64\r\nContent-ID: <logo>\r\nContent-Disposition: inline; filename=\"logo.gif\"\r\n\r\n"));
+        encoded(&mut out,&art.gif);
+        out.push_str(&format!("--{edge}--\r\n"));
+    } else {
+        out.push_str(PAGE);
+        encoded(&mut out,body);
     }
     out.push_str(".\r\n");
     out
@@ -157,11 +175,107 @@ pub(super) async fn account_mail(to:&str,code:Option<&str>)->Result<()> {
     if !address(to) {return Err(bad("请输入有效邮箱"));}
     let mut c = config().ok_or_else(|| fail(503, "MAIL_DISABLED", "邮件通道未启用或配置无效"))?;
     c.test_recipient=to.to_owned();
-    let (title,html)=match code {
-        Some(pin)=>("__SITE_NAME__ · 验证新邮箱",format!("<h2>__SITE_NAME__ · 更换登录邮箱</h2><p>验证码 / Verification code</p><h1>{pin}</h1><p>5 分钟内有效，请勿告诉他人。如非本人操作，请忽略此邮件。</p><p>Expires in 5 minutes. Never share this code.</p>")),
-        None=>("__SITE_NAME__ · 登录邮箱已更改",String::from("<h2>__SITE_NAME__ · 登录邮箱已更改</h2><p>如非本人操作，请立即联系__SITE_NAME__客服。</p><p>Your sign-in address has changed. If this was not you, contact support immediately.</p>"))
+    let (title,lines)=match code {
+        Some(pin)=>("更换登录邮箱",vec![format!("验证码：{pin}"),"5 分钟内有效，请勿告诉他人。如非本人操作，请忽略此邮件。".into(),
+            "Expires in 5 minutes. Never share this code.".into()]),
+        None=>("登录邮箱已更改",vec!["如非本人操作，请立即联系在线客服。".into(),
+            "Your sign-in address has changed. If this was not you, contact support immediately.".into()])
     };
-    send_html(&c, title, &html.replace("__SITE_NAME__", &branding::current().name)).await
+    let art=art();
+    let html=layout(&branding::current().name,title,&lines,art.as_ref());
+    send_html(&c,&format!("__SITE_NAME__ · {title}"),&html,art.as_ref()).await
+}
+
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+// A line holding one six-digit verification code is shown as a large, copyable code.
+fn pin(line: &str) -> Option<&str> {
+    if !line.contains("验证码") { return None; }
+    let mut runs = line.split(|c: char| !c.is_ascii_digit()).filter(|r| r.len() == 6);
+    runs.next().filter(|_| runs.next().is_none())
+}
+// Optional artwork produced by the site build: an animated GIF drawn at twice its
+// display size and the solid colour behind it. Mail clients drop SVG, GIF plays everywhere.
+struct Art { gif: Vec<u8>, width: u16, height: u16, color: String }
+fn art_from(gif: Vec<u8>, color: &str) -> Option<Art> {
+    let color = color.trim();
+    if gif.len() > 400_000 || gif.len() < 13 || !gif.starts_with(b"GIF89a") { return None; }
+    if color.len() != 7 || !color.starts_with('#') || !color[1..].bytes().all(|b| b.is_ascii_hexdigit()) { return None; }
+    let size = |i: usize| u16::from_le_bytes([gif[i], gif[i + 1]]) / 2;
+    let (width, height) = (size(6), size(8));
+    if !(40..=480).contains(&width) || !(16..=240).contains(&height) { return None; }
+    Some(Art { width, height, color: color.to_owned(), gif })
+}
+fn art() -> Option<Art> {
+    let dir = std::path::PathBuf::from(std::env::var("RUSTIDC_PUBLIC").unwrap_or("public".into())).join("brand");
+    art_from(std::fs::read(dir.join("mail.gif")).ok()?, &std::fs::read_to_string(dir.join("mail.color")).ok()?)
+}
+// "名称：内容" lines read as a detail table.
+fn detail(line: &str) -> Option<(&str, &str)> {
+    let (key, value) = line.trim().split_once('：')?;
+    let plain = |s: &str| !s.trim().is_empty() && !s.contains(['。', '，', '：']);
+    (key.chars().count() <= 8 && value.chars().count() <= 60 && plain(key) && plain(value)).then_some((key.trim(), value.trim()))
+}
+// The reminder that somebody else may have acted is set apart from the message.
+fn caution(line: &str) -> (&str, &str) {
+    let at = line.find("如非本人操作").or_else(|| line.find("如果不是您本人")).unwrap_or(line.len());
+    (line[..at].trim(), line[at..].trim())
+}
+// Tables and inline styles survive every major client. The style block only adds
+// dark mode and small screens, so the message stays readable when it is stripped.
+fn layout(brand: &str, heading: &str, lines: &[String], art: Option<&Art>) -> String {
+    let brand = escape(brand);
+    let site = escape(endpoints::site().unwrap_or_default());
+    let host = site.split_once("://").map_or("", |x| x.1);
+    let word = format!("<span style=\"font-size:26px;line-height:1.3;font-weight:800;letter-spacing:1px;color:#ffffff\">{brand}</span><br><span style=\"font-size:13px;line-height:1.7;color:#d5ebe5\">{host}</span>");
+    let logo = match art {
+        // Word on Windows would freeze the animation on its empty first frame.
+        Some(a) => format!("<!--[if mso]>{word}<![endif]--><!--[if !mso]><!--><img src=\"cid:logo\" width=\"{}\" height=\"{}\" alt=\"{brand}\" style=\"display:block;margin:0 auto;border:0;color:#ffffff;font-size:24px;font-weight:700\"><!--<![endif]-->", a.width, a.height),
+        None => word,
+    };
+    let (mut body, mut rows, mut notes) = (String::new(), String::new(), vec![]);
+    let close = |body: &mut String, rows: &mut String| if !rows.is_empty() {
+        *body += &format!("<table role=\"presentation\" class=\"soft\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin:4px 0 20px;padding:10px 18px;background:#f4f8f7;border-radius:12px;border-collapse:separate\">{}</table>", std::mem::take(rows));
+    };
+    let mut code = false;
+    for line in lines.iter().filter(|l| !l.trim().is_empty()) {
+        if let Some(pin) = pin(line) {
+            close(&mut body, &mut rows);
+            code = true;
+            body += &format!("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin:0 0 22px\"><tr><td class=\"code\" align=\"center\" style=\"padding:24px 10px 22px;background:#eaf6f2;border:1px solid #cfe8e0;border-radius:14px\"><div class=\"mute\" style=\"font-size:13px;line-height:1.6;color:#5c6d68\">您的验证码</div><div class=\"pin\" style=\"margin-top:4px;font:700 40px/1.3 Menlo,Consolas,'Courier New',monospace;letter-spacing:10px;padding-left:10px;color:#08765e\">{pin}</div></td></tr></table>");
+        } else if let Some((key, value)) = detail(line) {
+            rows += &format!("<tr><td class=\"mute\" valign=\"top\" style=\"padding:7px 16px 7px 0;font-size:14px;line-height:1.6;color:#71807c;white-space:nowrap\">{}</td><td class=\"ink\" align=\"right\" style=\"padding:7px 0;font-size:14px;line-height:1.6;font-weight:600;color:#17211f;word-break:break-word\">{}</td></tr>", escape(key), escape(value));
+        } else {
+            close(&mut body, &mut rows);
+            let (text, note) = caution(line);
+            if !text.is_empty() { body += &format!("<p class=\"text\" style=\"margin:0 0 14px;font-size:15px;line-height:1.85;color:#3b4946;word-break:break-word\">{}</p>", escape(text)); }
+            if !note.is_empty() { notes.push(escape(note)); }
+        }
+    }
+    close(&mut body, &mut rows);
+    if !code && !site.is_empty() {
+        body += &format!("<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin:26px 0 22px\"><tr><td bgcolor=\"#08765e\" style=\"background:#08765e;border-radius:10px\"><a href=\"{site}/console/\" style=\"display:inline-block;padding:13px 30px;font-size:15px;font-weight:600;line-height:1.4;color:#ffffff;text-decoration:none\">进入控制台</a></td></tr></table>");
+    }
+    for note in notes {
+        body += &format!("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin:0 0 10px\"><tr><td class=\"soft mute\" style=\"padding:13px 18px;background:#f4f8f7;border-radius:12px;font-size:13px;line-height:1.75;color:#5c6d68\">{note}</td></tr></table>");
+    }
+    let links = if site.is_empty() { String::new() } else {
+        let link = |path: &str, name: &str| format!("<a class=\"link\" href=\"{site}{path}\" style=\"color:#08765e;text-decoration:none\">{name}</a>");
+        format!("<p style=\"margin:0 0 8px;font-size:13px;line-height:1.8\">{}&nbsp;&nbsp;&nbsp;&nbsp;{}&nbsp;&nbsp;&nbsp;&nbsp;{}</p>", link("/", host), link("/console/#/tickets", "联系客服"), link("/console/#/help", "帮助中心"))
+    };
+    let preview = escape(&lines.iter().find(|l| !l.trim().is_empty()).map(|l| l.chars().take(90).collect::<String>()).unwrap_or_default());
+    let color = art.map_or("#0b5f4e", |a| a.color.as_str());
+    // One pass over the template, so text from a message is never expanded again.
+    let mut parts = include_str!("mail.html").split("{{");
+    let mut out = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let Some((key, rest)) = part.split_once("}}") else { continue };
+        out += match key { "heading" => "", "brand" => &brand, "color" => color, "logo" => &logo, "body" => &body, "links" => &links, "preview" => &preview, _ => "" };
+        if key == "heading" { out += &escape(heading); }
+        out += rest;
+    }
+    out
 }
 
 pub async fn send_notice_email(
@@ -170,19 +284,14 @@ pub async fn send_notice_email(
     let Some(mut c) = config() else { return Ok(false) };
     if !address(to_email) { return Err(bad("请输入有效邮箱")); }
     c.test_recipient = to_email.to_owned();
-    fn escape(text: &str) -> String {
-        text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
-    }
-    let mut html = format!("<h2>{}</h2>", escape(heading));
-    for line in lines {
-        html.push_str(&format!("<p>{}</p>", escape(line)));
-    }
-    send_html(&c, subject, &html).await?;
+    let heading = heading.strip_prefix("__SITE_NAME__ · ").unwrap_or(heading);
+    let art = art();
+    send_html(&c, subject, &layout(&branding::current().name, heading, lines, art.as_ref()), art.as_ref()).await?;
     Ok(true)
 }
 
-async fn send_html(c: &Config, title: &str, html: &str) -> Result<()> {
-    let mut io=timeout(Duration::from_secs(20),deliver(c,&mime(c,title,html.as_bytes()))).await.map_err(|_|smtp_error())??;
+async fn send_html(c: &Config, title: &str, html: &str, art: Option<&Art>) -> Result<()> {
+    let mut io=timeout(Duration::from_secs(20),deliver(c,&mime(c,title,html.as_bytes(),art))).await.map_err(|_|smtp_error())??;
     let _=timeout(Duration::from_secs(1),command(&mut io,"QUIT\r\n",&[221])).await;
     Ok(())
 }
@@ -317,7 +426,42 @@ mod tests {
         let (_, body) = data.split_once("\r\n\r\n").unwrap();
         let body = body.strip_suffix("\r\n.\r\n").unwrap();
         assert!(body.lines().all(|l| l.len() <= 76 && !l.starts_with('.')));
-        assert_eq!(B64.decode(body.replace("\r\n", "")).unwrap().as_slice(), include_str!("mail.html").replace("__SITE_NAME__",&branding::current().name).as_bytes());
+        assert_eq!(B64.decode(body.replace("\r\n", "")).unwrap(), test_page(None).into_bytes());
+        let mut gif = b"GIF89a\xb8\x01\xa8\x00".to_vec(); gif.resize(300, 7);
+        let art = art_from(gif.clone(), "#0b5f4e").unwrap();
+        let mail = mime(&c, "t", b"<p>x</p>", Some(&art));
+        let edge = mail.split("boundary=\"").nth(1).unwrap().split('"').next().unwrap();
+        let parts: Vec<&str> = mail.split(&format!("--{edge}")).collect();
+        assert!(parts.len() == 4 && parts[3] == "--\r\n.\r\n" && parts[2].contains("Content-ID: <logo>"));
+        let data = |p: &str| B64.decode(p.split("\r\n\r\n").nth(1).unwrap().replace("\r\n", "")).unwrap();
+        assert!(data(parts[1]) == b"<p>x</p>" && data(parts[2]) == gif);
+    }
+
+    #[test]
+    fn notice_layout() {
+        let html = layout("甲 & 乙", "重置<密码>{{body}}", &["验证码：913724".into(), "<script>10 分钟内有效。如非本人操作，请忽略。".into()], None);
+        assert!(html.contains(">913724</div>") && !html.contains("进入控制台") && !html.contains("cid:logo"));
+        assert!(html.contains("甲 &amp; 乙") && html.contains("重置&lt;密码&gt;{{body}}</h1>") && !html.contains("<script>"));
+        assert!(html.contains("10 分钟内有效。</p>") && html.contains(">如非本人操作，请忽略。</td>"));
+        let mut gif = b"GIF89a\xb8\x01\xa8\x00".to_vec(); gif.resize(64, 0);
+        assert!(art_from(gif.clone(), "red").is_none() && art_from(b"<svg>".to_vec(), "#0b5f4e").is_none());
+        let art = art_from(gif, "#0b5f4e\n").unwrap();
+        let html = layout("甲", "订单已开通", &["订单：123456".into(), "已经开通。".into()], Some(&art));
+        assert!(html.contains("进入控制台") && html.contains(">订单</td>") && html.contains("width=\"220\" height=\"84\"") && html.contains("已经开通。</p>"));
+        // Writes sample messages for a visual check when a folder is given.
+        if let Ok(dir) = std::env::var("MAIL_PREVIEW") {
+            let art = std::fs::read(format!("{dir}/mail.gif")).ok().and_then(|gif| art_from(gif, "#0b5f4e"));
+            for (name, title, lines) in [
+                ("code", "重置登录密码", vec!["验证码：482913", "10 分钟内有效，请勿告诉他人。如非本人操作，请忽略此邮件。"]),
+                ("notice", "云服务器已开通", vec!["您购买的云服务器已经开通，可以登录使用了。", "订单：R20270101A8", "配置：香港 2 核 4 GB", "到期时间：2027-02-01 22:10", "登录地址和密码请在控制台查看。如非本人操作，请立即联系在线客服。"]),
+            ] {
+                let lines: Vec<String> = lines.into_iter().map(String::from).collect();
+                std::fs::write(format!("{dir}/{name}.html"), layout("RustIDC", title, &lines, art.as_ref())).unwrap();
+            }
+        }
+        assert_eq!(detail("说明：请登录，查看详情。"), None);
+        assert_eq!(pin("您的 6 位数字验证码为 012345"), Some("012345"));
+        assert_eq!(pin("验证码 1234567"), None);
     }
 
     #[tokio::test]

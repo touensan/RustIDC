@@ -25,7 +25,7 @@ export const live = (r) => ['已激活', '运行中', '已连接', '已签发', 
 export const color = (r) => (live(r) ? 'success' : r.status === '待验证' ? 'warning' : 'default')
 export const field = (label, value) => ({ label, value })
 export const titles = {
-  promotion:'推广中心',exchange:'交易市场',developer:'API 管理',
+  hosting:'网站主机',promotion:'推广中心',exchange:'交易市场',developer:'API 管理',
   home: '控制台概览',
   all: '全部资源',
   rcs: '云服务器',
@@ -35,7 +35,7 @@ export const titles = {
   ssl: 'SSL 证书',
   cdn: '内容分发 CDN',
   rgs: '游戏云',
-  rbm: '物理服务器',
+  rbm: '物理机',
   app: '云应用',
   finance: '费用中心',
   help: '帮助中心',
@@ -49,7 +49,7 @@ export const titles = {
   cart: '购物车',
 }
 export const icons = {
-  promotion:'Share',exchange:'Cart',developer:'Secured',
+  hosting:'Internet',promotion:'Share',exchange:'Cart',developer:'Secured',
   home: 'Dashboard',
   all: 'Layers',
   rcs: 'Server',
@@ -76,7 +76,7 @@ export const actions = {
   rvh: '购买主机',
   gpu: '订购显卡云电脑',
   rcs: '订购云服务器',
-  rbm: '订购物理服务器',
+  rbm: '订购物理机',
   rgs: '订购游戏云',
   app: '订购云应用',
   cdn: '添加加速域名',

@@ -1,7 +1,10 @@
 <script setup>
 import {siteName as defaultSiteName, siteLogo} from '../brand.js'
+import Hosting from '../Hosting.vue'
+import HostingNetwork from './HostingNetwork.vue'
 import { LogoutIcon } from 'tdesign-icons-vue-next'
 import SectionTabs from '../SectionTabs.vue'
+import BrandLogo from '../BrandLogo.vue'
 import AutomationDesk from './AutomationDesk.vue'
 import NotifyDesk from './NotifyDesk.vue'
 import UpgradeDesk from './UpgradeDesk.vue'
@@ -43,6 +46,7 @@ provide('operatorMfaEnabled',computed(()=>!!user.value?.mfaEnabled))
 const permissions = computed(()=>user.value ? user.value.permissions || ['*'] : [])
 const can = code => permissions.value.includes('*') || permissions.value.includes(code)
 const access = {
+  hosting:'instances.manage', 'hosting-network':'suppliers.write',
   overview:'overview.read', catalog:'suppliers.read', suppliers:'suppliers.read', offers:'products.read', users:'customers.read',
   instances:'instances.read', automation:'instances.read', notify:'content.manage', promotion:'promotion.read', exchange:'exchange.read',
   orders:'orders.read', legacy:'orders.read', jobs:'orders.read',
@@ -69,6 +73,8 @@ const navigation = [
   ['users', '用户列表', 'UserCircle', '客户与交易'],
   ['kyc', '企业实名审核', 'Certificate'],
   ['instances', '实例列表', 'Server'],
+  ['hosting', '主机域名', 'Internet'],
+  ['hosting-network','主机网络设置','Internet'],
   ['promotion','推广中心','Share'],
   ['exchange','交易市场','Cart'],
   ['orders', '订单管理', 'FilePaste'],
@@ -104,16 +110,7 @@ const pages = computed(()=>{
     return [row]
   })
 })
-// Personal MFA stays reachable from the operator button for non-managers.
 const menuPages = computed(() => pages.value.filter(([key]) => key !== 'staff' || can('security.manage')))
-const enrollment=ref(false)
-function requireEnrollment(){
-  enrollment.value=true
-  editor.value=instance.value=null
-  customerId.value=traceId.value=''
-  error.value=notice.value=''
-  go('staff')
-}
 const route = ref(location.hash)
 const section = computed(() => {
   const key = route.value.split('?')[0].split('/')[2]
@@ -173,6 +170,7 @@ const customer = computed(() => customerId.value && (users.value.get(customerId.
   (selectedCustomer.value?.id === customerId.value && selectedCustomer.value)))
 const related = key => db.value[key].filter(r => r.userId === customerId.value)
 const imported = computed(() => new Set(db.value.offers.map(o => o.pid)))
+const orderState={partial_refund:'部分退款',refunded:'已退款'}
 const queue = computed(() => db.value.recentReview || db.value.jobs.filter(pending))
 const totals = computed(() => {
   const s = db.value.stats
@@ -217,10 +215,9 @@ function go(key, q = '') {
   location.hash = '#/admin/' + key + (q ? '?q=' + encodeURIComponent(q) : '')
 }
 function navigate() {
-  if(enrollment.value && location.hash.startsWith("#/admin") && location.hash!=='#/admin/staff'){go('staff');return}
   instance.value=null
   customerId.value = ''
-  if(page.value==='staff' && !props.user && !enrollment.value) {
+  if(page.value==='staff' && !props.user) {
     api('/auth/state').then(({user:actor})=>{if(actor?.admin && !disposed)session.value=actor}).catch(()=>{})
   }
   route.value = location.hash
@@ -263,7 +260,6 @@ function denied(e) {
   return false
 }
 async function refresh(withCatalog = page.value === 'catalog', submitted = false) {
-  if(enrollment.value)return
   if (reading.value || disposed) { reloadCatalog ||= withCatalog; return }
   reading.value = true
   try {
@@ -282,7 +278,6 @@ async function refresh(withCatalog = page.value === 'catalog', submitted = false
     updated.value = Date.now()
 
   } catch (e) {
-    if(enrollment.value)return
     denied(e)
     error.value = (submitted ? '已提交，正在重新读取。请刷新核实，勿重复提交。' : '') + e.message
   } finally {
@@ -318,7 +313,7 @@ async function save(path, body = {}) {
     if (credit && !error.value && users.value.has(credit.id))
       notice.value += ' · ' + credit.email + ' 可用余额 ' + money(credit.balance) + ' → ' + money(users.value.get(credit.id).balance)
   } catch (e) {
-    if (enrollment.value || denied(e)) return
+    if (denied(e)) return
     if (editor.value) editError.value = e.message
     else notice.value = e.message
     if (!e.status || e.status >= 500 || e.status === 403) await refresh(false)
@@ -339,7 +334,6 @@ function poll(){
   if(document.visibilityState!=='hidden' && page.value==='overview' && !busy.value && !editor.value && !traceId.value)refresh(false)
 }
 onMounted(() => {
-  window.addEventListener('admin-mfa-required', requireEnrollment)
   window.addEventListener('hashchange', navigate)
   window.addEventListener('keydown', escape)
   refresh()
@@ -347,7 +341,6 @@ onMounted(() => {
   timer=setInterval(poll,30000)
 })
 onUnmounted(() => {
-  window.removeEventListener('admin-mfa-required', requireEnrollment)
   disposed = true
   clearInterval(timer)
   document.removeEventListener('visibilitychange',poll)
@@ -357,14 +350,14 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <t-layout v-if="db || error || enrollment || (user && page==='staff')" class="shell ops" :class="{ mini, opened: mobile }">
+  <t-layout v-if="db || error || (user && page==='staff')" class="shell ops" :class="{ mini, opened: mobile }">
     <t-header class="top">
       <button class="menuToggle compact" aria-label="切换导航" :aria-expanded="mobile" @click="mobile = !mobile"><Glyph n="ViewList" /></button>
-      <button class="brand" @click="go('overview')"><img :src="siteLogo" width="32" height="32" alt="" /><b>{{ defaultSiteName }}</b><span>运营后台</span></button>
+      <button class="brand" @click="go('overview')"><BrandLogo><img :src="siteLogo" width="32" height="32" alt="" /><b>{{ defaultSiteName }}</b></BrandLogo><span>运营后台</span></button>
       <button class="ico wide" aria-label="切换侧栏" @click="mini = !mini"><Glyph :n="mini ? 'MenuUnfold' : 'MenuFold'" /></button>
       <div class="grow"></div>
       <button v-if="user" class="operator" @click="go('staff')">
-        <span>{{user.roleName || '超级管理员'}}</span><span :class="user.mfaEnabled?'ops-good':'ops-warn'">MFA {{user.mfaEnabled?'已启用':'未启用'}}</span>
+        <span>{{user.roleName || '超级管理员'}}</span>
       </button>
       <button class="homeLink" aria-label="用户中心" :disabled="writing" @click="home"><Glyph n="UserCircle" /><span>用户中心</span></button>
       <LanguageMenu />
@@ -399,9 +392,8 @@ onUnmounted(() => {
         </div>
         <div v-if="notice" class="ops-message" role="status">{{ notice }}</div>
         <div v-if="error" class="ops-message ops-warn" role="alert">{{ error }} <button class="link" :disabled="busy" @click="refresh()">重试读取</button></div>
-        <div v-if="enrollment" class="ops-message" role="alert" style="color:var(--warning)">系统已强制要求管理员绑定 MFA 二次认证，请先完成绑定后继续操作</div>
-        <StaffDesk v-if="page==='staff' && user" :user="user" :enrollment="enrollment" @enrolled="enrollment=false;refresh()"/>
-        <template v-else-if="db && !enrollment">
+        <StaffDesk v-if="page==='staff' && user" :user="user"/>
+        <template v-else-if="db">
           <article v-if="page === 'overview'" class="panel">
             <div class="sectionHead"><h2>经营数据</h2><button v-if="allowed('orders')" class="link" @click="go('orders')">全部订单 <Glyph n="ChevronRight" /></button></div>
             <div class="ops-metrics">
@@ -449,7 +441,7 @@ onUnmounted(() => {
             <article v-if="allowed('orders')" class="panel">
               <div class="sectionHead"><h2>最近订单</h2><button class="link" @click="go('orders')">查看全部 <Glyph n="ChevronRight" /></button></div>
               <button class="ops-line" v-for="o in [...db.orders].sort((a,b) => b.created - a.created).slice(0, 6)" :key="o.id" @click="inspect(o.id)">
-                <Glyph n="FilePaste" /><span>{{ o.name }} · {{ o.id }}</span><span class="ops-tail">{{ money(o.amount) }}　{{ o.status }}</span><Glyph n="ChevronRight" />
+                <Glyph n="FilePaste" /><span>{{ o.name }} · {{ o.id }}</span><span class="ops-tail">{{ money(o.amount) }}　{{ orderState[o.status]||o.status }}</span><Glyph n="ChevronRight" />
               </button>
               <div v-if="!db.orders.length" class="ops-box quiet">暂无订单</div>
             </article>
@@ -487,6 +479,8 @@ onUnmounted(() => {
             <PaymentExceptions v-if="can('finance.recharge')"/>
             <article v-else class="panel">待处理异常 {{db.todos.openPaymentExceptions ?? '—'}} 笔。查单和处理异常需要充值核款权限。</article>
           </template>
+          <HostingNetwork v-else-if="page==='hosting-network'"/>
+          <Hosting v-else-if="page==='hosting'" admin/>
           <AutomationDesk v-else-if="page==='automation'" :read="can('instances.read')" :key="'automation:'+route" :initial="initialState" :manage="can('instances.manage')" :updated="updated"/>
           <NotifyDesk v-else-if="page==='notify'"/>
           <PromotionDesk v-else-if="page==='promotion'" :payout-only="!can('promotion.read')"/>
@@ -543,7 +537,7 @@ onUnmounted(() => {
       <template v-if="activity===0">
       <h3>最近订单 · {{ customer.orders }}</h3>
               <button v-for="o in related('orders').slice(0,4)" :key="o.id" class="ops-line" @click="inspect(o.id)">
-                <span>{{ o.name }}<small>{{ time(o.created) }}</small></span><span class="ops-tail">{{ money(o.amount) }}　{{ o.status }}</span><Glyph n="ChevronRight" />
+                <span>{{ o.name }}<small>{{ time(o.created) }}</small></span><span class="ops-tail">{{ money(o.amount) }}　{{ orderState[o.status]||o.status }}</span><Glyph n="ChevronRight" />
               </button>
               <p v-if="!customer.orders" class="quiet">暂无订单</p>
               </template>

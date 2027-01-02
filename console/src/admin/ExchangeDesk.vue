@@ -109,7 +109,7 @@ async function confirm(){
 </script>
 <template>
 <article class="ex panel">
- <header class="ex-bar"><h2>交易市场管理</h2><t-button v-if="!preview&&tab!==2" theme="default" variant="outline" :loading="loading" @click="refresh"><Glyph n="Refresh"/>刷新</t-button></header>
+ <header class="ex-bar"><h2>交易市场管理</h2><t-button v-if="!preview&&tab!==2" theme="default" variant="outline" :loading="loading" @click="refresh"><template #icon><Glyph n="Refresh"/></template>刷新</t-button></header>
  <p v-if="preview" class="ex-empty">体验模式不展示真实交易或开放审核。</p>
  <template v-else>
   <div class="ex-kpi ex-admin"><div v-for="(label,k) in metrics" :key="k">{{label}}<strong :class="{'ex-warn':k==='staleLockCount'&&data.stats?.[k]}">{{data.stats?(k.endsWith('Fen')?yen(data.stats[k]):data.stats[k]):'—'}}</strong></div></div>

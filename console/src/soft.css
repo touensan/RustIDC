@@ -1,0 +1,73 @@
+/* Soft card look. White rounded sheets on a light grey page, with depth from a
+   faint shadow and no outline. Loaded last so that it only adjusts surfaces. */
+:root:root:root {
+  --radius: 18px;
+  --td-radius-default: 9px;
+  --td-radius-medium: 12px;
+  --td-radius-large: 18px;
+  --tile: #f3f5f7;
+}
+:root:root:root:not([theme-mode="dark"]) {
+  --page: #f3f4f6;
+  --rail-bg: #fff;
+  --menu-selected: #f1f3f5;
+  --selection-shadow: none;
+  --panel-shadow: 0 1px 2px rgb(22 29 38 / 4%), 0 4px 14px -6px rgb(22 29 38 / 8%);
+}
+:root:root:root[theme-mode="dark"] { --tile: var(--soft); }
+
+/* The header and the sidebar read as one white frame around the grey page. */
+:root:not([theme-mode="dark"]) .top.t-layout__header { border-bottom-color: transparent; }
+:root:not([theme-mode="dark"]) .sidebar.t-layout__sider { border-right-color: transparent; }
+.shell .sidebar .t-menu .t-menu__item { border-radius: 10px; }
+.top .globalSearch, .top .logoutBtn { border-radius: 10px; }
+
+:root:not([theme-mode="dark"]) :is(.shell, .byPromo) :is(.panel, .native-card, .prCard, .prAnnouncement),
+:root:not([theme-mode="dark"]) .ex .ex-cards .ex-row { border-color: transparent; }
+.shell .native-card, .shell .ex-cards .ex-row, .byPromo .prCard.prCard { border-radius: var(--radius); box-shadow: var(--panel-shadow); }
+
+/* Purchase flow */
+.shop.shop .shopColumns .shopBody > .panel, .shop.shop:not(.basket) .shopColumns > .shopSummary,
+.shop.shop.basket:not(:has(.basketRows)) .panel { border-radius: var(--radius); box-shadow: var(--panel-shadow); }
+:root:not([theme-mode="dark"]) .shop.shop .shopColumns .shopBody > .panel,
+:root:not([theme-mode="dark"]) .shop.shop:not(.basket) .shopColumns > .shopSummary { border-color: transparent; }
+.shop.shop .offerCard, .shop.shop .offerCard .chooseOffer::after { border-radius: 14px; }
+.shop.shop .offerCard .pickMeta { border-radius: 0 0 13px 13px; }
+@media (min-width: 901px) {
+  .shop.shop .purchaseSettings { border-radius: var(--radius) var(--radius) 0 0; }
+  .basket.shop .shopColumns:has(.basketRows) { border-radius: var(--radius); }
+  .basket.shop .shopColumns .basketRows { border-radius: var(--radius); }
+}
+
+/* Icons sit on a round tile. */
+.overview .productGrid .productMark {
+  box-sizing: border-box;
+  width: 42px;
+  height: 42px;
+  padding: 10px;
+  border-radius: 50%;
+  background: var(--tile);
+}
+.overview .productGrid button { border-radius: 12px; }
+.overview .quick button > svg.t-icon:first-child {
+  box-sizing: content-box;
+  font-size: 16px;
+  padding: 7px;
+  border-radius: 50%;
+  background: var(--tile);
+  color: var(--ink);
+}
+.overview .quick button { border-radius: 0; padding-block: 7px; }
+.overview .quick h2 + button { border-top: 0; }
+:is(.sectionTabs, .tabsRow, .accountNav, .newsHead, .desk-tabs, .actionGroups) { border-radius: 12px; }
+:is(.sectionTabs, .tabsRow, .accountNav, .newsHead, .desk-tabs, .actionGroups) > button:where(:not(.link, .t-button)) { border-radius: 9px; }
+.shell .t-dialog { border-radius: var(--radius); }
+
+/* Action row of a machine: icon and label share one centre line. */
+.resourceHead .actions .t-button .t-button__text { display: inline-flex; align-items: center; }
+.resourceHead .actions .t-button .t-button__text > svg.t-icon { margin-right: 6px; }
+
+@media (max-width: 650px) {
+  :root:root:root { --radius: 16px; }
+  .overview .productGrid .productMark { width: 38px; height: 38px; padding: 9px; }
+}

@@ -1,10 +1,9 @@
-import {siteName} from '../brand.js'
 import { shallowRef } from 'vue'
 import { fromPath, languages } from './languages'
 import { catalogText, isProductTerm, startCatalog } from './catalog'
 
-// URL imports produce content-hashed files. Chinese never loads a foreign pack.
-const packs=import.meta.glob(['./native/*.json','./plugins/*.json'],{eager:true,query:'?url&no-inline',import:'default'})
+import { load } from './packs'
+const management=__STAFF__
 export const locale=shallowRef(languages[0])
 const version=shallowRef(0)
 let native={}, change=0
@@ -13,24 +12,6 @@ const fragment=/[㐀-䶿一-鿿]{1,120}/g
 const attrs=['title','aria-label','aria-description','placeholder','alt','data-label']
 const skip='script,style,pre,code,[translate="no"],[contenteditable="true"],.t-avatar'
 const sources=new WeakMap()
-const cache=new Map()
-
-async function load(kind,key) {
-  const url=packs['./'+kind+'/'+key+'.json']
-  if(!url) throw Error('Missing language pack')
-  if(!cache.has(url)) {
-    const res=await fetch(url,{signal:AbortSignal.timeout(10000)})
-    if(!res.ok) throw Error('Language pack unavailable')
-    const data=await res.json()
-    if(!data || typeof data!=='object' || Array.isArray(data)) throw Error('Invalid language pack')
-    if(kind==='native') {
-      const brand = text => text.replaceAll('__SITE_NAME__',()=>siteName)
-      cache.set(url,Object.fromEntries(Object.entries(data).map(([k,v])=>[brand(k),brand(v)])))
-    } else cache.set(url,data)
-  }
-  return cache.get(url)
-}
-
 function word(key,plugin) {
   if(plugin || isProductTerm(key)) return catalogText(key)
   return native[key] ?? catalogText(key)
@@ -129,7 +110,12 @@ export async function selectLanguage(next,navigate=true) {
     ;[labels,seed]=await Promise.all([load('native',next.key),load('plugins',next.key).catch(()=>({}))])
   }
   if(serial!==change) return
-  if(navigate) history.replaceState(history.state,'',next.path+location.search+location.hash)
+  if(navigate) {
+    const url=new URL(location.href)
+    if(management)url.searchParams.set('lang',next.key)
+    else url.pathname=next.path
+    history.replaceState(history.state,'',url)
+  }
   native=labels
   locale.value=next
   document.documentElement.lang=next.tag
@@ -138,7 +124,9 @@ export async function selectLanguage(next,navigate=true) {
 }
 export async function initializeLanguage() {
   const sync=async()=>{
-    const next=fromPath(location.pathname)
+    const next=management
+      ? languages.find(l=>l.key===new URLSearchParams(location.search).get('lang'))||languages[0]
+      : fromPath(location.pathname)
     if(next===locale.value) return
     try { await selectLanguage(next,false) }
     catch {

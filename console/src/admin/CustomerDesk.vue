@@ -111,6 +111,21 @@ async function submit(){
   }catch(e){verification.failed(e)}finally{busy.value=false}
 }
 const canDebit=computed(()=>props.canCredit && editable && !legacy && !props.sample && !r.disabled && Number.isSafeInteger(r.balance))
+const legacyAmount=ref(0),confirmLegacy=ref(false)
+onMounted(async()=>{
+  if(!canDebit.value||!r.legacyId)return
+  try{legacyAmount.value=(await api('/admin/credits/legacy',{uid:r.id}))?.amountFen||0}catch(e){error.value=e.message}
+})
+async function carry(){
+  if(!legacyAmount.value||busy.value)return
+  busy.value=true
+  try{
+    const saved=await api('/admin/credits/legacy',{uid:r.id,claim:true,...verification.payload()},'POST',uuid())
+    if(!saved?.claimed)throw Error('已承接或清单有变，请刷新后查看')
+    legacyAmount.value=0;confirmLegacy.value=false
+    emit('saved','已承接旧站余额 '+money(saved.amountFen))
+  }catch(e){verification.failed(e)}finally{busy.value=false}
+}
 const debit=ref(null)
 const debitCategories=[
   {id:'correction',label:'账务纠错'},{id:'fee',label:'费用补扣'},
@@ -298,6 +313,13 @@ async function resetCustomer(){
         <button v-if="!legacy&&!action" class="link productsLink" @click="emit('go',r.id)">管理名下产品 <Glyph n="ChevronRight"/></button>
       </header>
       <p v-if="sample" class="sampleHint"><Glyph n="InfoCircle"/> 体验账户 · 修改仅在当前列表生效，请勿填写真实个人信息。</p>
+      <section v-if="!action&&detail&&legacyAmount">
+        旧站余额待承接 {{money(legacyAmount)}} <t-button variant="outline" @click="verification.reset();confirmLegacy=true">承接余额</t-button>
+        <t-dialog v-model:visible="confirmLegacy" header="承接旧站余额" :confirm-btn="{loading:busy}" @confirm="carry">
+          <p>将以赠送方式记入 {{money(legacyAmount)}}，不计入实收。每位客户限一次。</p>
+          <OperatorFields :verification="verification"/>
+        </t-dialog>
+      </section>
       <section v-if="!action&&detail" class="clientMetrics">
         <button v-if="!legacy" @click="switchTo('流水')"><span><Glyph n="Wallet"/>可用余额</span><strong>{{money(r.balance)}}</strong></button>
         <div v-if="!legacy"><span><Glyph n="LockOn"/>冻结金额</span><strong>{{money(r.frozen)}}</strong></div>

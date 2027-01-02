@@ -4,6 +4,7 @@ import { title, details, ipPrice, perGB, packRule, diskRule, dataDiskRule } from
 import { money } from './model'
 import RegionFlag from './RegionFlag.vue'
 import PriceHint from './PriceHint.vue'
+import ReturnRules from './ReturnRules.vue'
 
 const props=defineProps({item:{type:Object,required:true},storagePrice:Number})
 const emit=defineEmits(['close'])
@@ -29,6 +30,10 @@ onBeforeUnmount(()=>card.value?.close())
         <dl v-if="facts.length">
           <div v-for="[key,value] in facts" :key="key"><dt>{{key}}</dt><dd>{{value}}</dd></div>
         </dl>
+        <section v-if="item.afterSale?.enabled">
+          <h3><Glyph n="Secured"/>退订与售后</h3>
+          <ReturnRules :policy="item.afterSale" :paid="price?.price"/>
+        </section>
         <section v-if="h.ipRates?.length">
           <h3><Glyph n="Internet"/>公网 IP <PriceHint label="公网 IP 计费">下列价格按一个地址每月计算。共享 NAT 不分配独立地址。</PriceHint><small v-if="h.ipRates.some(v=>v.id!=='nat')">每台最多 {{item.ipLimit||1}} 个独立地址</small></h3>
           <div v-for="(ip,i) in h.ipRates" :key="ip.id" class="rateRow">
@@ -60,7 +65,7 @@ onBeforeUnmount(()=>card.value?.close())
           <div v-for="pack in h.packs" :key="pack.gb" class="rateRow pack">
             <span>{{pack.gb}} GB <small>¥{{money(pack.fen)}}/包</small></span><b>{{perGB(pack)}}</b>
           </div>
-          <p v-if="!h.packs?.length">暂未提供可购流量包。</p>
+          <p>{{!h.packs?.length?'此套餐没有流量包，用完后限速。':item.afterSale?.enabled?'确认收货后，可在实例页加购。':'可在开通后到实例页加购。'}}</p>
         </section>
         <section v-if="h.extraStorage>0 || h.extraTransfer>0">
           <h3><Glyph n="ChartLine"/>超额计费 <PriceHint label="超额计费">超出套餐额度后，存储空间与流量按各自单价分别计费。</PriceHint></h3>

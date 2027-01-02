@@ -1,3 +1,32 @@
+// Advance only while the demonstration is visible. Manual choices stay put.
+function playback(target,button,label,advance){
+  const reduced=matchMedia('(prefers-reduced-motion: reduce)')
+  let playing=!reduced.matches,visible=false,timer,last
+  function sync(){
+    clearInterval(timer)
+    button.textContent=playing?'暂停':'播放'
+    button.setAttribute('aria-label',button.textContent+label)
+    button.classList.toggle('playing',playing)
+    if(!playing||!visible||document.hidden)return
+    last=performance.now()
+    timer=setInterval(()=>{
+      const now=performance.now()
+      advance(Math.min(now-last,150))
+      last=now
+    },50)
+  }
+  function pause(){playing=false;sync()}
+  button.onclick=()=>{playing=!playing;sync()}
+  reduced.addEventListener('change',()=>{if(reduced.matches)pause()})
+  document.addEventListener('visibilitychange',sync)
+  new IntersectionObserver(([entry])=>{
+    visible=entry.intersectionRatio>=.35
+    sync()
+  },{threshold:.35}).observe(target)
+  sync()
+  return pause
+}
+
 // Public tools use catalog data and local arithmetic only.
 function initHome(){
   const tabs=all('.sceneTabs button'),scenes=get('#scenes')
@@ -44,11 +73,28 @@ function initHome(){
     hours.style.setProperty('--value',100*(duration-.5)/23.5+'%')
     ticks.forEach((tick,i)=>tick.classList.toggle('filled',i<duration*2))
   }
-  for(const button of rates)button.onclick=()=>{
+  function setRate(button){
     for(const choice of rates)choice.setAttribute('aria-pressed',String(choice===button))
     estimate()
   }
-  hours.oninput=estimate
+  let elapsed=0
+  const pauseDemo=playback(get('.calculator'),get('.calculator .playback'),'流量演示',delta=>{
+    elapsed+=delta
+    const end=hours.valueAsNumber===24
+    if(elapsed<(end?1600:250))return
+    elapsed=0
+    if(end){
+      const index=rates.findIndex(b=>b.getAttribute('aria-pressed')==='true')
+      hours.value=.5
+      setRate(rates[(index+1)%rates.length])
+    }else{
+      hours.stepUp()
+      estimate()
+    }
+  })
+  for(const button of rates)button.onclick=()=>{pauseDemo();setRate(button)}
+  hours.onpointerdown=pauseDemo
+  hours.oninput=()=>{pauseDemo();estimate()}
   estimate()
   const welcome=get('.welcome')
   welcome.addEventListener('pointermove',e=>{
@@ -182,8 +228,9 @@ function initGlobe(canvas,reduced){
     const diff=(coords[0]-19)*rad-from
     const travel=Math.atan2(Math.sin(diff),Math.cos(diff))
     function tick(now){
-      const factor=reduced.matches?1:1-Math.pow(1-Math.min(1,(now-start)/650),3)
-      angle=from+travel*factor
+      const t=reduced.matches?1:Math.min(1,(now-start)/1100)
+      const factor=t*t*(3-2*t)
+      angle=from+travel*factor+Math.sin(t*pi)*.18
       tilt=before+((coords[1]-8)*rad-before)*factor
       draw()
       if(factor<1)frame=requestAnimationFrame(tick)
@@ -228,10 +275,27 @@ function showLocations(offers,locate){
   get('#coverage').textContent=`${names.length} 个地域 · ${total} 款在售云服务器`
   const focus=locate(names)
   const controls=get('.locationBar')
-  const buttons=names.map((name,i)=>control(name,()=>activate(i)))
+  const tour=get('.tour')
+  const segments=names.map(()=>document.createElement('i'))
+  get('.segments').replaceChildren(...segments)
+  tour.hidden=names.length<2
+  let elapsed=0
+  const pauseTour=playback(get('.planet'),get('.tour .playback'),'地域轮播',delta=>{
+    if(names.length<2)return
+    elapsed+=delta
+    if(elapsed>=4800)activate(active+1)
+    segments[active].style.setProperty('--progress',elapsed/48+'%')
+  })
+  get('#globe').addEventListener('pointerdown',pauseTour)
+  const buttons=names.map((name,i)=>control(name,()=>{pauseTour();activate(i)}))
   let active=0
   function activate(i){
     active=(i+names.length)%names.length
+    elapsed=0
+    segments.forEach((s,j)=>{
+      s.classList.toggle('current',j===active)
+      s.style.setProperty('--progress',j<active?'100%':'0%')
+    })
     buttons.forEach((b,j)=>b.setAttribute('aria-pressed',j===active))
     const name=names[active],items=byName.get(name)
     const lines=[...new Set(items.map(o=>o.line).filter(Boolean))]
@@ -244,7 +308,7 @@ function showLocations(offers,locate){
   }
   get('#locations').replaceChildren(...buttons)
   controls.hidden=false
-  controls.querySelector('button').onclick=()=>activate(active-1)
-  controls.querySelector('button:last-child').onclick=()=>activate(active+1)
-  activate(Math.max(0,names.indexOf('广东深圳')))
+  controls.querySelector('button').onclick=()=>{pauseTour();activate(active-1)}
+  controls.querySelector('button:last-child').onclick=()=>{pauseTour();activate(active+1)}
+  activate(0)
 }

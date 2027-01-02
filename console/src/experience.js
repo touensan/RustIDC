@@ -108,8 +108,8 @@ function pay(db,o) {
 
 export function visitorGateway() {
   const quotes=new Map()
-  async function quote({ offerId,version,period,quantity,options,ipCount,dataDisks,trafficPackGB,instanceId,name }) {
-    const q=await api('/public/quote',{ offerId,version,period,quantity,options,ipCount,dataDisks,trafficPackGB,name:'preview' })
+  async function quote({ offerId,version,period,quantity,options,ipCount,dataDisks,trafficPackGB,customerTrial,instanceId,name }) {
+    const q=await api('/public/quote',{ offerId,version,period,quantity,options,ipCount,dataDisks,trafficPackGB,customerTrial,name:'preview' })
     q.name=name
     if(instanceId)q.instanceId=instanceId
     for(const [id,line] of quotes) if(line.expiresAt<=Date.now())quotes.delete(id)

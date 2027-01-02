@@ -77,6 +77,7 @@ pub async fn control(s:&App,uid:&str,key:&str,v:&V)->Result<V>{
     save(&mut t,lock,&json!({"until":now()+60000})).await?;
     audit(&mut t,uid,"ownedMofang.request",&target,action).await?;
     t.commit().await?;
+    gate::check_stop(s,"ownedMofang").await?;
     let result=match command(&p,&c,action).await {
         Ok(r) if code(&r["status"])=="200"=>"accepted",
         Ok(r) if !code(&r["status"]).is_empty()=>"rejected",
@@ -130,6 +131,7 @@ pub async fn observe(s:&App,o:&V,act:&str)->Result<V>{
         let mut t=s.db.begin().await?;
         reserve(&mut t).await?;
         t.commit().await?;
+        gate::check_stop(s,"ownedMofang").await?;
         let reply=command(&p,&c,func).await.map_err(|_|upstream())?;
         if code(&reply["status"])!="200"{return Err(upstream());}
         h["powerStatus"]=json!("process");

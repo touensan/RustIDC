@@ -24,7 +24,7 @@ async function commit() {
     return
   }
   const result = await c.send(k, { id: order?.id || r?.id || id, action },
-    c.db.visitor && k === '支付订单' ? '体验支付成功' : k === '支付订单' || r ? '已提交，请查看处理状态' : '已更新')
+    r?.afterSale&&action==='reboot'?'重启指令已提交，请稍后连接确认':c.db.visitor && k === '支付订单' ? '体验支付成功' : k === '支付订单' || r ? '已提交，请查看处理状态' : '已更新')
   if (!result) return
   c.modal = null
   if (r) c.detail(r, '操作记录')
@@ -72,6 +72,7 @@ async function commit() {
         </template>
         <p v-else-if="r">确认对 <span translate="no">{{ r.name }}</span>（{{ r.id }}）执行{{ commands[action] }}？</p>
         <p v-else>确定移除 {{ name }}？</p>
+        <p v-if="r?.afterSale&&action==='stop'">关机期间仍计入使用时长，不退费。</p>
         <div class="dialogActions">
           <t-button variant="outline" theme="default" @click="c.modal = null" :disabled="c.busy">取消</t-button>
           <t-button :loading="c.busy" @click="commit">{{ k === '支付订单'||k==='自有实例续费' ? '确认支付' : '确定' }}</t-button>

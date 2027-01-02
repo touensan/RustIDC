@@ -35,7 +35,7 @@ async fn config(s: &App, pid: &str) -> Result<V> {
             .map_err(|_| fail(422, "CONFIG", "暂不支持该商品或上游配置不可用"))
     }
 }
-fn apply_remote(o: &mut V, t_new: Option<V>, merchant: &str) -> bool {
+pub(crate) fn apply_remote(o: &mut V, t_new: Option<V>, merchant: &str) -> bool {
     let mut needs_review = true;
     o["unavailable"] = json!(t_new.is_none() || o["merchant"] != merchant);
     if let Some(new) = t_new {
@@ -187,6 +187,7 @@ pub(crate) fn raw_price(cost: i64, mode: &str, value: i64) -> Result<i64> {
 }
 pub(crate) fn rate(o: &V, c: i64, renew: bool) -> Result<i64> {
     if o["supplier"] == rain::MERCHANT && o[if renew { "renewMode" } else { "mode" }] == "retail" {
+        if !renew&&o["_shelf"]==true{return rain::catalog::retail(o,c,1)}
         return Ok(c);
     }
     let (mode, value) = if renew {
@@ -217,6 +218,7 @@ pub fn customer_copy(item: &mut V) {
 pub(crate) fn display(mut o: V, admin: bool) -> Result<V> {
     let map = o.as_object_mut().context("offer")?;
     map.remove("_private");
+    map.remove("_site");
     map.remove("selectionHash");
     if map.get("supplier").is_none() {
         map.insert("supplier".into(), json!("primary"));
@@ -226,6 +228,8 @@ pub(crate) fn display(mut o: V, admin: bool) -> Result<V> {
     map.remove("merchant");
     if !admin {
         customer_copy(&mut o);
+        if rain::after::only(){o["rainTrial"]=V::Null;}
+        if o["_trialSoldOut"]==true{o["rainTrial"]=V::Null;}
         let mut ps = Vec::new();
         for p in vals(&o["periods"])? {
             if let Ok(price) = rate(&o, num(p, "price"), false) {
@@ -239,7 +243,7 @@ pub(crate) fn display(mut o: V, admin: bool) -> Result<V> {
             matches!(
                 k.as_str(),
                 "id" | "name"
-                    | "presentation"
+                    | "recommended" | "requireKyc" | "presentation" | "rainTrial" | "afterSale" | "trialIp" | "trialNote"
                     | "description"
                     | "region"
                     | "version"
@@ -284,18 +288,27 @@ pub async fn offers(s: &App, admin: bool) -> Result<Vec<V>> {
 pub async fn offer_rows(s: &App, admin: bool, direct: Option<&str>) -> Result<Vec<V>> {
     let mut out = vec![];
     let specs=setting(&s.db,"rain.facts").await?;
+    let rules=setting(&s.db,rain::after::TIERS).await?;
     let entries=setting(&s.db,"rain.entry").await?;
+    let shelf=setting(&s.db,"rain.shelf").await?;
     for b in scalar::<_, String>("SELECT body FROM offers ORDER BY updated DESC")
         .fetch_all(&s.db)
         .await?
     {
         let mut o = parse(b)?;
-        if (o["merchant"] == s.merchant || o["merchant"] == rain::MERCHANT)
+        let key=st(&o,"merchant");
+        let dynamic=connections::dynamic(key) && (admin || q("SELECT id FROM supplier_connections WHERE id=? AND enabled=1 AND verified=1").bind(key).fetch_optional(&s.db).await?.is_some());
+        if (o["merchant"] == s.merchant || o["merchant"] == rain::MERCHANT || dynamic)
             && direct.is_none_or(|id| o["id"] == id)
-            && (admin || commerce_ops::visible(&o, direct.is_some()))
+            && (admin || commerce_ops::visible(&o, direct.is_some()) && rain::after::matches(&o,&rules))
         {
             let detail=&specs[st(&o,"pid")];
             let entry=&entries[st(&o,"pid")];
+            // The stored flag only changes when a model sells out or returns, so a
+            // moving count never invalidates a quote. Show the last synced count.
+            if o["_shelf"]==true&&num(&o,"stock")>0{
+                o["stock"]=json!(num(&shelf["prices"][st(&o,"pid")],"stock").max(1));
+            }
             if !admin && o["merchant"]==rain::MERCHANT && o["mode"]=="retail"
                 && o["periods"][0]["code"]=="monthly" && entry.is_object() {
                 o["periods"][0]["price"]=entry["price"].clone();
@@ -311,11 +324,16 @@ pub async fn offer_rows(s: &App, admin: bool, direct: Option<&str>) -> Result<Ve
                 }
             }
             if !admin {
+                if dynamic{item["manualFulfilment"]=json!(true)}
                 if item["supplier"]==rain::MERCHANT {
                     item["configurable"]=json!(true);
                     item["ipLimit"]=json!(rain::ip_limit(&item));
                 }
                 item.as_object_mut().unwrap().remove("supplier");
+                if rain::after::only(){
+                    customer_view::offer(&mut item);
+                    if customer_view::restricted(&item.to_string(),&rules){continue}
+                }
             }
             out.push(item);
         }
@@ -330,7 +348,7 @@ pub async fn edit(t: &mut Tx<'_>, merchant: &str, uid: &str, oid: &str, v: &V) -
             .await?
             .ok_or_else(missing)?,
     )?;
-    if (o["merchant"] != merchant && o["merchant"] != rain::MERCHANT)
+    if (o["merchant"] != merchant && o["merchant"] != rain::MERCHANT && !connections::dynamic(st(&o,"merchant")))
         || o["version"] != v["version"]
     {
         return Err(conflict());
@@ -367,13 +385,25 @@ pub async fn edit(t: &mut Tx<'_>, merchant: &str, uid: &str, oid: &str, v: &V) -
         o[k] = v[k].clone()
     }
     let active = v["active"].as_bool().ok_or_else(conflict)?;
+    if active { connections::active(t,st(&o,"merchant")).await?; }
     for r in [true, false] {
         rate(&o, num(&o, "cost"), r)?;
     }
-    let eval = pricing::offer_in_tx(t,&o).await?;
+    let mut eval = pricing::offer_in_tx(t,&o).await?;
+    rain::after::apply_region(&mut o,&rain::after::rules(t).await?);
+    rain::trial::configure(t,&mut o,v,&mut eval).await?;
+    rain::after::configure(t,&mut o,v,&mut eval).await?;
+    if active&&!rain::after::visible(&o){return Err(bad("此站点不允许该商品上架，或尚未确认试用支持"))}
     pricing::enforce_loss_consent(t,uid,"offer",oid,st(&o,"merchant"),&eval,&v["lossConsent"]).await?;
 
     commerce_ops::apply_offer_metadata(&mut o, v)?;
+    if o["_shelf"]==true {
+        if active&&!rain::after::is(&o){return Err(bad("请开启售后规则"))}
+        o["_manualOff"]=json!(!active);
+        if v["overrideKyc"].is_boolean(){o["_kycOverride"]=if v["overrideKyc"]==true{o["requireKyc"].clone()}else{V::Null}}
+        rain::after::apply_region(&mut o,&rain::after::rules(t).await?);
+        if active&&rate(&o,num(&o,"cost"),false)?<num(&o,"_minimumSale"){return Err(bad("当前售价不足以支付开通与首月续费，已阻止上架"))}
+    }
     o["active"] = json!(active);
     if active {
         if o["unavailable"] == true {
@@ -427,6 +457,11 @@ async fn calculate(s: &App, customer: Option<&str>, v: &V, rid: Option<&&str>) -
     }
     let oid = field(v, "offerId", 40)?;
     let mut o = fetch(s, oid).await?;
+    if rain::after::only()&&(v["customerTrial"]==true||!rain::after::is(&o)){return Err(missing())}
+    if rid.is_none()&&!rain::catalog::available(&o){return Err(bad("暂时缺货，请刷新"))}
+    if rid.is_none() && rain::after::is(&o) && v["version"]!=o["version"]{
+        return Err(fail(409,"STALE","套餐库存或配置已更新，请刷新后重新选择"));
+    }
     if rid.is_none() && !commerce_ops::visible(&o, true) { return Err(missing()); }
     let count = num(v, "quantity");
     if !(1..=10).contains(&count) || rid.is_some() && count != 1 {
@@ -440,7 +475,7 @@ async fn calculate(s: &App, customer: Option<&str>, v: &V, rid: Option<&&str>) -
             || old["offerId"] != oid
             || old["options"] != v["options"]
             || old["merchant"] != o["merchant"]
-            || (old["merchant"] != s.merchant && old["merchant"] != rain::MERCHANT)
+            || (old["merchant"] != s.merchant && old["merchant"] != rain::MERCHANT && !connections::dynamic(st(&old,"merchant")))
         {
             return Err(conflict());
         }
@@ -449,9 +484,25 @@ async fn calculate(s: &App, customer: Option<&str>, v: &V, rid: Option<&&str>) -
         a["before"] = old["expires"].clone();
         a["name"] = old["name"].clone();
         if old["_alias"].is_string() { a["_alias"] = old["_alias"].clone(); }
+        if connections::dynamic(st(&old,"merchant")){
+            a["_merchant"]=o["merchant"].clone();
+            a["_pid"]=o["pid"].clone();
+            if !connections::renewable(&old,&a){return Err(conflict())}
+        }
         if old["merchant"] == rain::MERCHANT {
             a["_pid"] = o["pid"].clone();
-            rain_renewal = Some(rain::renewal_price(s, &o, &old, v, &mut a).await?);
+            let mut price=rain::renewal_price(s, &o, &old, v, &mut a).await?;
+            if rain::after::restricted(&old){return Err(bad("暂不可续费"))}
+            if old["rainTrial"]["enabled"]==true {price=rain::trial::quote(&o,&mut a,Some(&old)).await?;}else if gate::rain_quote(customer.ok_or_else(missing)?,oid)
+                && rain::provision::eligible(&a) {
+                // A named buyer may obtain a read-only quote before the order ID exists.
+                // Keep the manual tariff if pricing is unavailable. Such a quote cannot auto-renew.
+                if let Ok(cost)=rain::provision::price(&a).await {
+                    price.cost=cost;
+                    a["_rainRenewFen"]=json!(cost);
+                }
+            }
+            rain_renewal=Some(price);
         }
     }
     // Keep the private label outside the supplier request. Lab fault injection
@@ -479,11 +530,11 @@ async fn calculate(s: &App, customer: Option<&str>, v: &V, rid: Option<&&str>) -
         Some(uid) => pricing::customer_pricing(&s.db,uid).await?,
         None => json!({"payRateBps":10000,"discountSource":"none"}),
     };
-    let pay_rate_bps = num(&rates,"payRateBps");
+    let pay_rate_bps = if rain::trial::is(&a){10000}else{num(&rates,"payRateBps")};
     // Data disks and one-off fees are pass-through amounts. Jobs settle per machine.
     let disk = num(&a,"dataDiskAmount") / count;
     let mut unit = pricing::apply_rate_bps(list_recurring - disk,pay_rate_bps) + disk;
-    if unit < cost && !pricing::verify_runtime_loss_consent(&s.db,pricing::supplier(&o),Some(oid),cost,unit).await? {
+    if !rain::trial::is(&a) && unit < cost && !pricing::verify_runtime_loss_consent(&s.db,pricing::supplier(&o),Some(oid),cost,unit).await? {
         unit = cost;
     }
     a["listPrice"] = json!(list_recurring + setup);
@@ -523,9 +574,21 @@ async fn calculate(s: &App, customer: Option<&str>, v: &V, rid: Option<&&str>) -
             a["image"] = json!(title)
         }
     }
+    if connections::dynamic(st(&o,"merchant")){
+        a["_fulfilment"]=json!({"connection":o["merchant"],"site":o["_site"],"pid":o["remotePid"],
+            "period":a["period"],"options":a["options"],"summary":names.join(" · ")});
+        if rid.is_some(){
+            a["_fulfilment"]["note"]=json!("以上游实际续费价为准");
+            a["_fulfilment"]["host"]=a["externalId"].clone();
+            a["_fulfilment"]["before"]=a["before"].clone();
+        }
+    }
     let qid = id("Q");
     let expires = now() + 300000;
     a.as_object_mut().unwrap().extend(json!({"summary":names.join(" · "),"quoteId":qid,"unitRecurring":unit,"unitSetup":setup,"currency":"CNY","amount":(unit+setup)*count,"expiresAt":expires,"_cost":cost+setup,"_pid":o["pid"],"_merchant":o["merchant"]}).as_object().unwrap().clone());
+    if rain::after::is(&a)&&a["afterSale"]["receipt"]==true{
+        rain::after::receipt::terms(&mut a,&setting(&s.db,rain::after::TIERS).await?);
+    }
     let Some(uid) = customer else {
         return Ok(public_line(a));
     };
@@ -541,6 +604,7 @@ async fn calculate(s: &App, customer: Option<&str>, v: &V, rid: Option<&&str>) -
 pub fn public_line(mut a: V) -> V {
     if a["_alias"].is_string() { a["name"] = a["_alias"].take(); }
     customer_copy(&mut a);
+    if rain::after::only(){customer_view::line(&mut a);return a}
     a.as_object_mut()
         .unwrap()
         .retain(|k, _| !k.starts_with('_') && k != "externalId" && k != "supplier");

@@ -3,7 +3,7 @@ use super::*;
 pub fn family(o:&V)->&'static str{
     if o["merchant"]==rain::MERCHANT {
         match st(o,"pid").split('.').collect::<Vec<_>>().as_slice(){
-            ["ry","rcs",_]=>"rcs",["ry","rbm",_]=>"rbm",_=>"manual"
+            ["ry","rcs",_]=>"rcs",["ry","rbm",_]=>"rbm",["ry","rgs",tier] if tier.contains('-')=>"rgs",_=>"manual"
         }
     }else{"manual"}
 }
@@ -18,6 +18,8 @@ pub async fn change(s:&App,actor:&str,rid:&str,v:&V,key:&str)->Result<V>{
     let uid:String=row.get(0);
     let raw:String=row.get(1);
     let mut o=parse(raw.clone())?;
+    if o["afterSale"]["stage"]=="refunded"||rain::after::restricted(&o)&&act=="transfer"{return Err(conflict())}
+    if o["merchant"]=="native"{return Err(bad("请从自营主机管理操作"))}
     if v["owner"]!=uid || v["revision"]!=hash(&raw) || o["id"]!=rid || o["externalId"]!=row.get::<String,_>(2){return Err(conflict());}
     if q("SELECT id FROM operations WHERE instance_id=? AND state='处理中' LIMIT 1 FOR UPDATE").bind(rid).fetch_optional(&mut *t).await?.is_some()
         || q("SELECT id FROM traffic_orders WHERE instance_id=? AND state='pending' LIMIT 1 FOR UPDATE").bind(rid).fetch_optional(&mut *t).await?.is_some(){return Err(conflict());}

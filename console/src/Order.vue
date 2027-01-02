@@ -51,7 +51,7 @@ const rejected=computed(()=>refunds.value[0]?.status==='rejected' && refunds.val
 const refunded=computed(()=>Math.max(order.value.items[0]?.refundedFen||0,
   refunds.value.reduce((sum,r)=>sum+(['completed','approved'].includes(r.status)?r.amountFen:0),0)))
 const remaining=computed(()=>Math.max(0,order.value.captured-refunded.value))
-const eligible=computed(()=>customer.value && loaded.value && !awaiting.value && remaining.value>0 &&
+const eligible=computed(()=>customer.value && order.value.refundAllowed!==false && loaded.value && !awaiting.value && remaining.value>0 &&
   order.value.held===0 && ['已支付','部分交付','已完成','已交付','paid','completed','partial','delivered','partial_refund','done'].includes(order.value.status))
 let sequence=0
 async function loadRefunds(){
@@ -125,7 +125,9 @@ async function submitRefund(){
               </div>
               <dl class="orderSpecs">
                 <div v-if="order.kind==='二手交易'"><dt>原租期至</dt><dd>{{time(item.expires)}}</dd></div>
-                <div v-else><dt>时长</dt><dd>{{({monthly:'1 个月',quarterly:'3 个月',halfyear:'6 个月',annually:'1 年'})[item.period]||item.period}}</dd></div>
+                <div v-else-if="item.rainTrial?.enabled"><dt>时长</dt><dd>{{item.rainTrial.hours}} 小时</dd></div>
+                <div v-else><dt>时长</dt><dd>{{({monthly:'1 个月',quarterly:'3 个月',halfyear:'6 个月',annually:'1 年'})[item.period]||item.period}}{{order.native?' 天':''}}</dd></div>
+                <div v-if="item.afterSale?.enabled"><dt>售后条款</dt><dd>{{item.afterSale.text}} 开通后请在实例页查看退款截止时间和办理退款。</dd></div>
                 <div v-if="item.trafficPackGB"><dt>加购流量</dt><dd>{{item.trafficPackGB}} GB / 台 · 一次性 ¥{{money(item.trafficPackAmount)}}</dd></div>
                 <div v-if="item.dataDiskSummary"><dt>数据盘</dt><dd>{{item.dataDiskSummary}}{{item.quantity>1?' / 台':''}} · {{item.dataDiskAmount?'已计入 ¥'+money(item.dataDiskAmount):'未计入原订单'}}</dd></div>
                 <div><dt>配置</dt><dd>{{ item.summary }}</dd></div>
@@ -150,7 +152,7 @@ async function submitRefund(){
           <div><dt>资源数量</dt><dd>{{ order.items.reduce((n,i) => n + i.quantity, 0) }} 项</dd></div>
           <div v-for="([name,fen]) in amounts" :key="name"><dt>{{name}}</dt><dd>¥{{money(fen)}}</dd></div>
           <div v-if="savings.list>order.amount"><dt>商品原价</dt><dd>¥{{money(savings.list)}}</dd></div>
-          <div v-if="savings.agent"><dt>代理优惠</dt><dd>−¥{{money(savings.agent)}}</dd></div>
+          <div v-if="savings.agent"><dt>会员优惠</dt><dd>−¥{{money(savings.agent)}}</dd></div>
           <div v-if="savings.code || savings.discount"><dt>优惠券 {{savings.code}}</dt><dd>−¥{{money(savings.discount)}}</dd></div>
           <div v-if="pending"><dt>付款截止</dt><dd>{{time(order.expires)}}</dd></div>
           <template v-if="!pending && [order.held,order.captured,order.released].every(Number.isSafeInteger)">
@@ -163,7 +165,7 @@ async function submitRefund(){
         </dl>
         <button v-if="c.db.desk?.plugins.support.enabled" class="link" @click="c.go('tickets/new/'+order.id)"><Glyph n="Service"/>对此订单提交工单</button>
         <div class="finalPrice">{{ paid ? '实付金额' : pending ? '应付金额' : '订单金额' }}<strong>¥{{ money(order.amount) }}</strong></div>
-        <template v-if="order.manual && !c.db.visitor && pending">
+        <template v-if="order.manual && !order.balanceOnly && !c.db.visitor && pending">
           <Cashier :order="order"/>
           <div class="lineOps" v-if="order.status!=='待核款'"><button class="link" @click="c.go('finance/pending')">稍后支付</button>
             <button @click="c.open('取消订单',{order})">取消订单</button>
@@ -172,7 +174,7 @@ async function submitRefund(){
         <template v-else-if="pending">
           <p v-if="!order.payAllowed" class="quiet">支付暂未开放。订单到期后自动关闭，无需充值。</p>
           <template v-else-if="shortage > 0">
-            <p class="soon">余额不足，还差 ¥{{ money(shortage) }}</p>
+            <p class="soon">余额不足，还差 ¥{{ money(shortage) }}。充值到账后，请返回本订单完成支付。</p>
             <t-button block @click="c.open('账户充值')">去充值</t-button>
           </template>
           <t-button v-else block @click="c.open('支付订单',{ order })">确认支付</t-button>
@@ -190,10 +192,10 @@ async function submitRefund(){
               <p v-if="rejected.adminNote">{{rejected.adminNote}}</p>
             </template>
             <p v-if="loadError" role="alert">{{loadError}} <button class="link" @click="loadRefunds">重新查询退款</button></p>
-            <t-button v-if="eligible" block variant="outline" @click="requestRefund">申请退款</t-button>
+            <t-button v-if="eligible && !order.items[0]?.afterSale?.enabled" block variant="outline" @click="requestRefund">申请退款</t-button>
           </div>
-          <p v-if="order.status==='待开通'" class="quiet">款项已冻结，正在安排人工开通。开通后可在这里查看关联资源。</p>
-          <p v-if="order.manual && ['已过期','已取消'].includes(order.status)" class="quiet">订单失效后收到的支付宝款项将转入账户余额。</p>
+          <p v-if="['待开通','开通中'].includes(order.status)" class="quiet">{{order.kind==='续费'?'续费款项已收到，正在处理，最晚 24 小时内完成。':'款项已收到，系统审核中，24 小时内自动开通。如未能开通，款项将全额退回账户余额。'}}</p>
+          <p v-if="order.manual && !order.balanceOnly && ['已过期','已取消'].includes(order.status)" class="quiet">订单失效后收到的支付宝款项将转入账户余额。</p>
           <t-button block @click="c.go('finance/flows')">查看收支明细</t-button>
           <button class="link orderBack" @click="c.go('finance')">返回订单列表</button>
         </template>

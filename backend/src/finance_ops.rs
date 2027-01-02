@@ -416,7 +416,7 @@ pub async fn void_order(s: &App, admin_uid: &str, oid: &str, v: &V) -> Result<V>
     let total: i64 = order.try_get("total")?;
     let held: i64 = order.try_get("held")?;
     let jobs =
-        q("SELECT state,instance_id,remote_invoice,receipt FROM jobs WHERE order_id=? FOR UPDATE")
+        q("SELECT state,instance_id,remote_invoice,receipt,step FROM jobs WHERE order_id=? FOR UPDATE")
             .bind(oid)
             .fetch_all(&mut *t)
             .await?;
@@ -426,11 +426,13 @@ pub async fn void_order(s: &App, admin_uid: &str, oid: &str, v: &V) -> Result<V>
             "unpaid" | "waiting" | "pending_offline" | "manual" | "ready" | "cancelled"
         ) || j.try_get::<Option<String>, _>("instance_id")?.is_some()
             || j.try_get::<Option<String>, _>("remote_invoice")?.is_some()
-            || parse(j.try_get("receipt")?)?["paid"] == true
+            || parse(j.try_get("receipt")?)? != json!({})
+            || (j.get::<&str,_>("state")=="ready" && j.get::<&str,_>("step")!="待采购")
         {
             return Err(conflict());
         }
     }
+    q("DELETE r FROM procurement_reserves r JOIN jobs j ON j.id=r.job_id WHERE j.order_id=? AND r.settled=0").bind(oid).execute(&mut *t).await?;
     close_payment(&mut t, &uid, oid, false).await?;
     if held < 0 || held > total {
         return Err(conflict());

@@ -24,9 +24,9 @@ export function normalize(db) {
   } }
   return db
 }
-async function quote({ offerId, version, period, options, ipCount, dataDisks, trafficPackGB, quantity, name, instanceId }) {
+async function quote({ offerId, version, period, options, ipCount, dataDisks, trafficPackGB, quantity, name, customerTrial, instanceId }) {
   const path = instanceId ? '/instances/' + id(instanceId) + '/renewal-quotes' : '/quotes'
-  return api(path, { offerId, version, period, options, ipCount, dataDisks, trafficPackGB, quantity, name, instanceId })
+  return api(path, { offerId, version, period, options, ipCount, dataDisks, trafficPackGB, quantity, name, customerTrial, instanceId })
 }
 function request(action, d) {
   const coupon=d.couponCode?.trim() ? {couponCode:d.couponCode.trim()} : {}
@@ -35,8 +35,8 @@ function request(action, d) {
     case '更新账户': return ['/me', { name: d.user.trim(), username:d.username, phone:d.phone }, 'PATCH']
     case '保存购物车': return ['/cart/lines', { quoteId: d.quoteId, cartId: d.cartId }]
     case '移出购物车': return ['/cart/lines/' + id(d.id), {}, 'DELETE']
-    case '下单': return ['/orders', { quoteId: d.quoteId, ...coupon }]
-    case '购物车结算': return ['/orders', { cartIds: d.cartIds, cartQuoteIds: d.cartQuoteIds, ...coupon }]
+    case '下单': return ['/orders', { quoteId: d.quoteId, afterAck:d.afterAck, ...coupon }]
+    case '购物车结算': return ['/orders', { afterAck:d.afterAck, cartIds: d.cartIds, cartQuoteIds: d.cartQuoteIds, ...coupon }]
     case '支付订单': return ['/orders/' + id(d.id) + '/pay', {}]
     case '取消订单': return ['/orders/' + id(d.id) + '/cancel', {}]
     case '自有实例续费': return ['/instances/'+id(d.id)+'/stock-renew',{before:d.before,rate:d.rate,confirmed:true}]

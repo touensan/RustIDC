@@ -3,16 +3,9 @@
 use super::*;
 
 pub(super) fn binding(local: &V) -> Result<(String, i64, i64)> {
-    let mut parts = st(local, "pid").split('.');
-    let (Some("ry"), Some(family @ ("rcs" | "rbm")), Some(pid), None) =
-        (parts.next(), parts.next(), parts.next(), parts.next())
-    else {
-        return Err(missing());
-    };
+    let (family, plan) = trial::target(st(local, "pid")).map_err(|_| missing())?;
     let remote = st(local, "externalId").parse::<i64>().unwrap_or_default();
-    let plan = pid.parse::<i64>().unwrap_or_default();
     if remote <= 0
-        || plan <= 0
         || local["merchant"] != MERCHANT
         || num(local, "expires") <= now()
         || !matches!(st(local, "status"), "已激活" | "运行中" | "已关机")
@@ -23,11 +16,16 @@ pub(super) fn binding(local: &V) -> Result<(String, i64, i64)> {
 }
 pub async fn inspect(s: &App, local: &V) -> Result<V> {
     let (kind, remote, plan) = binding(local)?;
+    // Game servers are not limited by traffic, so there is nothing to top up.
+    if kind == "rgs" { return Err(missing()); }
     allow(s, MERCHANT).await?;
     let _slot = s.remote_slots.try_acquire().map_err(|_| upstream())?;
     let path = format!("{kind}/{remote}/");
     let (info, plans) = tokio::try_join!(get(&path, &V::Null), public_plans(&kind))?;
     let data = &info["Data"];
+    if after::is(local) && data["Try"] != trial::on_trial(local) {
+        return Err(conflict());
+    }
     if data["ID"].as_i64().or_else(|| data["id"].as_i64()) != Some(remote)
         || data["PlanID"]
             .as_i64()
@@ -56,35 +54,34 @@ pub async fn inspect(s: &App, local: &V) -> Result<V> {
     Ok(json!({"packs":packs(p),"remaining":remaining}))
 }
 
-pub struct TrafficCharge(reqwest::RequestBuilder);
+// What is known after the one request. Only an explicit refusal is safe to release.
+pub enum Charged { Done, Refused, Unknown }
+pub struct TrafficCharge(String, i64);
 impl TrafficCharge {
     // Bind the only permitted target before freezing funds. No I/O until submit.
     pub fn prepare(local: &V, gb: i64) -> Result<Self> {
+        ensure_writes()?;
         let (family, remote, _) = binding(local)?;
-        if gb <= 0 {return Err(bad("请选择有效流量包"));}
-        let mut token = reqwest::header::HeaderValue::from_str(
-            &secret("rainyun.key").ok_or_else(upstream)?)?;
-        token.set_sensitive(true);
-        let request = reqwest::Client::builder()
-            .https_only(true)
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(10))
-            .build()?
-            .post(format!("https://api.v2.rainyun.com/product/{family}/{remote}/traffic/charge"))
-            .header("X-Api-Key", token)
-            .json(&json!({"traffic_in_gb":gb}));
-        Ok(Self(request))
+        if gb <= 0 || family=="rgs" {return Err(bad("请选择有效流量包"));}
+        Ok(Self(format!("product/{family}/{remote}/traffic/charge"),gb))
     }
 
-    pub async fn submit(self) -> Result<()> {
-        let receipt: V = self.0.send().await?.error_for_status()?.json().await?;
-        anyhow::ensure!(
-            receipt["code"] == 200 && receipt["data"] == "ok",
-            "receipt needs review"
-        );
-        Ok(())
+    pub async fn submit(self) -> Charged {
+        if ensure_writes().is_err()||!after::allowed(){return Charged::Refused}
+        let mut status=V::Null;
+        let sent=provision::request_status(&self.0,&V::Null,Some(&json!({"traffic_in_gb":self.1})),&mut status,false).await;
+        outcome(sent.is_ok(),&status)
     }
 }
+fn outcome(ok:bool,status:&V)->Charged{
+    if ok{return Charged::Done}
+    // A business code with a client error means the request was read and declined.
+    let http=num(status,"http");
+    if status["code"].as_i64().is_some_and(|c|c!=200)&&((400..500).contains(&http)&&!matches!(http,408|429|444)||http==200){return Charged::Refused}
+    Charged::Unknown
+}
+/// The operator pays from a prepaid balance, so an empty one must not take orders.
+pub async fn affordable(fen:i64)->bool{provision::balance().await.is_ok_and(|n|n>=fen)}
 
 #[cfg(test)]
 mod tests {
@@ -98,6 +95,16 @@ mod tests {
         );
         plan["charge_type"] = json!("package");
         assert!(packs(&plan).is_empty());
+    }
+    #[test]
+    fn only_a_refusal_releases_the_hold() {
+        assert!(matches!(outcome(true,&V::Null),Charged::Done));
+        for (http,code) in [(400,json!(70003)),(403,json!(30093)),(200,json!(500))]{
+            assert!(matches!(outcome(false,&json!({"http":http,"code":code})),Charged::Refused));
+        }
+        for (http,code) in [(444,V::Null),(502,V::Null),(500,json!(1)),(429,json!(429)),(400,V::Null)]{
+            assert!(matches!(outcome(false,&json!({"http":http,"code":code})),Charged::Unknown));
+        }
     }
     #[test]
     fn only_mapped_active_instances() {

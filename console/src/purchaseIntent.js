@@ -4,7 +4,7 @@ const key='rustidc.checkout'
 export function saveIntent(items){
   try{
     sessionStorage.setItem(key,JSON.stringify({expires:Date.now()+1800000,items:items.map(
-      ({offerId,version,options,quantity,name,ipCount,dataDisks,trafficPackGB,period})=>({offerId,version,options,quantity,name,ipCount,dataDisks,trafficPackGB,period})
+      ({offerId,version,options,quantity,name,ipCount,dataDisks,trafficPackGB,customerTrial,period})=>({offerId,version,options,quantity,name,ipCount,dataDisks,trafficPackGB,customerTrial,period})
     )}))
 
   }catch{throw Error('无法保存配置，请允许浏览器存储后重试')}

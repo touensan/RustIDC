@@ -173,8 +173,12 @@ pub async fn admin_review(s: &App, admin_uid: &str, kid: &str, v: &V) -> Result<
     Ok(json!({"id":kid,"status":status,"reviewed":at}))
 }
 
+pub(crate) fn identity_required(site:&V, offer_requires_kyc:bool) -> bool {
+    offer_requires_kyc || site["requireIdentityBeforeOrder"] == true
+}
+
 pub async fn check_order_identity_gate(db: &Pool, uid: &str, offer_requires_kyc: bool) -> Result<()> {
-    if !offer_requires_kyc && site_ops::admin_get_site(db).await?["requireIdentityBeforeOrder"]!=true {
+    if !identity_required(&site_ops::admin_get_site(db).await?, offer_requires_kyc) {
         return Ok(());
     }
     let verified = q("SELECT id FROM identity_attempts WHERE uid=? AND state='passed' AND verified_at IS NOT NULL

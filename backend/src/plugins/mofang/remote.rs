@@ -65,12 +65,15 @@ fn cents(v: &Value) -> Result<i64> {
 fn invoice(data: &Value, expected: &str, input: &Value) -> Result<Value> {
     let row = one(&data["invoices"])?;
     ensure!(id(&row["id"])? == expected, "REVIEW 账单不匹配");
+    let void=matches!(row["status"].as_str(),Some("Cancelled"|"Expired"));
     let paid = match row["status"].as_str() {
+        _ if void && input["watch"]==true => false,
         Some("Paid") => true,
         Some("Unpaid") => false,
         _ => bail!("REVIEW 账单已取消、退款或状态未知"),
     };
     let mut out = json!({"invoiceId":expected, "paid":paid});
+    if void {out["void"]=json!(true);}
     // 详情文档未保证返回币种。绝不以本地预期金额或币种填补。
     let mut confirmed = false;
     for currency in [&row["currency"], &data["currency"]] {
@@ -182,15 +185,21 @@ pub(super) fn power_state(reply: &Value) -> &'static str {
     }
 }
 
+pub(crate) async fn write(s:&crate::App,p:&Provider,action:&str,input:&Value)->Result<Value>{
+    match action {
+        "create"=>place(s,p,input).await,
+        "settle"=>settle(s,p,input).await,
+        "renew"=>renew(s,p,input).await,
+        "pay"=>pay(s,p,input).await,
+        _=>bail!("unsupported supplier write"),
+    }
+}
+
 pub async fn run(p: &Provider, action: &str, input: &Value) -> Result<Value> {
     match action {
         "lookup_create" => lookup_create(p, input).await,
         "invoice" => verified_bill(p, input).await,
-        "create" => place(p, input).await,
-        "settle" => settle(p, input).await,
-        "pay" => pay(p, input).await,
         "renew_quote" => renewal_quote(p, input).await,
-        "renew" => renew(p, input).await,
         "lookup" | "instance" => {
             if action == "lookup" && input["verifiedHost"] != true {
                 ensure!(
@@ -383,7 +392,7 @@ async fn send(p: &Provider, path: &str, fields: &[(String, String)]) -> Result<V
     ensure!(scalar(&r["status"])? == "200", "REVIEW 上游未明确成功");
     Ok(r["data"].take())
 }
-async fn place(p: &Provider, i: &Value) -> Result<Value> {
+async fn place(s:&crate::App,p: &Provider, i: &Value) -> Result<Value> {
     let c = &i["config"];
     let a = &i["choice"];
     ensure!(
@@ -411,6 +420,7 @@ async fn place(p: &Provider, i: &Value) -> Result<Value> {
         ("checkout".into(), "1".into()),
         ("os[id]".into(), label.into()),
     ]);
+    crate::gate::check_stop(s,&s.merchant).await?;
     let data = send(p, "/cart/add_to_shop", &fields).await?;
     ensure!(scalar(&data["i"])? == "0", "REVIEW 非独立购物车位置");
     Ok(json!({"position":"0"}))
@@ -466,7 +476,7 @@ fn bind_selection(cart: &mut Value, page: &Value, i: &Value) -> Result<()> {
     row["configoptions"] = page["config_options"].clone();
     check_cart(cart, i)
 }
-async fn settle(p: &Provider, i: &Value) -> Result<Value> {
+async fn settle(s:&crate::App,p: &Provider, i: &Value) -> Result<Value> {
     let mut cart = read(p, "/cart/get_shop_data", &[]).await?;
     if cart["cart_products"][0].get("configoptions").is_none() {
         ensure!(
@@ -489,6 +499,7 @@ async fn settle(p: &Provider, i: &Value) -> Result<Value> {
     }
     let page = read(p, "/cart/check_page", &[("pos[]".into(), "0".into())]).await?;
     let cost = expected(i)?;
+    check_terms(&[&page],i)?;
     ensure!(
         page["user_login"] == true
             && required(&page["user_info"], "id")? == required(i, "uid")?
@@ -496,6 +507,7 @@ async fn settle(p: &Provider, i: &Value) -> Result<Value> {
             && cents(&page["user_info"]["credit"])? >= cost,
         "REVIEW 结算校验不通过"
     );
+    crate::gate::check_stop(s,&s.merchant).await?;
     let d = send(
         p,
         "/cart/settle",
@@ -506,6 +518,21 @@ async fn settle(p: &Provider, i: &Value) -> Result<Value> {
     )
     .await?;
     Ok(json!({"invoiceId":required(&d,"invoiceid")?,"cost":cost}))
+}
+// Some 3.7.4 invoices only identify the cycle through their unique host.
+// An explicit cycle or currency anywhere on the bill must never contradict it.
+fn check_terms(rows:&[&Value],i:&Value)->Result<()> {
+    for row in rows {
+        for key in ["billingcycle","billingcyle","period"] {
+            if let Some(value)=row.get(key) {
+                ensure!(value.is_string() && *value==i["period"],"REVIEW 账单周期不符");
+            }
+        }
+        if let Some(c)=row.get("currency").filter(|c|!c.is_null()) {
+            ensure!(c=="CNY" || c["code"]=="CNY","REVIEW 币种不符");
+        }
+    }
+    Ok(())
 }
 fn bill_host(data: &Value, i: &Value) -> Result<String> {
     let row = one(&data["invoices"])?;
@@ -529,6 +556,7 @@ fn bill_host(data: &Value, i: &Value) -> Result<String> {
     } else {
         one(&data["host"])?
     };
+    check_terms(&[data,row,item],i)?;
     ensure!(
         cents(&item["amount"])? == expected(i)?,
         "REVIEW 账单项目不匹配"
@@ -557,7 +585,9 @@ fn confirm_detail(data: &mut Value, details: &Value, host: &str, i: &Value) -> R
     let detail = one(&details["detail"])?;
     let item = one(&details["invoice_items"])?;
     let amount = expected(i)?;
+    check_terms(&[details,detail,item],i)?;
     let (due, credit) = match row["status"].as_str() {
+        Some("Cancelled"|"Expired") if i["watch"]==true => (0,0),
         Some("Paid") => (0, amount),
         Some("Unpaid") => (amount, 0),
         _ => bail!("REVIEW 账单状态不明确"),
@@ -651,13 +681,17 @@ async fn check_bill(p: &Provider, i: &Value, searching: bool) -> Result<Option<V
         return Ok(None);
     }
     let host = bill_host(&data, i)?;
-    if data["currency"].is_null() && one(&data["invoices"])?["currency"].is_null() {
+    if i["watch"]==true || (data["currency"].is_null() && one(&data["invoices"])?["currency"].is_null()) {
         let detail = read(p, "/get_invoices_detail", &[("id".into(), bill.clone())]).await?;
         confirm_detail(&mut data, &detail, &host, i)?;
     }
     let mut out = invoice(&data, &bill, i)?;
     let h = read(p, "/host/product", &[("host_id".into(), host.clone())]).await?;
     let product = one(&h["host_data"])?;
+    if i["watch"]==true && out["paid"]==false {
+        ensure!(required(product,"uid")?==required(i,"uid")?,"REVIEW 主机商户缺失");
+        out["unpaidVerified"]=json!(true);
+    }
     if searching && required(product,"productid")? != required(i,"pid")? {
         return Ok(None);
     }
@@ -678,10 +712,11 @@ async fn check_bill(p: &Provider, i: &Value, searching: bool) -> Result<Option<V
     }
     Ok(Some(out))
 }
-async fn pay(p: &Provider, i: &Value) -> Result<Value> {
+async fn pay(s:&crate::App,p: &Provider, i: &Value) -> Result<Value> {
     let b = required(i, "invoiceId")?;
     let page = send(p, "/invoice_page", &[("invoiceid".into(), b.clone())]).await?;
     let amount = expected(i)?;
+    check_terms(&[&page,one(&page["item_data"])?],i)?;
     ensure!(
         i["verifiedHost"] == true
             && cents(&page["invoice_credit"])? == 0
@@ -691,6 +726,7 @@ async fn pay(p: &Provider, i: &Value) -> Result<Value> {
             && cents(&one(&page["item_data"])?["amount"])? == amount,
         "REVIEW 付款校验不通过"
     );
+    crate::gate::check_stop(s,&s.merchant).await?;
     let reply = p
         .request(
             "POST",
@@ -712,6 +748,26 @@ async fn pay(p: &Provider, i: &Value) -> Result<Value> {
 async fn renewal_quote(p: &Provider, i: &Value) -> Result<Value> {
     let host = required(i, "externalId")?;
     let d = read(p, "/host/renewpage", &[("hostid".into(), host.clone())]).await?;
+    renewal_page(p,i,host,d).await
+}
+// Only an absent endpoint permits a catalogue fallback. A mismatched reply fails closed.
+pub async fn manual_renewal(p:&Provider,i:&Value)->Result<Option<i64>>{
+    let host=required(i,"externalId")?;
+    let reply=p.request("GET","/host/renewpage",&[("hostid".into(),host.clone())]).await?;
+    if scalar(&reply["status"])?=="404"{return Ok(None)}
+    ensure!(scalar(&reply["status"])?=="200","REVIEW 续费不可用");
+    let d=&reply["data"];
+    let h=one(&d["host"])?;
+    for (field,key) in [("productid","pid"),("uid","uid")]{
+        if !h[field].is_null(){ensure!(required(h,field)?==required(i,key)?,"REVIEW 续费身份不符")}
+    }
+    if !h["nextduedate"].is_null(){
+        ensure!(scalar(&h["nextduedate"])?.parse::<i64>()?.checked_mul(1000)==i["before"].as_i64(),"REVIEW 原到期不符")
+    }
+    let quote=renewal_page(p,i,host,d.clone()).await?;
+    Ok(Some(quote["cost"].as_i64().context("REVIEW 续费价格无效")?))
+}
+async fn renewal_page(p:&Provider,i:&Value,host:String,d:Value)->Result<Value>{
     ensure!(d["currency"]["code"] == "CNY", "REVIEW 续费币种不明");
     let subject = one(&d["host"])?;
     let period = i["period"].as_str().context("INPUT 周期缺失")?;
@@ -784,9 +840,10 @@ fn renewal_cycle(quote: &Value) -> Result<String> {
         id(&quote["cycle"])
     }
 }
-async fn renew(p: &Provider, i: &Value) -> Result<Value> {
+async fn renew(s:&crate::App,p: &Provider, i: &Value) -> Result<Value> {
     let quote = renewal_quote(p, i).await?;
     ensure!(expected(&quote)? == expected(i)?, "REVIEW 续费价已变");
+    crate::gate::check_stop(s,&s.merchant).await?;
     let out = send(
         p,
         "/host/renew",
@@ -858,6 +915,12 @@ mod checkout_tests {
         let mut i = json!({"position":"0","pid":"12","period":"monthly","cost":990,"choice":{"options":{"9":"11"}}});
         let mut c = json!({"currency":{"code":"CNY"},"cart_products":[{"productid":"12","qty":"1","billingcycle":"monthly","pricing":"9.90","setup_pricing":"0","configoptions":{"9":11}}]});
         check_cart(&c, &i).unwrap();
+        for (path,value) in [("/currency/code",json!("USD")),("/cart_products/0/billingcycle",json!("quarterly")),
+            ("/cart_products/0/pricing",json!("9.89")),("/cart_products/0/pricing",json!("9.91")),("/cart_products",json!([]))] {
+            let mut bad=c.clone();
+            *bad.pointer_mut(path).unwrap()=value;
+            assert!(check_cart(&bad,&i).is_err());
+        }
         i["cost"] = json!(980);
         assert!(check_cart(&c, &i).is_err());
         i["cost"] = json!(990);
@@ -879,4 +942,28 @@ mod checkout_tests {
         i["externalId"] = json!("89");
         assert!(bill_host(&b, &i).is_err());
     }
+}
+
+#[test]
+fn same_price_wrong_invoice_cycle() {
+    let i=json!({"cost":990,"uid":"32","period":"monthly"});
+    let mut b=json!({"invoices":[{"uid":32}],"host":[{"amount":"9.90","num":[88],"billingcycle":"quarterly"}]});
+    assert!(bill_host(&b,&i).is_err());
+    b["host"][0]["billingcycle"]=json!("monthly");
+    assert_eq!(bill_host(&b,&i).unwrap(),"88");
+    b["host"][0]["amount"]=json!("9.91");
+    assert!(bill_host(&b,&i).is_err());
+}
+
+#[test]
+fn cancelled_is_never_payable(){
+    let mut i=json!({"uid":"1","cost":990,"period":"monthly"});
+    let mut data=json!({"invoices":{"id":81,"uid":1,"status":"Cancelled","subtotal":"9.90","credit":"0"}});
+    let mut details=json!({"currency":{"code":"CNY"},"detail":{"id":81,"status":"Cancelled","subtotal":"9.90","total":"0","credit":"0","use_credit_limit":0},"invoice_items":[{"type":"host","rel_id":42,"amount":"9.90","billingcycle":"monthly"}]});
+    assert!(invoice(&data,"81",&i).is_err());
+    i["watch"]=json!(true);
+    confirm_detail(&mut data,&details,"42",&i).unwrap();
+    assert_eq!(invoice(&data,"81",&i).unwrap()["void"],true);
+    details["detail"]["credit"]=json!("0.01");
+    assert!(confirm_detail(&mut data,&details,"42",&i).is_err());
 }

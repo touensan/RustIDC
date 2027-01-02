@@ -50,6 +50,10 @@ pub fn allows_route(perms: &[String], method: &str, path: &[&str]) -> bool {
 pub fn required_permission(method: &str, p: &[&str]) -> &'static str {
     let read = method == "GET";
     match p {
+        ["admin","native","action"] => "instances.manage",
+        ["admin","native",..] => "suppliers.write",
+        ["admin","hosting","network",..] => "suppliers.write",
+        ["admin","hosting",..] => "instances.manage",
         ["admin","upgrades"] | ["admin","upgrades",_,"resolve"] => "instance.manage",
         ["admin","tickets","assignees"] => "ticket.manage",
         ["admin", "site" | "branding"] => "site.manage",
@@ -64,7 +68,7 @@ pub fn required_permission(method: &str, p: &[&str]) -> &'static str {
         ["admin", "mfa", ..] | ["admin", "overview"] => "overview.read",
         ["admin", "refunds", "query"] | ["admin", "reports", "finance"]
         | ["admin", "reports", "finance", "export"] if method == "POST" => "finance.read",
-        ["admin", "refunds"] | ["admin", "refunds", _, "review"]
+        ["admin", "refunds"] | ["admin","refunds","rain"|"trial-cost"] | ["admin", "refunds", _, "review"]
         | ["admin", "orders", "manual-create"] | ["admin", "orders", _, "adjust-price" | "void"]
         | ["admin", "wallets", "debit"] if method == "POST" => "finance.credit",
         ["admin", "payments", "query", _] | ["admin", "payments", "exceptions"]
@@ -128,7 +132,7 @@ pub async fn list_staff(db: &Pool) -> Result<V> {
             "username":r.try_get::<Option<String>,_>(4)?,"accountNo":r.try_get::<Option<i64>,_>(5)?,
             "active":r.try_get::<i64,_>(6)? == 0,"roleId":r.try_get::<String,_>(7)?,
             "roleCode":r.try_get::<Option<String>,_>(8)?,"roleName":r.try_get::<Option<String>,_>(9)?,
-            "mfaEnabled":r.try_get::<i64,_>(10)? == 1,"activeSessions":r.try_get::<i64,_>(11)?}));
+            "mfaEnabled":mfa::active() && r.try_get::<i64,_>(10)? == 1,"activeSessions":r.try_get::<i64,_>(11)?}));
     }
     Ok(json!({"staff":staff}))
 }
@@ -368,6 +372,7 @@ mod tests {
             ("GET","admin/rain","suppliers.read"), ("POST","admin/jobs/id/review","orders.review"),
             ("POST","admin/orders/manual-create","finance.credit"), ("POST","admin/orders/id/void","finance.credit"),
             ("POST","admin/orders/id/adjust-price","finance.credit"), ("POST","admin/wallets/debit","finance.credit"),
+            ("POST","admin/refunds/rain","finance.credit"), ("POST","admin/refunds/trial-cost","finance.credit"),
             ("POST","admin/refunds/query","finance.read"), ("POST","admin/refunds","finance.credit"),
             ("POST","admin/refunds/id/review","finance.credit"), ("POST","admin/reports/finance","finance.read"),
             ("POST","admin/reports/finance/export","finance.read"), ("POST","admin/payments/query/id","finance.recharge"),

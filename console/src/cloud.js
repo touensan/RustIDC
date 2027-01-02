@@ -5,12 +5,15 @@ import { expiring, titles, icons } from './model'
 export const useCloud = () => inject('cloud')
 export const toast = (content, theme = 'success') =>
   MessagePlugin[theme]({ content, placement: 'bottom', duration: 2200 })
-export async function copy(value) {
+export async function copy(value, sensitive = false) {
   try {
     await navigator.clipboard.writeText(value)
     toast('已复制')
+    return true
   } catch {
-    window.prompt('请复制以下内容', value)
+    if (sensitive) toast('复制失败，请手动选择', 'error')
+    else window.prompt('请复制以下内容', value)
+    return false
   }
 }
 export function install(gateway, session=()=>null) {
@@ -67,7 +70,7 @@ export function install(gateway, session=()=>null) {
       return this.db && Object.hasOwn(this.db.catalog, this.page) ? this.db.catalog[this.page] : null
     },
     get item() {
-      return this.db?.resources.find((x) => x.id === this.param && x.type === this.page)
+      return this.db?.resources.find((x) => x.id === this.param && (x.type === this.page || this.page === 'rcs'))
     },
     get due() {
       return this.db.resources.filter(expiring)
@@ -142,7 +145,8 @@ export function install(gateway, session=()=>null) {
     },
     renew(r) {
       if(r.stockRate)return c.open('自有实例续费',{r})
-      c.go('create/' + r.type + '/' + r.id)
+      // The live catalog keeps every product under one key.
+      c.go('create/' + (Object.hasOwn(c.db.catalog, r.type) ? r.type : 'rcs') + '/' + r.id)
     },
     async refresh(show = true) {
       if (c.busy) return

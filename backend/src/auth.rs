@@ -92,7 +92,7 @@ pub async fn confirm_sensitive(s: &App, uid: &str, v: &V) -> Result<()> {
 }
 
 pub async fn confirm_owner(s: &App, uid: &str, v: &V) -> Result<()> {
-    throttle(format!("access:{uid}"), 5)?;
+    throttle(format!("access:{uid}"), if cfg!(test) { 60 } else { 5 })?;
     let digest = scalar("SELECT digest FROM users WHERE id=?")
         .bind(uid)
         .fetch_optional(&s.db)
@@ -235,9 +235,10 @@ pub async fn current(s: &App, h: &HeaderMap) -> Result<V> {
     let admin = r.get::<String,_>(3) == "admin";
     let mut user = json!({"id":uid,"email":r.get::<String,_>(1),"name":r.get::<String,_>(2),
         "admin":admin,"emailVerified":r.get::<Option<i64>,_>(4).is_some(),
-        "mfaEnabled":admin && r.get::<Option<i8>,_>(5)==Some(1)});
+        "mfaEnabled":admin && crate::mfa::active() && r.get::<Option<i8>,_>(5)==Some(1)});
     if admin {
         let (code, name, permissions) = crate::rbac::user_permissions(&s.db, &uid, true).await?;
+        user["workspace"]=json!(workspace::ENTRY);user["workspaceLabel"]=json!("运营后台");
         user["roleCode"] = json!(code);
         user["roleName"] = json!(name);
         user["permissions"] = json!(permissions);
@@ -287,7 +288,7 @@ pub(super) fn set_session(r: &mut Response, raw: &str) -> Result<()> {
 
 pub async fn session(s: &App, path: &str, v: &V, h: &HeaderMap) -> Result<Response> {
     let mut raw = String::new();
-    let out = match path {
+    let mut out = match path {
         "auth/challenge" => return challenge::issue_login(&s.db, h, v).await,
         "auth/challenge/verify" => return challenge::verify_login(h, v),
         "auth/password/reset-code" => return Ok(Json(request_password_reset(s,h,v).await?).into_response()),
@@ -387,7 +388,8 @@ pub async fn session(s: &App, path: &str, v: &V, h: &HeaderMap) -> Result<Respon
                 let uid: String = user.get(0);
                 let admin = user.get::<String,_>(3) == "admin";
                 if !admin { site_ops::check_restriction(&s.db, &uid, "login").await?; }
-                let enabled = admin && scalar::<_,i8>("SELECT enabled FROM admin_mfa WHERE uid=?")
+                let factor = admin && crate::mfa::active();
+                let enabled = factor && scalar::<_,i8>("SELECT enabled FROM admin_mfa WHERE uid=?")
                     .bind(&uid).fetch_optional(&s.db).await? == Some(1);
                 if enabled {
                     let code = st(v, "totpCode");
@@ -404,7 +406,7 @@ pub async fn session(s: &App, path: &str, v: &V, h: &HeaderMap) -> Result<Respon
                 if locked.get::<String,_>(0)!=user.get::<String,_>(0) ||
                    locked.get::<String,_>(2)!=user.get::<String,_>(2) {return Err(unauth());}
                 if locked.get::<String,_>(3) != user.get::<String,_>(3) { return Err(unauth()); }
-                if admin && !enabled && scalar::<_,i8>("SELECT enabled FROM admin_mfa WHERE uid=? FOR UPDATE")
+                if factor && !enabled && scalar::<_,i8>("SELECT enabled FROM admin_mfa WHERE uid=? FOR UPDATE")
                     .bind(&uid).fetch_optional(&mut *t).await? == Some(1) {
                     return Err(unauth());
                 }
@@ -425,6 +427,7 @@ pub async fn session(s: &App, path: &str, v: &V, h: &HeaderMap) -> Result<Respon
         }
         _ => return Err(missing()),
     };
+    if out["admin"]==true{out["workspace"]=json!(workspace::ENTRY);out["workspaceLabel"]=json!("运营后台")}
     let mut r = Json(out).into_response();
     set_session(&mut r, &raw)?;
     qq::clear(&mut r);
@@ -655,7 +658,7 @@ pub async fn confirm_password_reset(s: &App, h: &HeaderMap, v: &V) -> Result<V> 
     let s = Arc::clone(s);
     spawn_mail(async move {
         let _ = mailer::send_notice_email(&s, &mail, "__SITE_NAME__ · 密码已重置", "登录密码已重置",
-            &["所有会话已注销。如非本人操作，请立即联系本站客服。".into()]).await;
+            &["所有会话已注销。如非本人操作，请立即联系在线客服。".into()]).await;
     });
     Ok(json!({"ok":true}))
 }

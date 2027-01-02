@@ -1,4 +1,5 @@
 <script setup>
+import NativeOffer from './NativeOffer.vue'
 import {OperatorFields,useVerification} from './StaffDesk.vue'
 const verification=useVerification()
 import ChoiceMenu from '../ChoiceMenu.vue'
@@ -22,7 +23,7 @@ const visibilityChoices = [
   {id:'public',label:'公开展示'}, {id:'unlisted',label:'隐藏仅直链'}, {id:'hidden',label:'完全隐藏'},
 ]
 const form = reactive({
-  visibility:r.visibility ?? 'public', maxPerUser:String(r.maxPerUser ?? 0), requireKyc:!!r.requireKyc,
+  visibility:r.visibility ?? 'public', maxPerUser:String(r.maxPerUser ?? 0), requireKyc:!!r.requireKyc, overrideKyc:typeof r._kycOverride==='boolean',
   cpuLabel:r.cpuLabel||'', networkTags:r.networkTags||'',
   category:r.category||'云服务器', group:r.group||'默认分组',
   name: r.name || '', region: r.region || '', description: r.description || '',
@@ -31,6 +32,12 @@ const form = reactive({
   amount: '', kind: '人工充值', reference: '', reason: '', funding: r.funding || '',
   externalId: r.externalId || '', decision: 'check',
 })
+const aft=r.afterSale||{}
+const after=reactive({override:!!aft.override,enabled:!!aft.enabled,hours:String(aft.hours??24),lead:String(aft.lead??60),ratio:String((aft.ratioBps??20000)/10000),minimum:String((aft.minimumFen??0)/100),days:String(aft.days??30),count:String(aft.count??1),strict:!!aft.strict,channel:aft.channel||'wallet'})
+const saved=r.rainTrial||{}
+const trial=reactive({enabled:!!saved.enabled,requireKyc:saved.requireKyc??true,strict:!!saved.strict,convert:!!saved.convert,
+  price:saved.price==null?'':String(saved.price/100),convertPrice:saved.convertPrice==null?'':String(saved.convertPrice/100),
+  limit:String(saved.limit??1),daily:String(saved.daily||''),active:String(saved.active||''),hours:String(saved.hours||24),retentionHours:String(saved.retentionHours||12),monthRetentionDays:String(saved.monthRetentionDays||14),ipRetentionDays:String(saved.ipRetentionDays||3),refundNote:saved.refundNote||"退款须人工审核"})
 const visibilityLabel = computed(()=>visibilityChoices.find(x=>x.id===form.visibility)?.label)
 const titles = { offer: '商品定价与发布', credit: '钱包入账', reverse: '冲正原入账', review: '采购查证', settings: '修改收款指引' }
 const decisions = { check: '向上游查询结果', delivered: '向上游核实交付' }
@@ -39,8 +46,8 @@ const warning = ref(null), riskMessage = ref(''), evaluation = ref(null)
 const agentRate = computed(() => evaluation.value?.agentMinPayBps ?? 7500)
 const offer = props.kind === 'offer'
 const rain = r.supplier === 'rainyun'
-if (offer && !r.metered) {
-  api('/admin/pricing/check', { kind:'offer', offerId:r.id, supplierKey:rain?'rainyun':'primary' })
+if (offer && r.supplier!=="native" && !r.metered) {
+  api('/admin/pricing/check', { kind:'offer', offerId:r.id, supplierKey:r.supplier||'primary' })
     .then(result => { if (!evaluation.value) evaluation.value = result })
     .catch(() => { /* Display the labelled default until the authoritative save check. */ })
 }
@@ -89,7 +96,7 @@ const invalid = computed(() => {
     if (form.decision === 'delivered' && !form.externalId.trim()) return '请提供待核实的上游单号'
     if (!form.reason.trim()) return '请填写查证依据及原因'
   }
-  if (confirm.value && sensitive && (verification.state.required || verification.state.show) && !/^\d{6}$/.test(verification.state.code.trim())) return '请填写 6 位动态码'
+  if (confirm.value && sensitive && verification.state.required && !/^\d{6}$/.test(verification.state.code.trim())) return '请填写 6 位动态码'
   if (confirm.value && sensitive && !verification.state.password) return '请使用管理员密码复核'
   return ''
 })
@@ -112,10 +119,12 @@ function submit(lossConsent) {
   const reason = form.reason.trim()
   if (props.kind === 'offer') emit('save', '/admin/offers/' + id, onRequestError({
     ...(rain?{cpuLabel:form.cpuLabel.trim(), networkTags:form.networkTags.trim()}:{}),
-    visibility:form.visibility, maxPerUser:Number(form.maxPerUser), requireKyc:form.requireKyc,
+    visibility:form.visibility, maxPerUser:Number(form.maxPerUser), requireKyc:form.requireKyc,overrideKyc:form.overrideKyc,
     presentation:{...presentation},category:form.category, group:form.group,
     name: form.name.trim(), region: form.region.trim(), description: form.description.trim(),
     mode, value: rates.value[0].valueUnits, renewMode, renewValue: rates.value[1].valueUnits, active, version: r.version,
+    afterSale:rain&&r.family==='rcs'?{...after,ratioBps:Math.round(Number(after.ratio)*10000),minimumFen:units(after.minimum),hours:Number(after.hours),lead:Number(after.lead),count:Number(after.count),days:Number(after.days)}:undefined,
+    rainTrial:rain&&r.family==='rcs'?{...trial,price:units(trial.price),convertPrice:units(trial.convertPrice),limit:Number(trial.limit),daily:Number(trial.daily),active:Number(trial.active),hours:Number(trial.hours),retentionHours:Number(trial.retentionHours),monthRetentionDays:Number(trial.monthRetentionDays),ipRetentionDays:Number(trial.ipRetentionDays)}:undefined,
     lossConsent,
   }, offerError))
   if (props.kind === 'reverse') emit('save', '/admin/credits/' + id + '/reverse', verified({ reference: form.reference.trim(), reason }))
@@ -130,7 +139,8 @@ function submit(lossConsent) {
 </script>
 
 <template>
-  <t-dialog v-if="!warning" visible :header="(confirm ? '确认 · ' : '') + titles[kind]" placement="center" :footer="false"
+  <NativeOffer v-if="offer && r.supplier==='native'" :row="r" @close="emit('close')" @saved="emit('save')"/>
+  <t-dialog v-else-if="!warning" visible :header="(confirm ? '确认 · ' : '') + titles[kind]" placement="center" :footer="false"
     :width="offer?'min(1060px,96vw)':'min(620px,94vw)'" :close-on-overlay-click="false" :close-btn="!busy" @close="!busy && emit('close')">
     <SectionTabs v-if="offer" v-model="section" :items="['商品信息','前台展示','定价规则','上架状态']"/>
     <div class="formBody ops-form"  :class="{'offer-scroll':offer}" :key="offer && confirm">
@@ -219,7 +229,39 @@ function submit(lossConsent) {
               </div>
               <label>单客户限购数量（0 表示不限）<t-input v-model="form.maxPerUser" inputmode="numeric"/></label>
             </div>
-            <t-checkbox v-model="form.requireKyc">购买前强制实名认证</t-checkbox>
+            <t-checkbox v-if="r._shelf" v-model="form.overrideKyc">单独设置本款实名要求</t-checkbox>
+            <t-checkbox v-model="form.requireKyc" :disabled="r._shelf&&!form.overrideKyc">购买前强制实名认证</t-checkbox>
+            <template v-if="rain && r.family==='rcs'">
+              <p>试用支持情况 · {{({yes:'支持',no:'不支持'})[r.trialSupport]||'未知，不能上架售后商品'}}</p>
+              <t-checkbox v-model="after.enabled">正价订单提供售后期</t-checkbox>
+              <template v-if="after.enabled">
+                <p>实名客户按正常周期付款。先开通单台基础配置，到期前原机续费。续费资金在付款时预留。</p>
+                <label>上游首段时长（小时）<t-input v-model="after.hours" inputmode="numeric"/></label>
+                <label>提前续费（分钟）<t-input v-model="after.lead" inputmode="numeric"/></label>
+                <p>客户在开通后 {{Number(after.hours)||0}} 小时内可退订。上游到期前 {{Number(after.lead)||0}} 分钟自动续费。续费后才退订的机器，请在 7 天内到雨云控制台退订。</p>
+                <t-checkbox v-model="after.override">单独设置折旧规则</t-checkbox>
+                <label v-if="after.override">折旧倍率<t-input v-model="after.ratio" inputmode="decimal"/></label>
+                <small v-if="after.override&&Number(after.ratio)<1">倍率低于 1，可能亏损。</small>
+                <label v-if="after.override">最低金额（元）<t-input v-model="after.minimum" inputmode="decimal"/></label>
+                <label>统计天数<t-input v-model="after.days" inputmode="numeric"/></label>
+                <label>每个实名主体可退次数<t-input v-model="after.count" inputmode="numeric"/></label>
+                <t-checkbox v-model="after.strict">历史实名缺少凭据时要求重新认证</t-checkbox>
+                <t-radio-group v-model="after.channel"><t-radio value="wallet">退至余额</t-radio><t-radio value="original">原路退，人工办理</t-radio></t-radio-group>
+              </template>
+              <t-checkbox v-model="trial.enabled">提供试用</t-checkbox>
+              <template v-if="trial.enabled">
+                <p>基础配置单台试用，按实时成本校验。限额填 0 或留空表示不限，每日按 UTC 结算。</p>
+                <div class="formPair">
+                  <label v-for="[key,title] in [['price','售价（元，可为 0）'],['hours','预计时长（小时）'],['limit','每人次数'],['daily','每日总量'],['active','同时在用台数'],['retentionHours','试用数据保留（小时）'],['monthRetentionDays','包月数据保留（天）'],['ipRetentionDays','包月 IP 保留（天）']]" :key="key">{{title}}<t-input v-model="trial[key]" inputmode="decimal"/></label>
+                </div>
+                <label>退款说明<t-input v-model="trial.refundNote" :maxlength="150"/></label>
+                <p v-if="r._trialSoldOut">试用暂时缺货，确认补货后保存即可恢复。</p>
+                <t-checkbox v-model="trial.requireKyc">领取前须实名</t-checkbox>
+                <t-checkbox v-model="trial.strict">限领商品要求重新实名</t-checkbox>
+                <t-checkbox v-model="trial.convert">允许原机转正</t-checkbox>
+                <label v-if="trial.convert">转正首月售价（元）<t-input v-model="trial.convertPrice" inputmode="decimal"/></label>
+              </template>
+            </template>
           </template>
           <div v-else>{{visibilityLabel}} · {{Number(form.maxPerUser)?'每人限购 '+Number(form.maxPerUser)+' 件':'不限购'}} · {{form.requireKyc?'购买前强制实名认证':'沿用站点实名要求'}}</div>
         </div>

@@ -5,12 +5,16 @@ import { apiReference } from '../src/apiReference.js'
 import { endpoints } from '../src/openApi.js'
 import { products, guides } from './content.js'
 import { cloudSky, landPoints, diagram } from './art.js'
+import { loadLogo, renameIds } from './logo.js'
 
-// Generate canonical links for this installation, never from a visitor's Host header.
-const site=new URL(process.env.RUSTIDC_ORIGIN || 'https://idc.example.invalid')
-if(site.protocol!=='https:' || site.username || site.password || site.href!==site.origin+'/')
+// Without an address the release build keeps a placeholder that the server replaces at run time.
+const site = new URL(process.env.RUSTIDC_ORIGIN || 'https://idc.example.invalid')
+if (site.protocol !== 'https:' || site.username || site.password || site.href !== site.origin + '/')
   throw Error('RUSTIDC_ORIGIN 必须为 HTTPS 站点根地址')
-const origin=site.origin
+const origin = site.origin
+const art = loadLogo()
+// Filing number shown in the footer, for sites hosted in mainland China.
+const icp = process.env.RUSTIDC_ICP || ''
 const panel='/console/#/'
 const help='/docs/'
 const apiPath=help+'api/'
@@ -38,6 +42,8 @@ const svgPaths = {
   pin:'M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 0 1 16 0Zm-5 0a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z',
 }
 const icon=n=>`<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${svgPaths[n]}"/></svg>`
+const round=n=>icon(n).replace('class="icon"','class="icon roundIcon"')
+const productIcons={cloud:'cloud',dedicated:'screen',game:'game',storage:'layers'}
 const escape=text=>String(text).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const doc=g=>help+g.key+'/'
 const link=(href,title,cls='')=>`<a class="${cls}" href="${href}">${title}</a>`
@@ -106,8 +112,9 @@ export function generateSite(dir,consolePage){
     <h2><span>${String(i+1).padStart(2,'0')}</span>${escape(title)}</h2>
     <p>${inline(copy)}</p>${imageKeys(g,i).map(key=>figures.get(key)).join('')}</section>`).join('')
   write(join(dir,'console/index.html'),consolePage)
+  if(art?.mail){write(join(dir,'brand/mail.gif'),art.mail.gif);write(join(dir,'brand/mail.color'),art.mail.color+'\n')}
   const fonts=['base','sc','tc','jp','kr'].map(name=>readFileSync('src/fonts/'+name+'.css','utf8')).join('\n')
-  const css=asset('site','css',fonts+readFileSync('src/brand.css','utf8')+readFileSync('site/site.css','utf8'))
+  const css=asset('site','css',fonts+readFileSync('src/brand.css','utf8')+readFileSync('site/site.css','utf8')+(art?'\n'+art.css:''))
   const js=asset('site','js',readFileSync('site/site.js'))
   const entry=asset('entry','js',readFileSync('site/entry.js'))
   const logo='__SITE_LOGO__'
@@ -117,10 +124,11 @@ export function generateSite(dir,consolePage){
   const sky=asset('sky','svg',cloudSky())
   const network=asset('network','svg',readFileSync('site/network.svg'))
   const selection=asset('selection','js',readFileSync('site/selection.js'))
-  const flags=['cn','hk','us','de','kr'].map(k=>`<img data-flag="${k}" src="${asset('flag-'+k,'svg',readFileSync('src/i18n/flags/'+k+'.svg'))}" width="22" height="16" alt="">`).join('')
+  const flags=['cn','hk','us','de','kr','jp'].map(k=>`<img data-flag="${k}" src="${asset('flag-'+k,'svg',readFileSync('src/i18n/flags/'+k+'.svg'))}" width="22" height="16" alt="">`).join('')
   const referenceCss=asset('reference','css',readFileSync('src/apiReference.css'))
   const referenceJs=asset('reference','js',readFileSync('src/apiControls.js','utf8')+"\nbindReference(document.querySelector('.apiRef'),true)\n")
-  const brand=link('/',`<img src="${logo}" alt="" width="34" height="34"><span>__SITE_NAME__</span>`,'brand')
+  const brand=link('/',art?art.full:`<img src="${logo}" alt="" width="34" height="34"><span>__SITE_NAME__</span>`,'brand'+(art?' logoArt logoMove':''))
+  const footBrand=art?link('/',renameIds(art.full,'foot-'),'brand logoArt'):brand
   function header(path){
     const active=(href,name,symbol,on=path===href)=>link(href,icon(symbol)+name,on?'current':'')
     const isProduct=products.some(p=>path===productPath(p))
@@ -148,7 +156,7 @@ export function generateSite(dir,consolePage){
           <summary><span id="role">我的账户</span>${icon('down')}</summary>
           <div class="menu">
             <a href="${panel}account">我的主页</a>
-            <a data-operator hidden href="${panel}admin">运营后台</a>
+            <a data-operator hidden></a>
             <button type="button" id="signout">退出登录</button>
           </div>
         </details>
@@ -157,12 +165,12 @@ export function generateSite(dir,consolePage){
     </div></header>`
   }
   const footer=`<footer>
-    <div class="wrap assistance">
-      <div><h2>需要技术支持？</h2><p>附上实例编号和问题发生时间，方便技术人员定位问题。</p></div>
+    <div class="wrap"><div class="card assistance">
+      ${round('headset')}<div><h2>需要技术支持？</h2><p>附上实例编号和问题发生时间，方便技术人员定位问题。</p></div>
       <div class="buttons">${link('/docs/support/','工单指南','more')}${button(panel+'tickets','提交工单')}</div>
-    </div>
-    <div class="wrap footer">
-      <div>${brand}<p>云计算与存储服务</p>
+    </div></div>
+    <div class="sheet"><div class="wrap footer">
+      <div>${footBrand}<p>云计算与存储服务</p>
         <div class="footNav">${link('/#about','关于 __SITE_NAME__')}${link('/#solutions','解决方案')}${link('/pricing/','产品定价')}</div></div>
       ${bottomLinks('云产品',productLinks)}
       ${bottomLinks('文档与支持',link(help,'帮助中心')+link(apiPath,'API 对接文档')+link('/docs/market/','实例交易指南')+link('/docs/network/','网络与线路'))}
@@ -176,7 +184,7 @@ export function generateSite(dir,consolePage){
         <div><dt>联系我们</dt><dd>${link(panel+'tickets','登录控制台提交工单')} · ${link('/docs/account/','账户帮助')}</dd></div>
       </dl>
     </details>
-    <div class="wrap copyright"><span>© __SITE_NAME__</span>${link('/sitemap.xml','网站地图')}${link('#top','返回顶部'+icon('top'),'toTop')}</div>
+    <div class="wrap copyright"><span>© __SITE_NAME__</span>${icp?`<a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener">${escape(icp)}</a>`:''}${link('/sitemap.xml','网站地图')}${link('#top','返回顶部'+icon('top'),'toTop')}</div></div>
     </footer>`
   function page(path,title,description,body,type='WebPage',crumbs=[]){
     if(paths.has(path))throw Error('Duplicate public path '+path)
@@ -222,12 +230,12 @@ export function generateSite(dir,consolePage){
 <body id="top">${header(path)}<main>${body}</main>${footer}</body></html>`)
   }
   const families=products.map((p,i)=>`<a class="product ${p.key}" data-family="${p.family}" data-guide="/docs/${p.guide}/" href="${productPath(p)}" aria-current="${i===0}">
-    <strong>${p.name}</strong><span data-price="${p.family}">${p.tagline}</span></a>`).join('')
+    ${round(productIcons[p.key])}<span><strong>${p.name}</strong><span data-price="${p.family}">${p.tagline}</span></span></a>`).join('')
   const choose=(id,label)=>`<details class="filter" id="${id}"><summary aria-label="${label}"><span>${label}</span>${icon('down')}</summary><div></div></details>`
   const symbols=`<template id="symbols">${flags}${icon('pin')}<span>${icon('arrow')}</span></template>`
   page('/pricing/','云产品定价与配置对比 - __SITE_NAME__','比较云服务器、物理机、游戏云和对象存储的在售月价。按地域、CPU 或存储类型筛选配置，查看带宽、硬盘和流量。',
-    `<section class="hero">
-      <div class="wrap intro">
+    `<section class="wrap hero">
+      <div class="card intro">
         <img class="network" src="${network}" width="680" height="270" alt="">
         <h1>云产品选购</h1>
         <p id="coverage">按地域、配置与月价挑选云服务</p>
@@ -268,17 +276,31 @@ export function generateSite(dir,consolePage){
     </article>`
   }).join('')
   page('/','__SITE_NAME__ - 云服务器、物理机、游戏云与对象存储服务平台','__SITE_NAME__ 面向个人开发者和企业提供云服务器、独立物理机、游戏云和对象存储。了解建站、应用部署、游戏开服和备份方案，比较不同地域的配置与月付价格。',
-    `<section class="welcome">
-      <img class="sky" src="${sky}" alt="" width="1440" height="540" fetchpriority="high">
+    `<div class="wrap bento">
+      <section class="welcome card">
+        <img class="sky" src="${sky}" alt="" width="800" height="420" fetchpriority="high">
+        <div>
+          ${link('/docs/market/','<i></i>实例交易市场'+icon('arrow'),'headlineLink')}
+          <h1>让应用<em>轻松上线</em></h1>
+          <p>__SITE_NAME__ 为开发者和企业提供计算、网络与存储服务。</p>
+          <ul class="benefits">${['多地域部署','三线 BGP','开放 API'].map(label=>`<li>${label}</li>`).join('')}</ul>
+          <div class="buttons">${button('/pricing/','选购云产品')}${link('#about','了解平台'+icon('down'),'btn')}</div>
+        </div>
+      </section>
+      <nav id="products" class="catalogStrip card" aria-label="云产品分类">
+        <h2>云产品</h2>
+        ${products.map(p=>link(productPath(p),
+          round(productIcons[p.key])+`<span><strong>${p.name}</strong><small data-price="${p.family}">${p.tagline}</small></span>`+icon('right'),'catalogEntry')).join('')}
+      </nav>
+    </div>
+    <section class="featured">
       <div class="wrap">
-        ${link('/docs/market/','<i></i>实例交易市场'+icon('arrow'),'headlineLink')}
-        <h1><em>__SITE_NAME__</em>让应用轻松上线</h1>
-        <p>__SITE_NAME__ 为开发者和企业提供云服务器、物理机、游戏云和对象存储服务。</p>
-        <ul class="benefits">${['多地域部署','三线 BGP','开放 API'].map(label=>`<li>${label}</li>`).join('')}</ul>
-        <div class="buttons">${button('#products','探索云产品')}${link('#about','了解平台'+icon('down'),'btn')}</div>
+        <div class="heading"><h2>推荐云服务器</h2>${link('/pricing/','全部配置与价格'+icon('right'),'more')}</div>
+        <div id="previewOffers" aria-live="polite">${link('/cloud/','查看云服务器的在售配置')}</div>
+        ${symbols}
       </div>
     </section>
-    <section class="wrap about" id="about">
+    <div class="wrap"><section class="card about" id="about">
       <div class="story">
         <span class="overline">关于 __SITE_NAME__</span>
         <h2>让服务更靠近用户</h2>
@@ -291,59 +313,50 @@ export function generateSite(dir,consolePage){
         <canvas id="globe" width="590" height="410" aria-label="云服务器地域示意，可左右拖动旋转"></canvas>
         <div class="locationBar" hidden>
           <button type="button" aria-label="上一个地域">${icon('left')}</button>
-          <div aria-live="polite"><strong id="regionName"></strong><span id="regionLine"></span></div>
+          <div><strong id="regionName"></strong><span id="regionLine"></span></div>
           <button type="button" aria-label="下一个地域">${icon('right')}</button>
         </div>
+        <div class="tour" hidden><div class="segments" aria-hidden="true"></div><button type="button" class="playback"></button></div>
       </div>
     </section>
-    <section class="solutions" id="solutions">
-      <div class="wrap" id="products">
+    <section class="card solutions" id="solutions">
         <div class="sectionTitle">
-          <span class="overline">解决方案</span><h2>为业务选择合适的云产品</h2>
-        </div>
-        <div class="sceneTabs" role="tablist" aria-label="产品方案">${products.map((p,i)=>
+          <div><span class="overline">解决方案</span><h2>为业务选择合适的云产品</h2></div>
+        <div class="segmented sceneTabs" role="tablist" aria-label="产品方案">${products.map((p,i)=>
           `<button type="button" id="tab-${p.key}" role="tab" aria-selected="${!i}" tabindex="${i?-1:0}" aria-controls="scene-${p.key}">${p.name}</button>`).join('')}
-        </div>
+        </div></div>
         <div id="scenes">${scenes}</div>
-      </div>
     </section>
-    <section class="wrap estimate">
-      <div class="story">
+    <section class="estimate">
+      <div class="story card">
         <span class="overline">带宽与流量</span>
         <h2>每月能传多少数据？</h2>
         <p>带宽决定每秒能传多少数据，流量记录实际传输总量。选择带宽，拖动每天的满速传输时长，估算网站分发或备份需要的流量。</p>
         ${link('/docs/network/','了解带宽与计费'+icon('arrow'),'more')}
       </div>
-      <div class="calculator">
+      <div class="calculator card">
         <div class="capacity">
           <div>每月理论流量<output id="traffic" for="duration">810 GB</output></div>
           <div>最高传输速度<output id="speed">3.75 MB/s</output></div>
         </div>
-        <div class="rates" role="group" aria-label="带宽">${[10,30,50,100].map(rate=>`<button type="button" aria-pressed="${rate===30}" data-rate="${rate}">${rate} Mbps</button>`).join('')}</div>
-        <label for="duration">每天满速传输 <output id="hours" for="duration">2 小时</output></label>
+        <div class="segmented rates" role="group" aria-label="带宽">${[10,30,50,100].map(rate=>`<button type="button" aria-pressed="${rate===30}" data-rate="${rate}">${rate} Mbps</button>`).join('')}</div>
+        <div class="durationRow"><label for="duration">每天满速传输</label><button type="button" class="playback"></button><output id="hours" for="duration">2 小时</output></div>
         <div class="meter" aria-hidden="true">${'<i></i>'.repeat(48)}</div>
         <input id="duration" type="range" min="0.5" max="24" step="0.5" value="2">
         <div class="scale"><span>0.5 小时</span><span>24 小时</span></div>
         <p>按 30 天、十进制单位估算，实际用量受线路和套餐限制。</p>
       </div>
     </section>
-    <section class="featured">
-      <div class="wrap">
-        <div class="heading"><h2>推荐云服务器</h2>${link('/pricing/','全部配置与价格'+icon('right'),'more')}</div>
-        <div id="previewOffers" aria-live="polite">${link('/cloud/','查看云服务器的在售配置')}</div>
-        ${symbols}
-      </div>
-    </section>
-    <section id="articles" class="wrap block paths">
-      <div><div class="heading"><h2>文章与帮助</h2>${link(help,'全部文档'+icon('right'),'more')}</div>
+    <section id="articles" class="paths">
+      <div class="card reading"><div class="heading"><h2>文章与帮助</h2>${link(help,'全部文档'+icon('right'),'more')}</div>
       <div class="links">${quickLinks(['start','choose','network','recharge','market','support'])}</div></div>
       <div class="devPanel"><span>${icon('code')} 开发者</span><h2>用 API 管理云资源</h2><p>从你的应用查询余额、订单和实例状态，也可以按授权范围接入电源控制、交易与续费。</p>
         <code>GET &nbsp; /api/v1/open/instances</code>${link(apiPath,'查看 API 文档'+icon('arrow'),'more')}</div>
-    </section>`,'WebSite')
+    </section></div>`,'WebSite')
   for(const p of products){
     const path=productPath(p)
     page(path,p.name+' · '+p.keywords+' - __SITE_NAME__',p.description,
-      `<section class="productHero ${p.key}"><div class="wrap">
+      `<section class="productHero ${p.key}"><div class="wrap card">
         <div><div class="crumb">${link('/','首页')}${icon('right')}${link('/#products','云产品')}</div>
         <h1>${p.name}</h1><p>${p.description}</p>
         <div class="buttons">${button('#plans','选购'+p.name)}${link(help+p.guide+'/','阅读选购指南'+icon('right'),'more')}</div></div>
@@ -355,15 +368,16 @@ export function generateSite(dir,consolePage){
         <div id="regions" aria-label="按地域筛选"></div>
         <div id="offerList" aria-live="polite"><p class="notice">${link(panel+'catalog','进入控制台查看当前配置 →')}</p></div>
         <div id="pages"></div>
+        ${symbols}
       </section>
       <section class="wrap block"><h2>如何选择${p.name}</h2><div class="tips">${p.hints.map(([title,desc],i)=>`<div>${icon(['globe','layers','screen'][i])}${tag(title,desc)}</div>`).join('')}</div></section>
-      <section class="wrap block"><h2>常见问题</h2>${p.faq.map(([q,a])=>`<details class="question"><summary>${q}${icon('down')}</summary><p>${a}</p></details>`).join('')}</section>`,
+      <section class="wrap block"><h2>常见问题</h2><div class="card questions">${p.faq.map(([q,a])=>`<details class="question"><summary>${q}${icon('down')}</summary><p>${a}</p></details>`).join('')}</div></section>`,
       'CollectionPage',[[p.name,path]])
   }
   const groups=[...new Set(guides.map(g=>g.group))]
   const docsGroup=group=>guides.filter(g=>g.group===group)
   page(help,'帮助中心 · 产品使用指南与操作文档 - __SITE_NAME__','__SITE_NAME__ 云服务器和游戏云使用文档，查阅规格选型、实例管理、网络带宽、充值与续费、交易市场、API 接入以及常见问题。',
-    `<section class="docsHero"><div class="wrap"><h1>帮助中心</h1>
+    `<section class="wrap"><div class="card docsHero"><h1>帮助中心</h1><p>选购、实例管理、账单与接口的操作指南</p>
       <label class="search">${icon('search')}<input id="query" type="search" aria-label="搜索帮助文档" placeholder="搜索产品、问题或操作步骤"></label>
       <div class="hot">常用文档 ${['start','recharge','api'].map(k=>link(help+k+'/',({start:'云服务器选购',recharge:'余额充值',api:'API 对接'})[k])).join('')}</div>
     </div></section>
@@ -375,7 +389,7 @@ export function generateSite(dir,consolePage){
     const path=doc(g)
     if(path===apiPath){
       page(path,g.title+' - __SITE_NAME__ 开发者中心',g.summary+' 查看 Bearer 认证、权限范围、接口参数、请求示例和错误码。',
-        `<div class="apiPage"><div class="wrap"><div class="heading"><div><h1>API 对接文档</h1>
+        `<div class="apiPage"><div class="wrap"><div class="card heading"><div><h1>API 对接文档</h1>
           <p>查询账户与云资源，接入实例控制、交易和续费。</p></div>
           ${link(panel+'developer',icon('code')+'管理访问密钥','btn primary')}</div>
           <article class="keyGuide">${stepMarkup(g)}</article>

@@ -1,3 +1,6 @@
+mod recovery;
+mod trial;
+use recovery::second_review;
 use super::*;
 struct Job {
     jid: String,
@@ -35,7 +38,11 @@ fn read_job(r: &MySqlRow) -> Result<Job> {
 }
 async fn claim(db: &Pool, stop: &Stop) -> Result<Option<Job>> {
     let mut t = db.begin().await?;
-    let Some(r)=q("SELECT * FROM jobs WHERE state IN ('ready','working') AND due<=? AND lease<=? ORDER BY due,id LIMIT 1 FOR UPDATE").bind(now()).bind(now()).fetch_optional(&mut *t).await? else{t.rollback().await?;return Ok(None)};
+    // Select without locking the queue range, then recheck only the winning primary key.
+    let Some(id)=scalar::<_,String>("SELECT id FROM jobs WHERE state IN ('ready','working') AND due<=? AND lease<=? ORDER BY due,id LIMIT 1")
+        .bind(now()).bind(now()).fetch_optional(&mut *t).await? else{return Ok(None)};
+    let Some(r)=q("SELECT * FROM jobs WHERE id=? AND state IN ('ready','working') AND due<=? AND lease<=? FOR UPDATE")
+        .bind(id).bind(now()).bind(now()).fetch_optional(&mut *t).await? else{return Ok(None)};
     if stopping(stop) {
         t.rollback().await?;
         return Ok(None);
@@ -65,6 +72,7 @@ async fn lock(t: &mut Tx<'_>, j: &Job) -> Result<()> {
 async fn step(db: &Pool, j: &mut Job, next: &str) -> Result<()> {
     let mut t = db.begin().await?;
     lock(&mut t, j).await?;
+    recovery::claim_binding(&mut t,j).await?;
     q("UPDATE jobs SET step=?,receipt=?,remote_invoice=?,lease=?,updated=? WHERE id=?")
         .bind(next)
         .bind(j.proof.to_string())
@@ -91,7 +99,7 @@ async fn uncertain(db: &Pool, j: &Job, why: &str) -> Result<()> {
     lock(&mut t, j).await?;
     // Both positions resume with a read only. Never replay a supplier mutation.
     let attempts = num(&j.proof, "rechecks");
-    if matches!(j.step.as_str(), "付款待确认" | "核实交付") && (0..5).contains(&attempts) {
+    if j.line["_merchant"]!=rain::MERCHANT && matches!(j.step.as_str(), "付款待确认" | "核实交付") && (0..5).contains(&attempts) {
         let mut receipt = j.proof.clone();
         receipt["rechecks"] = json!(attempts + 1);
         let wait = if cfg!(feature = "lab") {
@@ -111,6 +119,10 @@ async fn uncertain(db: &Pool, j: &Job, why: &str) -> Result<()> {
         t.commit().await?;
         return Ok(());
     }
+    if j.proof["rainReceipt"].is_number() {
+        // Preserve the receipt even if the host is already claimed by a different job.
+        recovery::save(&mut t,j).await?;
+    }
     if j.proof["lookupCreate"].is_object() {
         q("UPDATE jobs SET payload=?,receipt=? WHERE id=?")
             .bind(j.line.to_string()).bind(j.proof.to_string()).bind(&j.jid)
@@ -129,17 +141,19 @@ async fn uncertain(db: &Pool, j: &Job, why: &str) -> Result<()> {
         .bind(&j.oid)
         .execute(&mut *t)
         .await?;
+    if j.proof["autoRenewAlert"]==true {
+        audit(&mut t,"worker","待核对",&j.jid,"AutoRenew").await?;
+    }
     audit(&mut t, "worker", "待核对", &j.jid, why).await?;
     t.commit().await?;
     Ok(())
 }
 fn manual_capabilities(line: &V, external: &str) -> V {
+    if connections::dynamic(st(line,"_merchant")){return json!(["renew"])}
     let mut caps = vec!["renew"];
     if line["_merchant"] == rain::MERCHANT
-        && matches!(st(line,"family"), "rcs" | "rbm")
         && external.parse::<i64>().is_ok_and(|n| n > 0)
-        && st(line,"_pid").strip_prefix(&format!("ry.{}.",st(line,"family")))
-            .is_some_and(|pid| pid.parse::<i64>().is_ok_and(|n| n > 0)) {
+        && rain::trial::kind(st(line,"_pid")).is_ok_and(|k| line["family"]==k) {
         caps.push("power");
     }
     json!(caps)
@@ -149,14 +163,8 @@ async fn deliver(t: &mut Tx<'_>, j: &Job, h: &V) -> Result<String> {
     let a = &j.line;
     let external = field(h, "externalId", 80)?;
     let expires = num(h, "expires");
-    let metadata_pending = !j.renew() && j.proof["adminDelivery"] == true && h["expires"].is_null();
-    if (!metadata_pending && (expires <= num(a, "before") || expires <= 0))
-        || st(h, "status").is_empty()
-        || h["pid"] != a["_pid"]
-        || h["period"] != a["period"]
-    {
-        return Err(conflict());
-    }
+    recovery::validate(j,h)?;
+    if st(h,"status").is_empty(){return Err(conflict())}
     let when = now();
     let mut obj = if j.renew() {
         let old = parse(
@@ -168,8 +176,9 @@ async fn deliver(t: &mut Tx<'_>, j: &Job, h: &V) -> Result<String> {
                 .await?,
         )?;
         if old["externalId"] != external
-            || old["merchant"] != a["_merchant"]
+            || old["merchant"] != a["_merchant"] || old["pid"]!=a["_pid"] || old["offerId"]!=a["offerId"]
             || old["policy"]["renew"] == false
+            || (connections::dynamic(st(a,"_merchant")) && !connections::renewable(&old,a))
             || (old["merchant"] == rain::MERCHANT && !rain::renewable(&old,a))
             || (old["expires"] != a["before"] && old["expires"] != h["expires"])
         {
@@ -177,14 +186,24 @@ async fn deliver(t: &mut Tx<'_>, j: &Job, h: &V) -> Result<String> {
         }
         old
     } else {
-        if !matches!(st(h, "status"), "已激活" | "运行中") || (st(h, "ip").is_empty() && j.proof["adminDelivery"] != true) {
+        if !matches!(st(h, "status"), "已激活" | "运行中") {
             return Err(conflict());
         }
         let family = a["family"].as_str().filter(|k| !k.is_empty()).unwrap_or("rcs");
         json!({"id":id("I"),"externalId":external,"merchant":a["_merchant"],"pid":a["_pid"],"type":family,"family":family,"ipCount":a["ipCount"],"offerId":a["offerId"],"name":a["name"],"region":a["region"],"spec":a["summary"],"image":a["image"],"created":when,"options":a["options"],"quantity":1,"auto":false})
     };
-    if metadata_pending || (!j.renew() && st(h,"ip").is_empty()) {
-        obj["metadataPending"] = json!(true);
+    if rain::trial::is(a){
+        if a["rainMode"]=="trial"{
+            obj["_trialSpec"]=a["_trialSpec"].clone();
+            for key in ["trafficBytes","trafficUpdated","trafficToday","trafficReset"]{obj[key]=h[key].clone()}
+            if h["_credential"].is_array(){obj["_credential"]=h["_credential"].clone()}
+            obj["rainTrial"]=a["rainTrial"].clone();obj["_trialZone"]=j.proof["rainIntent"]["zone"].clone();
+            obj["_claim"]=json!(j.oid);
+            q("UPDATE rain_claims SET until_ms=? WHERE oid=?").bind(expires).bind(&j.oid).execute(&mut **t).await?;
+        }else{
+            q("UPDATE rain_claims SET until_ms=? WHERE oid=?").bind(now()).bind(st(&obj,"_claim")).execute(&mut **t).await?;
+            obj["rainTrial"]=V::Null;
+        }
     }
     if !j.renew() {
         if a["_alias"].is_string() {
@@ -204,8 +223,9 @@ async fn deliver(t: &mut Tx<'_>, j: &Job, h: &V) -> Result<String> {
         ));
     }
     // Only lifecycle may resume a locally suspended service.
-    if j.renew() && (a["_merchant"] == rain::MERCHANT || !st(&obj,"suspendReason").is_empty()
+    if j.renew() && (connections::dynamic(st(a,"_merchant")) || a["_merchant"] == rain::MERCHANT || !st(&obj,"suspendReason").is_empty()
         || !matches!(st(&obj,"_lifecycle"),"" | "active")) {
+        if rain::after::is(&obj){rain::after::receipt::renewed(&mut obj,when)}
         obj["expires"] = json!(expires);
         obj["period"] = a["period"].clone();
     } else {
@@ -215,6 +235,7 @@ async fn deliver(t: &mut Tx<'_>, j: &Job, h: &V) -> Result<String> {
         && matches!(st(&obj,"_lifecycle"),"" | "active") && a["_merchant"] != rain::MERCHANT {
         obj["status"] = json!("续费已确认，恢复处理中")
     }
+    if rain::after::is(a){rain::after::deliver(t,&j.oid,a,&mut obj,when,expires,num(h,"_renewCheck")).await?;}
     let rid = st(&obj, "id").to_owned();
     if j.renew() {
         q("UPDATE instances SET body=?,pending=NULL,updated=? WHERE id=?")
@@ -224,10 +245,11 @@ async fn deliver(t: &mut Tx<'_>, j: &Job, h: &V) -> Result<String> {
             .execute(&mut **t)
             .await?;
     } else {
+        connections::claim(t,st(a,"_merchant"),"host",external,&rid).await?;
         q("INSERT INTO instances VALUES(?,?,?,?,?,NULL,?)")
             .bind(&rid)
             .bind(&j.uid)
-            .bind(external)
+            .bind(connections::scoped(st(a,"_merchant"),external))
             .bind(&j.jid)
             .bind(obj.to_string())
             .bind(when)
@@ -274,61 +296,21 @@ async fn finish(db: &Pool, j: &Job, host: Option<V>, reason: &str) -> Result<()>
     Ok(())
 }
 
-pub async fn manual(t: &mut Tx<'_>, actor: &str, jid: &str, v: &V) -> Result<V> {
-    let r = q("SELECT * FROM jobs WHERE id=? AND state='manual' FOR UPDATE")
-        .bind(jid)
-        .fetch_optional(&mut **t)
-        .await?
-        .ok_or_else(conflict)?;
-    let mut j = read_job(&r)?;
-    if j.uid == actor || !checkout::supported(&j.line) || j.jid != jid {
-        return Err(conflict());
+pub async fn manual(s:&App,t:&mut Tx<'_>,actor:&str,jid:&str,v:&V)->Result<V>{
+    let row=q("SELECT * FROM jobs WHERE id=? AND state='manual' FOR UPDATE")
+        .bind(jid).fetch_optional(&mut **t).await?.ok_or_else(conflict)?;
+    if !checkout::supported(&read_job(&row)?.line){return Err(conflict())}
+    let mut body=json!({"evidenceNote":field(v,"reason",200)?,"completeDelivery":true,
+        "upstreamHost":v["externalId"],"expenseId":v["reference"],"hostIp":v["address"],
+        "expiresAt":v["expires"],"disksDelivered":v["disksDelivered"],"trafficDelivered":v["trafficDelivered"]});
+    if connections::dynamic(st(&read_job(&row)?.line,"_merchant")){
+        body["upstreamInvoice"]=body["expenseId"].take();
     }
-    let reason = field(v, "reason", 200)?;
-    let host = match st(v, "decision") {
-        "release" => None,
-        "deliver" => {
-            pricing::guard_job(t, &j.line, j.cost, j.price).await?;
-            let expires = num(v, "expires");
-            let external = field(v, "externalId", 60)?;
-            let address = if j.renew() { "" } else { field(v, "address", 160)? };
-            let receipt = field(v, "reference", 80)?;
-            if expires <= now()
-                || expires > now() + 10 * 366 * 86_400_000i64
-                || external
-                    .parse::<u64>()
-                    .ok()
-                    .filter(|x| *x > 0)
-                    .map(|x| x.to_string())
-                    .as_deref()
-                    != Some(external)
-            {
-                return Err(bad("请填写有效实例编号和到期日期"));
-            }
-            let disks = num(&j.line, "dataDiskAmount") > 0;
-            if disks && v["disksDelivered"] != true {
-                return Err(bad("请核实此实例已挂载订单内的全部数据盘"));
-            }
-            let traffic = num(&j.line, "trafficPackAmount") > 0;
-            if traffic && v["trafficDelivered"] != true {
-                return Err(bad("请核实此实例的加购流量包已经到账"));
-            }
-            j.proof = json!({"paid":true,"trafficDelivered":traffic,"invoiceId":receipt,"actor":actor,"manual":true,"disksDelivered":disks});
-            q("UPDATE jobs SET remote_invoice=?,receipt=? WHERE id=?")
-                .bind(receipt)
-                .bind(j.proof.to_string())
-                .bind(jid)
-                .execute(&mut **t)
-                .await?;
-            Some(
-                json!({"externalId":external,"pid":j.line["_pid"],"period":j.line["period"],
-                "status":"已激活","ip":address,"expires":expires,"capabilities":manual_capabilities(&j.line,external)}),
-            )
-        }
-        _ => return Err(bad("请选择开通或释放")),
-    };
-    reconcile(t, &j, host, reason, actor).await?;
-    Ok(json!({"id":jid}))
+    match st(v,"decision") {
+        "deliver"=>bind_in_tx(s,t,actor,jid,&body).await,
+        "release"=>{body["confirmedNoUpstreamCharge"]=v["confirmedNoUpstreamCharge"].clone();release_in_tx(s,t,actor,jid,&body).await},
+        _=>Err(conflict())
+    }
 }
 
 async fn reconcile(
@@ -345,9 +327,10 @@ async fn reconcile(
         .await?;
     let expires = host.as_ref().and_then(|h| h["expires"].as_i64());
     let (rid, cap, rel, cost, state, kind) = if let Some(h) = host {
-        if j.proof["paid"] != true || (st(&j.proof, "invoiceId").is_empty() && j.proof["adminDelivery"] != true) {
+        if !trial::verified(j)&&(j.proof["paid"] != true || !recovery::has_payment(j)) {
             return Err(conflict());
         }
+        recovery::claim_binding(t,j).await?;
         (
             Some(deliver(t, j, &h).await?),
             j.price,
@@ -366,13 +349,20 @@ async fn reconcile(
         }
         (None, 0, j.price, 0, "released", "释放")
     };
+    if state=="done" {
+        q("UPDATE procurement_reserves SET settled=? WHERE job_id=? AND settled=0").bind(now()).bind(&j.jid).execute(&mut **t).await?;
+    } else if actor=="worker" {
+        q("DELETE FROM procurement_reserves WHERE job_id=? AND settled=0").bind(&j.jid).execute(&mut **t).await?;
+    }
     let held = r.get::<i64, _>(0) - j.price;
     let captured = r.get::<i64, _>(1) + cap;
     let released = r.get::<i64, _>(2) + rel;
     if held < 0 || held + captured + released != r.get::<i64, _>(3) {
         return Err(conflict());
     }
-    sales::post(
+    if rain::after::is(&j.line)&&state=="released"{q("UPDATE rain_after SET stage='failed',reserve_fen=0 WHERE oid=? AND stage='held'").bind(&j.oid).execute(&mut **t).await?;}
+    if rain::trial::is(&j.line)&&state=="released"{q("UPDATE rain_claims SET until_ms=-1 WHERE oid=?").bind(&j.oid).execute(&mut **t).await?;}
+    if j.price!=0 || !rain::trial::is(&j.line){sales::post(
         t,
         &j.uid,
         &format!("settle-{}", j.jid),
@@ -382,7 +372,7 @@ async fn reconcile(
         -cap,
         -j.price,
     )
-    .await?;
+    .await?;}
     q("UPDATE jobs SET state=?,instance_id=?,step=?,err=?,updated=?,lease=0 WHERE id=?")
         .bind(state)
         .bind(&rid)
@@ -402,7 +392,7 @@ async fn reconcile(
         } else {
             "开通中"
         }
-    } else if captured == 0 {
+    } else if captured == 0 && state!="done" {
         "已释放"
     } else if released > 0 {
         "部分交付"
@@ -433,8 +423,12 @@ async fn reconcile(
         let name = j.line["_alias"].as_str().unwrap_or_else(|| st(&j.line,"name"));
         let expires_at = expires.and_then(chrono::DateTime::<chrono::Utc>::from_timestamp_millis)
             .map(|dt| dt.format("%Y-%m-%d %H:%M UTC").to_string()).unwrap_or_else(|| "待确认".into());
+        let instructions=if !j.renew()&&rain::after::is(&j.line){
+            let i=parse(scalar("SELECT body FROM instances WHERE id=?").bind(rid).fetch_one(&mut **t).await?)?;
+            rain::after::receipt::notice(&i)
+        }else{String::new()};
         crate::notify::enqueue_event_in_tx(t, &format!("{code}:{}",j.jid), code, &j.uid, &email,
-            &json!({"orderId":j.oid,"instanceId":rid,"instanceName":name,"expiresAt":expires_at,
+            &json!({"instructions":instructions,"orderId":j.oid,"instanceId":rid,"instanceName":name,"expiresAt":expires_at,
                 "amount":format!("{}.{:02}",j.price/100,j.price%100)})).await?;
         let list_price = j.line["listPrice"]
             .as_i64()
@@ -446,7 +440,7 @@ async fn reconcile(
         )
         .await?;
     }
-    if j.proof["adminRecovery"] == true {
+    if j.proof["adminRecovery"] == true || (state=="released" && rain::after::is(&j.line)) {
         let title = if state == "done" {"订单已交付"} else {"订单冻结金额已退回"};
         messages::push_system_in_tx(t,&j.uid,"order",title,
             &format!("订单 {}，{}，金额 {}.{:02} 元",j.oid,title,j.price/100,j.price%100),&j.oid).await?;
@@ -490,7 +484,7 @@ async fn supplier(s: &App, j: &Job, action: &str, _offer: &V) -> Result<V> {
                 .bind(&j.jid)
                 .fetch_one(db)
                 .await?;
-            Ok(json!({"paid":n==1,"invoiceId":bill,"cost":j.cost}))
+            Ok(json!({"paid":n>0,"invoiceId":bill,"externalId":host,"cost":j.cost,"verifiedHost":true,"unpaidVerified":n==0,"void":name=="cancelled"}))
         }
         "pay" => {
             q("INSERT INTO lab_calls(ref_id,op) VALUES(?,'pay')")
@@ -503,7 +497,7 @@ async fn supplier(s: &App, j: &Job, action: &str, _offer: &V) -> Result<V> {
             Ok(json!({}))
         }
         "lookup" => Ok(
-            json!({"externalId":host,"pid":j.line["_pid"],"period":j.line["period"],"ip":format!("192.0.2.{}",j.unit),"status":if name=="slow-resume"&&j.renew(){"已暂停"}else if name=="slow-host" && num(&j.proof,"rechecks")==0 || name=="never-ready" {"待审核"}else{"运行中"},"expires":num(&j.line,"before").max(now())+2592000000_i64,"capabilities":["start","stop","reboot","sync","renew","access"]}),
+            json!({"externalId":host,"pid":j.line["_pid"],"period":j.line["period"],"ip":format!("192.0.2.{}",j.unit),"status":if name=="slow-resume"&&j.renew(){"已暂停"}else if name=="slow-host" && num(&j.proof,"rechecks")==0 || name=="never-ready" {"待审核"}else{"运行中"},"expires":recovery::due_at(if j.renew(){num(&j.line,"before")}else{num(&j.proof,"created")},st(&j.line,"period")),"capabilities":["start","stop","reboot","sync","renew","access"]}),
         ),
         _ => Err(upstream()),
     }
@@ -511,7 +505,13 @@ async fn supplier(s: &App, j: &Job, action: &str, _offer: &V) -> Result<V> {
 #[cfg(not(feature = "lab"))]
 async fn supplier(s: &App, j: &Job, action: &str, offer: &V) -> Result<V> {
     let p = s.up.as_ref().ok_or_else(upstream)?;
+    let writing=matches!(action,"create"|"renew"|"settle"|"pay");
+    if writing {
+        if j.proof["readOnly"]==true {return Err(conflict())}
+        gate::before_write(s,&j.jid,&j.uid,&j.oid,&j.line,j.cost).await?;
+    }
     let mut input = j.reference();
+    input["watch"]=json!(j.proof["releaseCheck"].is_object() && action=="invoice");
     input["choice"] = j.line.clone();
     input["choice"]
         .as_object_mut()
@@ -519,7 +519,8 @@ async fn supplier(s: &App, j: &Job, action: &str, offer: &V) -> Result<V> {
         .remove("_alias");
     input["choice"]["quantity"] = json!(1);
     input["config"] = offer.clone();
-    remote::run(p, action, &input).await
+    if writing {remote::write(s,p,action,&input).await}
+    else {remote::run(p, action, &input).await}
 }
 // A search result is evidence only, even when it contains a single paid invoice.
 fn record_lookup(j: &mut Job, found: &V) {
@@ -538,13 +539,194 @@ fn record_lookup(j: &mut Job, found: &V) {
     j.proof["readOnly"] = json!(true);
 }
 
+async fn rain_intent(s:&App,j:&mut Job)->Result<V>{
+    use rain::provision as r;
+    let auto=j.line["_trialGrant"].is_string();
+    if (!auto && !gate::rain_scope(s,&j.uid,&j.oid,&j.line)) || j.proof["readOnly"]==true || !j.proof["rainIntent"].is_null(){return Err(conflict())}
+    gate::check_stop(s,rain::MERCHANT).await?;
+    rain::allow(s,"rainyun").await?;
+    let grant=if auto{gate::auto_config(&s.db).await?}else{gate::grant()};
+    let body=r::parameters(&j.line,&grant)?;
+    let zone=if rain::trial::is(&j.line){field(&j.line,"zone",40)?.to_owned()}else{field(&grant,"zone",40)?.to_owned()};
+    if !rain::trial::is(&j.line){r::plan(!j.renew()).await?;}
+    let kind=rain::trial::kind(st(&j.line,"_pid"))?;
+    let baseline=r::ids(kind).await?;
+    let mut old_ip=String::new();
+    if j.renew(){
+        let id=st(&j.line,"externalId").parse::<i64>()?;
+        let info=r::detail(kind,id).await?;
+        if info["Data"]["AutoRenew"]!=false {
+            j.proof["autoRenewAlert"]=json!(true);
+            step(&s.db,j,"付款待确认").await?;
+            return Err(conflict())
+        }
+        let (ip,due)=if rain::trial::is(&j.line){r::read_trial(&info,id,&j.line,&zone,true)?}else{r::inspect(&info,id,&zone)?};
+        if !baseline.contains(&id) || due<=now() || j.line["before"]!=due || j.line["_rainRenewFen"]!=j.cost{return Err(conflict())}
+        old_ip=ip;
+    }
+    let fresh=r::price(&j.line).await?;
+    if rain::after::is(&j.line){
+        if fresh>num(&j.line,"_trialCap"){return Err(fail(409,"TRIAL_PRICE","开通成本超过容差"))}
+    }else if fresh!=j.cost{return Err(conflict())}
+    let observed=now();
+    let funds=if auto{r::balance().await?}else{gate::observe(s).await?;0};
+    if auto&&rain::after::is(&j.line)&&funds<fresh{return Err(fail(409,"TRIAL_FUNDS","开通余额不足"))}
+    let mut t=s.db.begin().await?;
+    let balance=if auto{
+        if fresh!=j.cost{
+            gate::locked(&mut t,rain::MERCHANT).await?;
+            lock(&mut t,j).await?;
+            if fresh<=0||q("UPDATE procurement_reserves SET cost=? WHERE job_id=? AND channel='trial' AND settled=0 AND cost=?").bind(fresh).bind(&j.jid).bind(j.cost).execute(&mut *t).await?.rows_affected()!=1{return Err(conflict())}
+            if q("UPDATE rain_claims SET cost=? WHERE oid=? AND cost=? AND automatic=1 AND until_ms=0").bind(fresh).bind(&j.oid).bind(j.cost).execute(&mut *t).await?.rows_affected()!=1{return Err(conflict())}
+            let mut payload=j.line.clone();payload["_cost"]=json!(fresh);
+            q("UPDATE jobs SET cost=?,payload=? WHERE id=?").bind(fresh).bind(payload.to_string()).bind(&j.jid).execute(&mut *t).await?;
+            if rain::funds::rolling(&grant)&&!rain::funds::fits(&grant,&rain::funds::snapshot(&mut t,funds).await?){return Err(fail(409,"TRIAL_PRICE","开通成本变化后超出预算"))}
+        }
+        gate::auto_intent(&mut t,&j.line,&j.oid,&j.jid,fresh,&grant,funds).await?;
+        j.cost=fresh;j.line["_cost"]=json!(fresh);
+        funds
+    }else{
+    let balance=gate::check_reserved(&mut t,s,rain::MERCHANT,&j.jid,&j.uid,&j.oid,&j.line,j.cost).await?;
+    let checked:i64=scalar("SELECT checked FROM procurement_gates WHERE merchant='rainyun' FOR UPDATE").fetch_one(&mut *t).await?;
+    if checked<observed || gate::grant()!=grant {return Err(conflict())}
+    balance};
+    lock(&mut t,j).await?;
+    let o=parse(scalar("SELECT body FROM offers WHERE id=? LOCK IN SHARE MODE").bind(st(&j.line,"offerId")).fetch_one(&mut *t).await?)?;
+    if o["merchant"]!=rain::MERCHANT || o["pid"]!=j.line["_pid"]{return Err(conflict())}
+    // A paid order keeps its terms while it waits. Price and stock are checked again at purchase.
+    if !rain::after::is(&j.line)&&(o["version"]!=j.line["version"]
+        || o["stale"]!=false || (!j.renew() && o["active"]!=true)){return Err(conflict())}
+    pricing::guard_job(&mut t,&j.line,j.cost,j.price).await?;
+    if j.renew(){
+        let old=parse(scalar("SELECT body FROM instances WHERE id=? AND uid=? AND pending=? AND external_id=? FOR UPDATE")
+            .bind(st(&j.line,"instanceId")).bind(&j.uid).bind(&j.oid).bind(st(&j.line,"externalId")).fetch_one(&mut *t).await?)?;
+        if !rain::renewable(&old,&j.line) || old["expires"]!=j.line["before"] || old["ip"]!=old_ip
+            || old["period"]!="monthly" || old["auto"]==true || !old["dataDisks"].is_null() && !old["dataDisks"].as_array().is_some_and(Vec::is_empty){return Err(conflict())}
+        let key=recovery::renew_key(j);
+        q("INSERT INTO config_store(item,body,updated) VALUES(?,?,?)").bind(key).bind(json!(j.jid).to_string()).bind(now()).execute(&mut *t).await?;
+        j.proof["externalId"]=j.line["externalId"].clone();
+    }
+    j.proof["created"]=json!(now());
+    j.proof["rainIntent"]=json!({"at":j.proof["created"],"baseline":baseline,"before":j.line["before"],"balanceFen":balance,
+        "zone":zone,"cost":j.cost,"digest":hash(json!([body,j.line["externalId"],j.cost]).to_string())});
+    j.proof["paymentUnknown"]=json!(true);
+    j.proof["readOnly"]=json!(true);
+    let changed=q("UPDATE jobs SET step='创建待确认',receipt=?,lease=?,updated=? WHERE id=? AND step='待采购'")
+        .bind(j.proof.to_string()).bind(now()+90000).bind(now()).bind(&j.jid).execute(&mut *t).await?;
+    if changed.rows_affected()!=1{return Err(conflict())}
+    audit(&mut t,"worker","创建待确认",&j.jid,st(&j.proof["rainIntent"],"digest")).await?;
+    t.commit().await?;
+    j.step="创建待确认".into();
+    Ok(body)
+}
+
+fn rain_month(base:i64,expires:i64)->bool {
+    base>0 && expires>base && recovery::due_at(base,"monthly").is_some_and(|due|due.abs_diff(expires)<=86400000)
+}
+
+#[test]
+fn rain_calendar_tolerance(){
+    let base=1800000000000i64;
+    let due=recovery::due_at(base,"monthly").unwrap();
+    for seconds in [-86400,-5,0,5,86400] {assert!(rain_month(base,due+seconds*1000))}
+    for v in [base+1000,due-90000000,due+90000000] {assert!(!rain_month(base,v))}
+}
+
+async fn rain_delivery(j:&Job)->Result<(String,i64)>{
+    use rain::provision as r;
+    let id=st(&j.proof,"externalId").parse::<i64>()?;
+    let intent=&j.proof["rainIntent"];
+    let info=r::detail(rain::trial::kind(st(&j.line,"_pid"))?,id).await?;
+    if info["Data"]["AutoRenew"]!=false {return Err(fail(409,"AUTO_RENEW","凭据待核对"))}
+    let (ip,expires)=if rain::trial::is(&j.line){r::read_trial(&info,id,&j.line,st(intent,"zone"),!j.renew())?}else{r::inspect(&info,id,st(intent,"zone"))?};
+    let base=if j.renew(){
+        if j.line["externalId"]!=j.proof["externalId"] || (!j.proof["renewedTo"].is_null() && j.proof["renewedTo"]!=expires){return Err(conflict())}
+        num(&j.line,"before")
+    }else{
+        let created=num(&info["Data"],"CreateDate").checked_mul(1000).ok_or_else(conflict)?;
+        if vals(&intent["baseline"])?.contains(&json!(id)) || created<num(&j.proof,"created")-60000 || created>now()+60000{return Err(conflict())}
+        created
+    };
+    if expires<=now() || expires<=base || (!rain::trial::is(&j.line)&&!rain_month(base,expires)) || (j.line["rainMode"]=="convert" && j.line["_trialIp"]!=ip){return Err(conflict())}
+    Ok((ip,expires))
+}
+
+async fn rain_execute(s:&App,j:&mut Job)->Result<()> {
+    use rain::provision as r;
+    if j.step=="待采购" {
+        if !rain::after::allowed()||rain::after::only()&&!rain::after::is(&j.line){return Err(conflict())}
+        let paid=j.line["_trialGrant"].is_string()&&rain::after::is(&j.line);
+        if paid&&trial::overdue(s,j).await?{return trial::expire(s,j).await}
+        if j.line["_trialGrant"].is_string()&&gate::auto_config(&s.db).await?["pending"].is_string(){
+            q("UPDATE jobs SET state='ready',due=?,lease=0 WHERE id=? AND generation=? AND state='working'").bind(now()+5000).bind(&j.jid).bind(j.gen).execute(&s.db).await?;return Ok(())
+        }
+        let body=match rain_intent(s,j).await{
+            Err(e) if e.downcast_ref::<Fault>().is_some_and(|f|f.1=="TRIAL_PRICE")=>return trial::reject(s,j,"开通报价超过容差，已退回",false).await,
+            // Nothing was recorded or sent, so retrying cannot buy twice.
+            Err(e) if paid&&j.step=="待采购"&&j.proof["rainIntent"].is_null()=>{
+                let short=e.downcast_ref::<Fault>().is_some_and(|f|f.1=="TRIAL_FUNDS");
+                return trial::wait(s,j,short).await
+            },
+            x=>x?
+        };
+        gate::check_stop(s,rain::MERCHANT).await?;
+        if j.line["_trialGrant"].is_string(){
+            let c=gate::auto_config(&s.db).await?;
+            if c["enabled"]!=true || c["pending"]!=j.oid || !gate::granted(&c,&j.line){return Err(conflict())}
+        }
+        let sent=r::send_once(&j.line,&body).await;
+        if sent.as_ref().is_err_and(|e|e.downcast_ref::<Fault>().is_some_and(|f|f.1=="TRIAL_STOCK")){return trial::stock(s,j).await}
+        if let Some(f)=sent.as_ref().err().and_then(|e|e.downcast_ref::<DetailFault>()).filter(|f|f.1=="TRIAL_REJECT"){
+            j.proof["create4xx"]=json!(true);
+            let code=num(&f.3,"code");
+            j.proof["rejectCode"]=json!(code);
+            step(&s.db,j,"核实交付").await?;
+            if matches!(code,70003|70006|70035|70052|70028)&&trial::unchanged(j).await.unwrap_or(false){
+                if paid&&code!=70028{return trial::wait(s,j,code==70003).await}
+                return trial::reject(s,j,match code{70003=>"雨云余额不足，请充值",70006=>"雨云账号需实名认证",70035=>"雨云账号需绑定微信",70052=>"雨云账号需补充资料",_=>"公网 IP 不可用"},code==70003).await
+            }
+        }
+        if let Ok(value)=sent {
+            if j.line["_trialGrant"].is_string(){j.proof["balanceAfter"]=json!(r::balance().await.ok())}
+            j.proof["rainReceipt"]=json!(value);
+            if j.renew(){j.proof["renewedTo"]=json!(value)}
+            else if !vals(&j.proof["rainIntent"]["baseline"])?.contains(&json!(value)){
+                j.proof["externalId"]=json!(value.to_string());
+            }
+            step(&s.db,j,"付款待确认").await?;
+        }
+    }
+    if !j.proof["rainIntent"].is_object(){return Err(conflict())}
+    if j.line["_trialGrant"].is_string() && j.proof["rainReceipt"].is_number(){return trial::confirm(s,j).await}
+    if j.proof["externalId"].is_null(){
+        let base=vals(&j.proof["rainIntent"]["baseline"])?;
+        let candidates=r::ids(rain::trial::kind(st(&j.line,"_pid"))?).await?.into_iter().filter(|n|!base.contains(&json!(n))).take(50).collect::<Vec<_>>();
+        j.proof["rainCandidates"]=json!(candidates);
+        if j.line["_trialGrant"].is_string(){j.proof["balanceAfter"]=json!(r::balance().await.ok())}
+    }else{
+        match rain_delivery(j).await {
+            Ok((_,due))=>j.proof["verifiedDue"]=json!(due),
+            Err(e)=>{
+                j.proof["deliveryAlert"]=json!(true);
+                if e.downcast_ref::<Fault>().is_some_and(|f|f.1=="AUTO_RENEW"){j.proof["autoRenewAlert"]=json!(true)}
+            },
+        }
+    }
+    // Never infer payment from a host, balance delta, expiration, or an HTTP 200.
+    if r::proven_charge(&j.proof){return Err(conflict())}
+    step(&s.db,j,"核实交付").await?;
+
+    uncertain(&s.db,j,"凭据待核对").await
+}
+
 async fn execute(s: &App, j: &mut Job) -> Result<()> {
     // Serialize this merchant across rolling processes. Connection teardown releases the lock even on cancellation.
     #[cfg(not(feature = "lab"))]
     let _guard = {
         let mut conn = s.db.acquire().await?;
         conn.close_on_drop();
-        let lock_name = format!("rustidc-{}", &s.merchant[..s.merchant.len().min(42)]);
+        let merchant=if j.line["_merchant"]==rain::MERCHANT {rain::MERCHANT}else{&s.merchant};
+        let lock_name = format!("rustidc-{}", &merchant[..merchant.len().min(42)]);
         let got: i64 = scalar("SELECT CAST(GET_LOCK(?,4) AS SIGNED)")
             .bind(lock_name)
             .fetch_one(&mut *conn)
@@ -561,11 +743,15 @@ async fn execute(s: &App, j: &mut Job) -> Result<()> {
         conn
     };
 
-    if j.line["_merchant"] == rain::MERCHANT || j.line["_merchant"] != s.merchant {
+    if connections::dynamic(st(&j.line,"_merchant")){return Err(conflict())}
+    if j.line["_merchant"]==rain::MERCHANT {return rain_execute(s,j).await}
+    if rain::after::only()&&j.proof["readOnly"]!=true{return Err(bad("本站仅开放雨云售后商品"))}
+    if j.line["_merchant"] != s.merchant {
         return Err(conflict());
     }
     // A delisted offer must not block read-only receipt checks.
-    let offer = if j.proof["readOnly"] == true {
+    if j.step!="待采购" && gate::check_stop(s,&s.merchant).await.is_err() {j.proof["readOnly"]=json!(true);}
+    let offer = if j.proof["readOnly"] == true || matches!(j.step.as_str(),"核实交付"|"付款待确认") {
         V::Null
     } else {
         market::fetch(s, st(&j.line, "offerId")).await?
@@ -583,7 +769,7 @@ async fn execute(s: &App, j: &mut Job) -> Result<()> {
             .ok_or_else(conflict)?
             .remove("_alias");
         choice["quantity"] = json!(1);
-        let can = s.procurement.allows(&j.uid, &j.oid)
+        let can = gate::check_stop(s,&s.merchant).await.is_ok() && s.procurement.allows(&j.uid, &j.oid)
             && s.limit >= j.cost
             && (j.cost <= j.price
                 || pricing::verify_runtime_loss_consent(
@@ -609,7 +795,12 @@ async fn execute(s: &App, j: &mut Job) -> Result<()> {
                 Ok(meta) if meta["empty"] == true => {
                     j.proof["uid"] = meta["uid"].clone();
                 }
-                _ => return finish(db, j, None, "发起前余额、商户或购物车未通过校验").await,
+                Ok(_) => {
+                    j.proof["readOnly"]=json!(true);
+                    step(db,j,"购物车冲突").await?;
+                    return uncertain(db,j,"上游购物车非空，须人工核对").await;
+                }
+                Err(_) => return finish(db, j, None, "发起前余额、商户或购物车未通过校验").await,
             }
         }
         j.proof["created"] = json!(now());
@@ -706,12 +897,35 @@ fn evidence(v: &V, min: usize) -> Result<&str> {
     Ok(note)
 }
 
-async fn recovery_job(t: &mut Tx<'_>, actor: &str, jid: &str, release: bool) -> Result<Job> {
+// Only untouched checkout jobs and evidence staged here qualify. Unknown fields
+// must never let a new worker protocol silently inherit the single-operator path.
+pub(crate) fn pure_manual(state:&str,step:&str,line:&V,proof:&V,reserved:bool,invoice:Option<&str>,generation:i64,attempts:i64)->bool {
+    if reserved || generation!=0 || attempts!=0 || !matches!(state,"manual"|"review")
+        || !matches!(step,"待人工开通"|"待人工续费") || (step=="待人工续费")!=line["instanceId"].is_string()
+        || st(line,"_merchant").is_empty() || st(line,"period").is_empty() {return false}
+    const FIELDS:&str="name offerId version period options quantity type offerName region spec instanceId externalId before _alias _pid _merchant family category zone supplier ipCount _fulfilment dataDisks dataDiskSummary dataDiskAmount trafficPackGB trafficPackAmount charges listPrice listAmount payRateBps agentTier discountSource image summary quoteId unitRecurring unitSetup currency amount expiresAt _cost _rainRenewFen listTotal couponCode discountFen unitPricesFen _adminManual periodDays invoice amountFen wholesalePriceFen";
+    fn trace(value:&V)->bool {
+        match value {
+            V::Object(obj)=>obj.iter().any(|(key,v)|matches!(key.as_str(),"payAttempted"|"paymentAttempted"|"paymentUnknown"|"uncertainPay"|"lookupCreate"|"invoiceId"|"orderId"|"upstreamInvoice"|"upstreamOrder"|"paid"|"expenseId") || trace(v)),
+            V::Array(a)=>a.iter().any(trace),
+            _=>false,
+        }
+    }
+    if !line.as_object().is_some_and(|o|o.keys().all(|k|FIELDS.split_whitespace().any(|f|f==k)))
+        || (step=="待人工开通" && line.get("externalId").is_some()) || trace(line) {return false}
+    let Some(obj)=proof.as_object() else{return false};
+    if obj.is_empty(){return invoice.is_none()}
+    state=="review" && proof["manualStage"]==true && proof["adminRecovery"]==true
+        && proof["readOnly"]==true && invoice==proof["invoiceId"].as_str()
+        && obj.keys().all(|k|matches!(k.as_str(),"manualStage"|"adminRecovery"|"readOnly"|"cost"|"created"|"actor"|"invoiceId"|"externalId"|"expenseId"))
+}
+
+async fn recovery_job(t: &mut Tx<'_>, actor: &str, jid: &str, release: bool) -> Result<(Job,bool)> {
     let row = q("SELECT * FROM jobs WHERE id=? FOR UPDATE").bind(jid)
         .fetch_optional(&mut **t).await?.ok_or_else(missing)?;
     let mut j = read_job(&row)?;
     let state: String = row.get("state");
-    if j.jid != jid || j.uid == actor || j.price <= 0
+    if j.jid != jid || j.uid == actor || j.price < 0 || (j.price==0 && !rain::trial::is(&j.line))
         || !(matches!(state.as_str(),"review"|"manual"|"failed")
             || (!release && state == "frozen"))
     {
@@ -719,10 +933,26 @@ async fn recovery_job(t: &mut Tx<'_>, actor: &str, jid: &str, release: bool) -> 
     }
     let created: i64 = scalar("SELECT created FROM orders WHERE id=? AND uid=? AND held>=? FOR UPDATE")
         .bind(&j.oid).bind(&j.uid).bind(j.price).fetch_optional(&mut **t).await?.ok_or_else(conflict)?;
+    let reserved=q("SELECT job_id FROM procurement_reserves WHERE job_id=? FOR UPDATE")
+        .bind(jid).fetch_optional(&mut **t).await?.is_some();
+    let invoice=row.get::<Option<String>,_>("remote_invoice");
+    let invoice=if connections::dynamic(st(&j.line,"_merchant")){
+        let prefix=format!("{}:",st(&j.line,"_merchant"));
+        invoice.map(|x|x.strip_prefix(&prefix).map(str::to_owned).ok_or_else(conflict)).transpose()?
+    }else{invoice};
+    let pure=pure_manual(&state,&j.step,&j.line,&j.proof,reserved,invoice.as_deref(),j.gen,row.get("attempts"));
+    if connections::dynamic(st(&j.line,"_merchant")){
+        if !pure{return Err(conflict())}
+        connections::paid_snapshot(t,&j.line).await?;
+    }
+    if let Some(bill)=invoice {
+        if !j.proof["invoiceId"].is_null() && j.proof["invoiceId"]!=bill {return Err(conflict())}
+        j.proof["invoiceId"]=json!(bill);
+    }
     if j.proof["created"].is_null() { j.proof["created"] = json!(created); }
     j.proof["adminRecovery"] = json!(true);
     j.proof["actor"] = json!(actor);
-    Ok(j)
+    Ok((j,pure))
 }
 
 fn binding(v: &V, key: &str) -> Result<Option<String>> {
@@ -734,92 +964,132 @@ fn binding(v: &V, key: &str) -> Result<Option<String>> {
     Ok(Some(value))
 }
 
-pub async fn admin_bind_upstream(s: &App, admin_uid: &str, jid: &str, v: &V) -> Result<V> {
-    auth::confirm_sensitive(s,admin_uid,v).await?;
-    let note = evidence(v,2)?;
-    let complete = v["completeDelivery"].as_bool().ok_or_else(||bad("请选择是否完成交付"))?;
-    let invoice = binding(v,"upstreamInvoice")?;
-    let host = binding(v,"upstreamHost")?;
-    if (complete || invoice.is_none()) && host.is_none() {
-        return Err(bad("请填写上游主机编号"));
-    }
-    let mut t = s.db.begin().await?;
-    let mut j = recovery_job(&mut t,admin_uid,jid,false).await?;
-    pricing::guard_job(&mut t,&j.line,j.cost,j.price).await?;
-    if let Some(value) = invoice {
-        j.proof["invoiceId"] = json!(value);
-    }
-    if let Some(value) = host {
-        if j.renew() && j.line["externalId"] != value { return Err(conflict()); }
-        j.proof["externalId"] = json!(value);
-    }
-    j.proof["upstreamInvoice"] = j.proof["invoiceId"].clone();
-    j.proof["upstreamHost"] = j.proof["externalId"].clone();
-    j.proof["readOnly"] = json!(true);
-    j.proof["cost"] = json!(j.cost);
-    j.proof["rechecks"] = json!(0);
-    j.proof["lookupCreate"] = V::Null;
-    j.proof["needs_manual_verify"] = json!(false);
-    j.line["needs_manual_verify"] = json!(false);
-    j.proof["orderId"] = V::Null;
-    j.proof["verifiedHost"] = json!(false);
-    if !complete && j.proof["paid"] == true {
-        j.proof["priorPaid"] = json!(true);
-    }
-    j.proof["paid"] = json!(complete);
-    j.proof["adminDelivery"] = json!(complete);
-    if complete {
-        for (amount,confirmed) in [("dataDiskAmount","disksDelivered"),("trafficPackAmount","trafficDelivered")] {
-            if num(&j.line,amount)>0 {
-                if v[confirmed] != true { return Err(bad("请核实订单内加购项目已交付")); }
-                j.proof[confirmed] = json!(true);
-            }
-        }
-    }
-    j.line["upstreamInvoice"] = j.proof["invoiceId"].clone();
-    j.line["upstreamHost"] = j.proof["externalId"].clone();
-    j.line["evidenceNote"] = json!(note);
-    let next = if j.proof["invoiceId"].is_null() {"创建待确认"} else {"付款待确认"};
-    q("UPDATE jobs SET payload=?,receipt=?,remote_invoice=?,step=?,state='ready',lease=0,due=?,updated=?,err='' WHERE id=?")
-        .bind(j.line.to_string()).bind(j.proof.to_string()).bind(j.proof["invoiceId"].as_str())
-        .bind(next).bind(now()).bind(now()).bind(jid).execute(&mut *t).await?;
-    audit(&mut t,admin_uid,"绑定上游凭据",jid,note).await?;
-    if complete {
-        let ip = st(v,"hostIp").trim();
-        if !ip.is_empty() && ip.parse::<std::net::IpAddr>().is_err() { return Err(bad("主机 IP 无效")); }
-        let user = st(v,"hostUser").trim();
-        if user.len()>64 || user.chars().any(char::is_control) { return Err(bad("主机用户名无效")); }
-        let mut delivery = json!({"externalId":j.proof["externalId"],"pid":j.line["_pid"],
-            "period":j.line["period"],"status":"已激活","capabilities":manual_capabilities(&j.line,st(&j.proof,"externalId"))});
-        if !ip.is_empty() { delivery["ip"] = json!(ip); }
-        if !user.is_empty() { delivery["hostUser"] = json!(user); }
-        if !v["expiresAt"].is_null() {
-            let expires = num(v,"expiresAt");
-            if expires <= now() || expires > now()+10*366*86_400_000i64 { return Err(bad("到期时间无效")); }
-            delivery["expires"] = json!(expires);
-        }
-        reconcile(&mut t,&j,Some(delivery),note,admin_uid).await?;
-    }
+pub async fn admin_bind_upstream(s:&App,actor:&str,jid:&str,v:&V)->Result<V> {
+    auth::confirm_sensitive(s,actor,v).await?;
+    let mut t=s.db.begin().await?;
+    let result=bind_in_tx(s,&mut t,actor,jid,v).await?;
     t.commit().await?;
-    Ok(json!({"id":jid,"state":if complete {"done"} else {"ready"},"readOnly":true}))
+    Ok(result)
 }
 
-pub async fn admin_resolve_release(s: &App, admin_uid: &str, jid: &str, v: &V) -> Result<V> {
-    auth::confirm_sensitive(s,admin_uid,v).await?;
-    let note = evidence(v,4)?;
-    if v["confirmedNoUpstreamCharge"] != true { return Err(bad("请确认上游未扣款")); }
-    let mut t = s.db.begin().await?;
-    let j = recovery_job(&mut t,admin_uid,jid,true).await?;
-    if j.proof["paid"] == true || j.proof["priorPaid"] == true { return Err(bad("已有上游付款凭据，不能按未扣款释放")); }
-    let uncertain_pay = matches!(j.step.as_str(), "付款待确认" | "核实交付")
-        || [&j.line, &j.proof].iter().any(|data|
-            ["payAttempted","paymentAttempted","paymentUnknown","uncertainPay"].iter().any(|&k| data[k] == true));
-    if uncertain_pay {
-        evidence(v,8)?;
-        audit(&mut t, admin_uid, "uncertain_pay_manual_release", jid, note).await?;
+async fn bind_in_tx(s:&App,t:&mut Tx<'_>,actor:&str,jid:&str,v:&V)->Result<V>{
+    let note=evidence(v,2)?;
+    let complete=v["completeDelivery"].as_bool().ok_or_else(conflict)?;
+    let (mut j,pure)=recovery_job(t,actor,jid,false).await?;
+    pricing::guard_job(t,&j.line,j.cost,j.price).await?;
+    if !connections::dynamic(st(&j.line,"_merchant")) && j.line["_merchant"]!=rain::MERCHANT && j.line["_merchant"]!=s.merchant {return Err(conflict())}
+    for (field,key) in [("upstreamInvoice","invoiceId"),("expenseId","expenseId"),("upstreamHost","externalId")] {
+        if let Some(value)=binding(v,field)? {
+            if !j.proof[key].is_null() && j.proof[key]!=value {return Err(conflict())}
+            if key=="externalId" && !cfg!(feature="lab") && !value.parse::<u64>().is_ok_and(|n|n>0 && n.to_string()==value) {
+                return Err(bad("主机编号无效"))
+            }
+            j.proof[key]=json!(value);
+        }
     }
-    reconcile(&mut t,&j,None,note,admin_uid).await?;
+    if j.line["_merchant"]==rain::MERCHANT && !pure && !j.proof["invoiceId"].is_null(){return Err(conflict())}
+    if !recovery::has_payment(&j) && j.proof["externalId"].is_null(){return Err(bad("请填写上游凭据"))}
+    j.proof["readOnly"]=json!(true);
+    j.proof["cost"]=json!(j.cost);
+    recovery::claim_binding(t,&j).await?;
+    recovery::save(t,&j).await?;
+    audit(t,actor,"绑定上游凭据",jid,note).await?;
+    let mut h=json!({"merchant":j.line["_merchant"],"externalId":j.proof["externalId"],"pid":j.line["_pid"],
+        "period":j.line["period"],"status":"已激活","ip":st(v,"hostIp").trim(),"expires":v["expiresAt"],
+        "capabilities":manual_capabilities(&j.line,st(&j.proof,"externalId"))});
+    if complete && connections::dynamic(st(&j.line,"_merchant")){recovery::validate(&j,&h)?}
+    if !complete || recovery::validate(&j,&h).is_err(){
+        if pure {j.proof["manualStage"]=json!(true)}
+        if j.proof["secondReview"].is_object(){return Err(conflict())}
+        recovery::save(t,&j).await?;
+        q("UPDATE jobs SET state='review',err='凭据待核对',lease=0 WHERE id=?").bind(jid).execute(&mut **t).await?;
+        q("UPDATE orders SET state='核对中' WHERE id=?").bind(&j.oid).execute(&mut **t).await?;
+        return Ok(json!({"id":jid,"state":"review","readOnly":true}))
+    }
+    for (amount,confirmed) in [("dataDiskAmount","disksDelivered"),("trafficPackAmount","trafficDelivered")] {
+        if num(&j.line,amount)>0 {
+            if v[confirmed]!=true {return Err(bad("请核实订单内加购项目已交付"))}
+            j.proof[confirmed]=json!(true);
+        }
+    }
+    if !st(v,"hostUser").is_empty(){h["hostUser"]=json!(field(v,"hostUser",64)?)}
+    if let Some(b)=recovery::bill(s,&mut j).await? {
+        if b["paid"]!=true {return Err(bad("上游账单未付"))}
+        j.proof.as_object_mut().ok_or_else(conflict)?.extend(b.as_object().ok_or_else(conflict)?.clone());
+        h=supplier(s,&j,"lookup",&V::Null).await?;
+    } else {
+        if j.proof["rainIntent"].is_object(){
+            let (ip,due)=rain_delivery(&j).await?;
+            if h["ip"]!=ip || h["expires"]!=due || st(&j.proof,"expenseId").is_empty(){return Err(conflict())}
+        }else if j.line["_merchant"]==rain::MERCHANT {rain::check_delivery(&h).await?}
+        if !pure && !second_review(t,&mut j,actor,"deliver",&h,note).await? {return Ok(recovery::waiting(&j))}
+    }
+    j.proof["paid"]=json!(true);
+    j.proof["secondReview"]=V::Null;
+    recovery::save(t,&j).await?;
+    reconcile(t,&j,Some(h),note,actor).await?;
+    Ok(json!({"id":jid,"state":"done","readOnly":true}))
+}
+
+pub async fn admin_resolve_release(s:&App,actor:&str,jid:&str,v:&V)->Result<V>{
+    auth::confirm_sensitive(s,actor,v).await?;
+    let mut t=s.db.begin().await?;
+    let result=release_in_tx(s,&mut t,actor,jid,v).await?;
     t.commit().await?;
+    if result["state"]=="paidReview" {return Err(bad("上游已付款，已转交付核对"))}
+    Ok(result)
+}
+
+async fn release_in_tx(s:&App,t:&mut Tx<'_>,actor:&str,jid:&str,v:&V)->Result<V>{
+    let note=evidence(v,4)?;
+    if v["confirmedNoUpstreamCharge"]!=true {return Err(bad("请确认上游未扣款"))}
+    let (mut j,pure)=recovery_job(t,actor,jid,true).await?;
+    if j.proof["paid"]==true || j.proof["priorPaid"]==true || j.proof["secondReview"]["decision"]=="deliver" || !st(&j.proof,"expenseId").is_empty() {
+        return Err(bad("已有上游付款或交付凭据，不能按未扣款释放"))
+    }
+    if j.line["lookupCreate"]["candidates"].as_array().into_iter().flatten().any(|c|c["paid"]==true) {
+        return Err(bad("发现已付款候选，请先核对交付"));
+    }
+    if j.proof["create4xx"]==true&&j.line["_trialGrant"].is_string()&&j.proof["rainReceipt"].is_null()&&j.proof["externalId"].is_null(){
+        if !trial::unchanged(&j).await?{return Err(bad("余额或实例发生变化，必须人工查证"))}
+        trial::delist(t,&j).await?;
+        gate::auto_done(t,&j.oid,false).await?;
+        reconcile(t,&j,None,note,actor).await?;
+        audit(t,actor,"查证无新增与未扣款，解冻并停售",&j.oid,note).await?;
+        return Ok(json!({"state":"released"}))
+    }
+    let b=recovery::bill(s,&mut j).await?;
+    if b.as_ref().is_some_and(|b|b["paid"]==true){
+        j.proof["paid"]=json!(true);
+        j.proof["readOnly"]=json!(true);
+        j.proof["secondReview"]=V::Null;
+        recovery::save(t,&j).await?;
+        q("UPDATE jobs SET state='review',step='付款待确认',err='已付待核对交付' WHERE id=?").bind(jid).execute(&mut **t).await?;
+        q("UPDATE orders SET state='核对中' WHERE id=?").bind(&j.oid).execute(&mut **t).await?;
+        audit(t,actor,"查到已付拒绝释放",jid,note).await?;
+        return Ok(json!({"state":"paidReview"}))
+    }
+    if pure {
+        if recovery::has_payment(&j){return Err(bad("已录入付款凭据，不能按未扣款释放"))}
+    } else {
+        evidence(v,8)?;
+        let details=if j.proof["rainIntent"].is_object() {
+            recovery::rain_release(t,&j,actor,v).await?
+        }else{json!({"invoice":j.proof["invoiceId"],"result":if b.is_some() {"unpaid"} else {"unknown"}})};
+        if !second_review(t,&mut j,actor,"release",&details,note).await? {return Ok(recovery::waiting(&j))}
+        q("INSERT INTO procurement_watch(job_id,first_actor,second_actor,released) VALUES(?,?,?,?)")
+            .bind(jid).bind(st(&j.proof["secondReview"],"actor")).bind(actor).bind(now()).execute(&mut **t).await?;
+        if j.renew() && j.proof["rainIntent"].is_object(){
+            let removed=q("DELETE FROM config_store WHERE item=? AND body=?")
+                .bind(recovery::renew_key(&j)).bind(json!(j.jid).to_string()).execute(&mut **t).await?;
+            if removed.rows_affected()!=1{return Err(conflict())}
+        }
+        j.proof["releaseCheck"]=details;
+    }
+    j.proof["secondReview"]=V::Null;
+    recovery::save(t,&j).await?;
+    audit(t,actor,if pure {"人工确认未扣款释放"} else {"uncertain_pay_manual_release"},jid,note).await?;
+    reconcile(t,&j,None,note,actor).await?;
     Ok(json!({"id":jid,"state":"released","released":j.price}))
 }
 
@@ -844,6 +1114,7 @@ pub async fn review(s: &App, actor: &str, jid: &str, v: &V) -> Result<V> {
         pricing::guard_job(&mut t, &parse(r.get(3))?, r.get(4), r.get(5)).await?;
     }
     let mut proof = parse(r.get(2))?;
+    if proof["secondReview"].is_object(){return Err(conflict())}
     proof["readOnly"] = json!(true);
     q("UPDATE jobs SET state='ready',due=?,updated=?,err='',receipt=? WHERE id=?")
         .bind(now())
@@ -860,8 +1131,9 @@ pub async fn access(s: &App, uid: &str, rid: &str, v: &V) -> Result<V> {
     let o = views::instance(&s.db, uid, rid).await?;
     check_customer_operation(&o)?;
     auth::confirm_owner(s, uid, v).await?;
-    if o["policy"]["access"] == false
-        || o["merchant"] != s.merchant
+    let trial_host=o["merchant"]==rain::MERCHANT && o["_credential"].is_array() && o["_transferred"]!=true;
+    if o["_maintenance"].is_object() || o["policy"]["access"] == false
+        || (!trial_host && o["merchant"] != s.merchant)
         || !vals(&o["capabilities"])?.iter().any(|a| a == "access")
         || !matches!(st(&o, "status"), "已激活" | "运行中")
         || num(&o, "expires") <= now()
@@ -870,9 +1142,11 @@ pub async fn access(s: &App, uid: &str, rid: &str, v: &V) -> Result<V> {
     }
     let _slot = s.remote_slots.acquire().await?;
     #[cfg(not(feature = "lab"))]
-    let credentials = remote::access(s.up.as_ref().ok_or_else(upstream)?, &o)
-        .await
-        .map_err(|_| upstream())?;
+    let credentials = if trial_host {
+        let bytes:Vec<u8>=serde_json::from_value(o["_credential"].clone())?;
+        let plain=connections::vault(&format!("rain|{uid}|{}",st(&o,"externalId")),&bytes,false)?;
+        json!({"username":st(&o,"hostUser"),"password":String::from_utf8(plain)?})
+    }else{remote::access(s.up.as_ref().ok_or_else(upstream)?, &o).await.map_err(|_| upstream())?};
     #[cfg(feature = "lab")]
     let credentials = json!({"username":"lab-user","password":id("synthetic-")});
     let mut t = s.db.begin().await?;
@@ -924,10 +1198,14 @@ pub async fn action(s: &App, uid: &str, rid: &str, v: &V, key: &str) -> Result<V
     }
     let mut o = views::instance(&s.db, uid, rid).await?;
     check_customer_operation(&o)?;
+    if o["merchant"]=="native"{return Err(bad("请从网站主机面板操作"))}
     if act != "sync" && o["policy"]["power"] == false {
         return Err(bad("电源操作未开放"));
     }
     if o["merchant"] == rain::MERCHANT {
+        if rain::after::is(&o)&&matches!(act,"start"|"stop"|"reboot"){
+            return rain::after::power::action(s,uid,rid,&o,act,key).await
+        }
         return Err(bad("此实例请通过工单申请操作"));
     }
     let op = format!("A{}", &hash(format!("{uid}/{key}"))[..32]);
@@ -1016,7 +1294,7 @@ async fn maintain(s: &App) -> Result<()> {
         .bind(now())
         .execute(&mut *t)
         .await?;
-    q("UPDATE operations SET state='待核对',message='未收到确认，请同步状态' WHERE state='处理中' AND created<?").bind(now()-180000).execute(&mut *t).await?;
+    q("UPDATE operations SET state='待核对',message='未收到确认，请同步状态' WHERE state='处理中' AND action_name NOT IN ('reset','reinstall') AND created<?").bind(now()-180000).execute(&mut *t).await?;
     t.commit().await?;
     Ok(())
 }
@@ -1110,7 +1388,7 @@ async fn sync(s: &App, stop: &Stop) {
     }
     // Blocked instances would otherwise occupy the oldest twelve slots forever.
     let rows = q("SELECT uid,id FROM instances WHERE updated<? AND pending IS NULL
-        AND JSON_UNQUOTE(JSON_EXTRACT(body,'$.merchant'))<>'rainyun'
+        AND JSON_UNQUOTE(JSON_EXTRACT(body,'$.merchant')) NOT IN ('rainyun','native')
         AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(body,'$.suspendReason')),'')=''
         AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(body,'$._lifecycle')),'')
             NOT IN ('suspended','terminated','cancelled','reclaim_review')
@@ -1148,6 +1426,8 @@ async fn scheduler(s: App, mut stop: Stop) {
 
 async fn periodic(s: App, mut stop: Stop) {
     while !sleep_or_stop(&mut stop, Duration::from_secs(30)).await {
+        if recovery::monitor(&s).await.is_err(){record_error("release monitoring deferred")}
+        if native::tick(&s).await.is_err(){record_error("native hosting deferred")}
         match maintain(&s).await {
             Ok(()) => telemetry().last_maintenance_at = now(),
             Err(_) => record_error("maintenance deferred"),
@@ -1213,7 +1493,11 @@ pub async fn run(s: App, mut stop: tokio::sync::watch::Receiver<bool>) {
     // The watcher marks shutdown immediately even when both loops are busy.
     tokio::join!(
         wait_stop(stop.clone()),
+        hosting::run(&s, stop.clone()),
+        rain::catalog::run(&s,stop.clone()),
         scheduler(s.clone(), stop.clone()),
+        rain::funds::run(&s,stop.clone()),
+        rain::after::run(&s,stop.clone()),
         periodic(s.clone(), stop.clone()),
         process(&s, &mut stop)
     );

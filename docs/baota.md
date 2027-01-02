@@ -2,7 +2,9 @@
 
 **会用宝塔面板安装 WordPress，就能跟着下面的步骤搭好 RustIDC。** 用一台全新的服务器就可以开始。
 
-已有 RustIDC 站点？直接看[备份和升级](#已有站点和开发者)，保留原站和数据库。下方安装截图沿用早期版本示例，下载时认准 **v0.2.1**。
+已有 RustIDC 站点？直接看[备份和升级](#已有站点和开发者)，保留原站和数据库。下方安装截图沿用早期版本示例，下载时认准 **v0.3.0**。
+
+还没决定要不要装，先看[在线演示](https://touensan.github.io/RustIDC/)，登录页已填好测试账号。
 
 ## 先准备一台服务器
 
@@ -103,7 +105,7 @@ Claude Code 用 python3 install.py claude
 
 ### 第二步　导入独立网站包
 
-下载 **[RustIDC 0.2.1 快捷安装包](https://github.com/touensan/RustIDC/releases/download/v0.2.1/rustidc-0.2.1-rustsite-linux-x86_64.zip)**。文件名里有 `rustsite`，请保留 ZIP 格式。网站包不含插件。[网站包校验文件](https://github.com/touensan/RustIDC/releases/download/v0.2.1/rustidc-0.2.1-rustsite-linux-x86_64.zip.sha256)
+下载 **[RustIDC 0.3.0 快捷安装包](https://github.com/touensan/RustIDC/releases/download/v0.3.0/rustidc-0.3.0-rustsite-linux-x86_64.zip)**。文件名里有 `rustsite`，请保留 ZIP 格式。网站包不含插件。[网站包校验文件](https://github.com/touensan/RustIDC/releases/download/v0.3.0/rustidc-0.3.0-rustsite-linux-x86_64.zip.sha256)
 
 GitHub 下载不畅时可查看夸克备用入口（[管理器](https://pan.quark.cn/s/d9a378e2fe28)、[网站包](https://pan.quark.cn/s/4c81976edb90)）。离线文件可能滞后，请按对应发布页核对版本和 SHA-256。若只有旧版，请从 GitHub 获取新版，不要改名后上传。
 
@@ -111,7 +113,7 @@ GitHub 下载不畅时可查看夸克备用入口（[管理器](https://pan.quar
 
 ![管理器上方的快捷安装和应用市场入口](screenshots/plugin-start.png)
 
-点「选择 ZIP 文件」，上传刚下载的 `rustidc-0.2.1-rustsite-linux-x86_64.zip`。这里不要选 `rustsite.zip`、普通网站包或 GitHub 自动生成的 Source code。
+点「选择 ZIP 文件」，上传刚下载的 `rustidc-0.3.0-rustsite-linux-x86_64.zip`。这里不要选 `rustsite.zip`、普通网站包或 GitHub 自动生成的 Source code。
 
 ![在管理器里选择 RustIDC 应用 ZIP](screenshots/app-pick.png)
 
@@ -142,11 +144,13 @@ GitHub 下载不畅时可查看夸克备用入口（[管理器](https://pan.quar
 
 ## 登录网站
 
-看到「RustIDC 安装完成」或助手返回 HTTPS 验证通过后，打开 **`https://你的域名/console/#/admin`**，使用刚才的邮箱、密码和页面验证码登录。若浏览器提示证书异常，先解决证书问题，不要输入密码。
+看到「RustIDC 安装完成」或助手返回 HTTPS 验证通过后，打开 **`https://你的域名/console/#/admin`**，使用刚才的邮箱、密码和页面验证码登录。登录后地址会变成 `/workspace/#/admin`。没登录时直接访问 `/workspace/` 会显示 404，这是正常的，请从上面的入口登录。若浏览器提示证书异常，先解决证书问题，不要输入密码。
 
 ![安装完成后的官网和后台入口](screenshots/plugin-done.png)
 
-进入运营后台「系统 → 站点标识」，填写站名，点「选择图片」，核对日间和夜间预览，点「保存更改」。保存后刷新首页即可看到新名称和图标。
+![登录页](screenshots/v030-signin.png)
+
+在运营后台左侧「系统」分组打开「站点标识」，填写站名，点「选择图片」，核对日间和夜间预览，点「保存更改」。保存后刷新首页即可看到新名称和图标。
 
 ![站点设置与图标预览](screenshots/brand-desktop.png)
 
@@ -166,31 +170,54 @@ GitHub 下载不畅时可查看夸克备用入口（[管理器](https://pan.quar
 
 ## 准备对外营业
 
-- 需要对接雨云时，在管理器的运行参数里设置 `RUSTIDC_RAINYUN_KEY`。魔方财务上游使用 `RUSTIDC_MOFANG_ORIGIN`、`RUSTIDC_MOFANG_USER` 和 `RUSTIDC_MOFANG_KEY`，地址使用 HTTPS 根地址。
+- **雨云**　打开后台「供应商管理」，选中雨云，点「填写密钥」。密钥保存在数据目录，页面不会再次显示。完整步骤见[接入雨云自动开通](../README.md#接入雨云自动开通)，涉及的运行参数见下表。
+- **魔方财务**　可在「供应商管理」里点「新增魔方站点」添加多个连接。沿用旧方式时使用 `RUSTIDC_MOFANG_ORIGIN`、`RUSTIDC_MOFANG_USER` 和 `RUSTIDC_MOFANG_KEY`，地址使用 HTTPS 根地址。
+
+| 运行参数 | 填什么 | 作用 |
+| --- | --- | --- |
+| `RUSTIDC_CATALOG_MODE` | `rain-after` | 只展示支持试用的雨云云服务器和物理机，按收货期售后规则销售。不填则按普通商品目录展示，不自动开通 |
+| `RUSTIDC_RAINYUN_PURCHASE` | `on` | 允许本站向雨云真实下单。还要在后台点「设置并开启」才会生效。**会扣除雨云账户余额** |
+| `RUSTIDC_RAINYUN_KEY` | 接口密钥 | 可选。填了之后只能在这里更换，后台不再接收密钥 |
+| `RUSTIDC_RAINYUN_KEY_TYPE` | `bearer` 或 `legacy` | 可选，与上一项配套。新版密钥填 `bearer`，不填按旧版处理 |
+
+停止自动开通，在后台点「停止自动开通」，或删除 `RUSTIDC_RAINYUN_PURCHASE` 后重启。
+
 - 后台「供应商管理」核对同步结果，再在「商品与定价」确认库存、价格和履约方式。安装成功不会自动开启采购、实际收款或下单。
 - 在后台配置邮件服务，先测试收信。「API 管理 → 查看密钥」需要账户邮箱验证码。收款渠道需另行开通并配置，营业前核对支付回调、核款和退款流程。
 - 个人实名需在下方配置目录的 `identity.json` 中启用 `enabled`，填写兼容服务的 `baseUrl` 和 `apikey`。企业认证由站方人工审核。QQ 登录另需在 `qq.json` 中启用 `enabled`，填写兼容网关的 `gateway`、`appid` 和 `appkey`。请使用可信的 HTTPS 接口，核对授权与回调地址。安装包不提供第三方账号、网关或凭据。
 
 ## 已有站点和开发者
 
+### 升级到 v0.3.0
+
+数据库从 019 迁移到 024，只新增表和初始数据，不改动原有记录。管理器为 3.3.0 或更高版本，且从 v0.2.1 升级时，会先启动新版、检查通过后再切换。从更早的版本升级会短暂中断，请在低峰期操作。
+
+- **新增密钥文件**　首次启动会在数据目录生成 `connections.key`，用来加密上游连接凭据。升级后请立即和 `developer.key` 一起备份
+- **新增 `management` 目录**　运营后台的网页放在这里，由程序校验登录后提供。手工部署的站点更新时，请把压缩包里的 `rustidc`、`public` 和 `management` 一起替换，缺少任何一个都无法启动
+- **后台地址**　登录入口不变，仍是 `/console/#/admin`，登录后进入 `/workspace/#/admin`。如果在 Nginx 里限制过后台路径，请把 `/workspace/` 也加进去
+- **采购设置**　原先用 `procurement` 文件开启付费采购的站点，升级后还需要 `purchase_grant` 授权文件，否则采购保持关闭。新站请改用上面的运行参数
+
 ### 从 v0.1.0 升级
 
-v0.1.0 的数据库版本为 010，使用管理器配置的 `RUSTIDC_DB_NAME` 等数据库环境变量时，v0.2.0 首次启动会依次执行 [011 至 019 的迁移](../backend/migrations)。使用连接文件的手工站点请按[数据库迁移与启动](../README.md#数据库迁移与启动)单独执行迁移。从 0.2.0 升级或回退至 0.2.0 时仍需重启，请预留维护时间。以后新旧版本都声明支持平滑更新时，两个进程会短时共用数据库和数据目录。
+v0.1.0 的数据库版本为 010，使用管理器配置的 `RUSTIDC_DB_NAME` 等数据库环境变量时，新版首次启动会依次执行 [011 至 024 的迁移](../backend/migrations)。使用连接文件的手工站点请按[数据库迁移与启动](../README.md#数据库迁移与启动)单独执行迁移。从 0.2.0 或更早版本升级、回退时仍需重启，请预留维护时间。新旧版本都声明支持平滑更新时，两个进程会短时共用数据库和数据目录。
 
 1. **先备份再更新。** 暂停业务写入，备份 MySQL 数据库、运行参数和站点持久目录，保留原程序包，确认备份可恢复。按原站类型选择下面一行，核对下载文件的 SHA-256。
 2. **在原站更新。** 保留数据库、账号和域名，不重复快捷安装，不重新初始化管理员。不同 3.x 版本的入口位置可能不同。若原站没有「更新应用」，先核对管理器版本和站点类型，必要时备份后升级管理器。不要改用新站安装覆盖原站。
-3. **恢复访问前检查。** 确认 `/health/ready` 正常，登录后台和用户控制台，抽查已有订单、实例、余额及原 API 调用。失败时先保持停写。回退程序不会撤销数据库变更，如需回到 v0.1.0，请一起恢复升级前的程序、010 数据库和对应配置，切勿直接让旧程序连接已迁移到 019 的库。
+3. **恢复访问前检查。** 确认 `/health/ready` 正常，登录后台和用户控制台，抽查已有订单、实例、余额及原 API 调用。失败时先保持停写。回退程序不会撤销数据库变更，如需回到 v0.1.0，请一起恢复升级前的程序、010 数据库和对应配置，切勿直接让旧程序连接已经迁移过的库。
 
-| 原站类型 | 在管理器中操作 | v0.2.1 文件 |
+| 原站类型 | 在管理器中操作 | v0.3.0 文件 |
 | --- | --- | --- |
-| 快捷安装或管理器已识别的 RustIDC 应用 | 在原站选择「更新应用」 | [快捷包](https://github.com/touensan/RustIDC/releases/download/v0.2.1/rustidc-0.2.1-rustsite-linux-x86_64.zip) · [SHA-256](https://github.com/touensan/RustIDC/releases/download/v0.2.1/rustidc-0.2.1-rustsite-linux-x86_64.zip.sha256) |
-| 手工创建的普通项目 | 发布新版 | [普通网站包](https://github.com/touensan/RustIDC/releases/download/v0.2.1/rustidc-linux-x86_64.zip) · [SHA256SUMS](https://github.com/touensan/RustIDC/releases/download/v0.2.1/SHA256SUMS) |
+| 快捷安装或管理器已识别的 RustIDC 应用 | 在原站选择「更新应用」 | [快捷包](https://github.com/touensan/RustIDC/releases/download/v0.3.0/rustidc-0.3.0-rustsite-linux-x86_64.zip) · [SHA-256](https://github.com/touensan/RustIDC/releases/download/v0.3.0/rustidc-0.3.0-rustsite-linux-x86_64.zip.sha256) |
+| 手工创建的普通项目 | 发布新版 | [普通网站包](https://github.com/touensan/RustIDC/releases/download/v0.3.0/rustidc-linux-x86_64.zip) · [SHA256SUMS](https://github.com/touensan/RustIDC/releases/download/v0.3.0/SHA256SUMS) |
 
 ### 保管配置和密钥
 
 管理器为两种站点自动设置持久目录 `DATA_DIR`（`/var/lib/<站点标识>`），无需额外设置。程序优先使用 `RUSTIDC_CONFIG`，其次使用 `DATA_DIR`，都未设置时使用 `/etc/rustidc`。自行部署时请为每个站点准备独立、受保护的目录，首次生成密钥时服务账号须能写入。不要放在网页目录或会被更新替换的程序目录里。
 
-- **站长**请将 `developer.key` 作为保护 API 密钥的主密钥保管。首次启动 v0.2.0 时自动生成，请立即安全备份。迁移时保留原文件，使用服务账号可读的普通文件，权限设为 `0600`。不要把它放进网站包、代码库或工单。数据库已绑定主密钥后，文件丢失或不匹配会阻止服务启动。请恢复与数据库匹配的原文件再重启，不要自行生成替代文件。
+- **站长**需要保管两个主密钥文件，都在持久目录里，首次启动时自动生成，请立即备份到服务器以外的地方。
+  - `developer.key` 保护客户的 API 密钥
+  - `connections.key` 保护上游连接凭据，v0.3.0 起新增
+- **迁移时**保留这两个原文件，使用服务账号可读的普通文件，权限设为 `0600`。不要放进网站包、代码库或工单。数据库已绑定主密钥后，文件丢失或不匹配会阻止服务启动。请恢复与数据库匹配的原文件再重启，不要自行生成替代文件。
 - **调用方**可以继续使用旧密钥。旧版只存摘要，需要再次查看原文时，在「API 管理」主动轮换一次，并立即更新所有调用方。轮换使旧密钥立即失效。以后查看新密钥只需验证邮箱，无需再次轮换。
 - **历史个人实名**未保存脱敏预览的记录无法补显姓名和证件号码。请按页面显示的认证状态判断结果。
 
@@ -203,6 +230,7 @@ v0.1.0 的数据库版本为 010，使用管理器配置的 `RUSTIDC_DB_NAME` �
 
 独立程序以自身目录为工作目录，页面和接口都由 Rust 提供。入口 `rustidc`，健康检查 `/health/ready`，端口由管理器分配。
 
+- 压缩包里的 `public` 是公开网页，`management` 是运营后台。`management` 要和 `rustidc` 放在同一层，不要移到 Nginx 能直接访问的目录。
 - `RUSTIDC_ORIGIN` 为网站 HTTPS 根地址，例如 `https://idc.example.com`。
 - `RUSTIDC_DB_NAME`、`RUSTIDC_DB_USER`、`RUSTIDC_DB_PASSWORD` 使用同机专用空库、独立用户和密码。数据库名只用字母、数字和下划线，选 utf8mb4_general_ci。
 - `RUSTIDC_ADMIN_EMAIL`、`RUSTIDC_ADMIN_PASSWORD` 仅用于空用户表首启。手工安装成功后移除这两项并重启，保留其他配置。它们不能重置老账号。

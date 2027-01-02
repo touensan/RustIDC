@@ -1,29 +1,50 @@
-// Two families of curved lines form a continuous, lightweight background.
+// Floating glass cloud and satellite nodes on a shared isometric plane.
 export function cloudSky(){
-  const wave=Array.from({length:94},(_,i)=>
-    `<path d="M340 ${548+i}C${730+i} ${526-i*4} ${736+i*2} ${454-i*4} 1080 ${264+i*2}S1400 ${50+3*i} 1560 ${54+i}"/>`
-  ).join('')
-  const crest=Array.from({length:48},(_,i)=>
-    `<path d="M600 600Q${968+3*i} ${535-i*4} 1150 ${230-i*2}T1690 ${-12+i*4}"/>`
-  ).join('')
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="540" viewBox="0 0 1440 540" fill="none">
+  const gradient=(id,colors,vertical=false)=>
+    `<linearGradient id="${id}" x2="1" y2="${vertical?1:0}">${colors.map((color,i)=>
+      `<stop offset="${i/(colors.length-1)}" stop-color="${color}"/>`).join('')}</linearGradient>`
+  const slab=`<g id="slab">
+    <path d="M-179 0v18q0 7 15 14L-22 96q22 9 44 0l142-64q15-7 15-14V0Z" fill="url(#edge)"/>
+    <path d="M-164-14-22-78q22-9 44 0l142 64q30 14 0 28L22 78q-22 9-44 0l-142-64q-30-14 0-28Z" fill="url(#ice)" stroke="white" stroke-width="2"/>
+    <path d="M-144 32l34 15m10 5 5 2m6 3 5 2" stroke="#1199da" stroke-width="4" stroke-linecap="round"/>
+  </g>`
+  const stack=Array.from({length:4},(_,i)=>`<use href="#slab" y="${-42*i}"/>`).join('')
+  const cloud='M-86 55C-157 55-159-43-96-53C-78-134 44-130 61-57C145-66 157 55 89 55Z'
+  const rails=Array.from({length:5},(_,i)=>`<path d="M-70 ${52+i*12}l364 166h211l330-150"/>`).join('')
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="420" viewBox="0 0 800 420" fill="none">
     <defs>
-      <linearGradient id="wave" x1="0" x2="1" y1=".6" y2=".4">
-        <stop stop-color="#019986" stop-opacity="0"/>
-        <stop offset=".44" stop-color="#029f89" stop-opacity=".42"/>
-        <stop offset=".68" stop-color="#39c5bb" stop-opacity=".89"/>
-        <stop offset=".88" stop-color="#06b39a" stop-opacity=".82"/>
-        <stop offset="1" stop-color="#28dabc" stop-opacity=".18"/>
-      </linearGradient>
-      <linearGradient id="light" x1="0" x2="1" y1=".9" y2="0">
-        <stop stop-color="#008979" stop-opacity=".05"/>
-        <stop offset=".46" stop-color="#51e7c4" stop-opacity=".62"/>
-        <stop offset=".72" stop-color="#22c5ae" stop-opacity=".48"/>
-        <stop offset="1" stop-color="#047f72" stop-opacity="0"/>
-      </linearGradient>
+      ${gradient('edge',['#edfaff','#aacdfc','#f4ffff','#7faef7','#d1edff'])}
+      ${gradient('ice',['#fff','#f6fcff','#c2e0ff'],true)}
+      ${gradient('glass',['#a8fff6','#18d7dc','#117cef','#326adf'],true)}
+      ${gradient('rim',['#87deff','#275dde','#6eddfa','#2372eb','#fff'])}
+      ${gradient('shine',['#fff','#d9ffff','#74f8fc'],true)}
+      <filter id="blur" x="-60%" y="-150%" width="220%" height="400%"><feGaussianBlur stdDeviation="13"/></filter>
+      <radialGradient id="orb" cx=".28" cy=".2" r=".8"><stop stop-color="white"/><stop offset=".5" stop-color="#6ff5ed"/><stop offset="1" stop-color="#198be7"/></radialGradient>
+      ${slab}
+      <g id="node"><ellipse cy="40" rx="161" ry="66" fill="#3275ca" opacity=".28" filter="url(#blur)"/>${stack}</g>
+      <path id="cloud" d="${cloud}"/>
     </defs>
-    <g stroke="url(#wave)" stroke-width=".92">${wave}</g>
-    <g stroke="url(#light)" stroke-width=".9">${crest}</g>
+    <g stroke="white" stroke-width="2" opacity=".72">${rails}</g>
+    <g stroke="#70bfff" stroke-width="1.5" opacity=".65"><path d="M0 335 178 254 419 364 825 179M342 0l310 141 175-80"/><path d="M24 335 178 265 419 375 825 190"/></g>
+    <use href="#node" transform="translate(165 246) scale(.43)"/>
+    <use href="#node" transform="translate(667 155) scale(.39)"/>
+    <g transform="translate(411 292)">
+      <ellipse cy="51" rx="186" ry="62" fill="#407bd9" opacity=".34" filter="url(#blur)"/>
+      <use href="#slab" y="12"/>
+      <use href="#slab" y="-15"/>
+      <path d="M-135-15 0-76 135-15 0 46Z" stroke="#6fcaff" stroke-width="2"/>
+      <ellipse cy="-20" rx="96" ry="22" fill="#0476ee" opacity=".45" filter="url(#blur)"/>
+    </g>
+    <g transform="translate(400 173) skewY(-10)">
+      ${Array.from({length:23},(_,i)=>`<use href="#cloud" x="${23-i}" y="${(23-i)*.54}" fill="url(#rim)" stroke="url(#rim)" stroke-width="2"/>`).join('')}
+      <use href="#cloud" fill="url(#glass)" stroke="white" stroke-width="3"/>
+      <use href="#cloud" transform="translate(0 -2) scale(.94 .91)" stroke="#daffff" stroke-width="2" opacity=".65"/>
+      <path d="M-124 0Q-120-37-87-43Q-53-145 39-77Q-27-76-124 0" fill="white" opacity=".21"/>
+      <path d="M-11 24V-19H-38L0-60 38-19H11V24Z" fill="#164fd6" opacity=".45" transform="translate(5 5)"/>
+      <path d="M-11 24V-19H-38L0-60 38-19H11V24Z" fill="url(#shine)" stroke="white" stroke-width="2"/>
+    </g>
+    <path d="M249 144C109 231 280 269 479 206S702 64 556 87" stroke="white" stroke-width="2.5" opacity=".89"/>
+    <g fill="url(#orb)"><circle cx="286" cy="236" r="13"/><circle cx="607" cy="146" r="8"/><circle cx="219" cy="104" r="10"/><circle cx="607" cy="306" r="17"/></g>
   </svg>`
 }
 

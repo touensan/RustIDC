@@ -13,6 +13,8 @@ import {
   Tag,
   Input,
   Textarea,
+  Radio,
+  RadioButton,
   RadioGroup,
   Select,
   Dialog,
@@ -85,6 +87,7 @@ import './commerce.css'
 import './account.css'
 import './layout.css'
 import './i18n/layout.css'
+import './soft.css'
 const glyphs = {
   Cart: CartGlyph,
   CartAdd: CartAddGlyph,
@@ -162,6 +165,8 @@ for (const [name, component] of Object.entries({
   Tag,
   Input,
   Textarea,
+  Radio,
+  RadioButton,
   RadioGroup,
   Select: LocalSelect,
   Dialog,

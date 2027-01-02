@@ -531,3 +531,58 @@ pub async fn admin_revoke_sessions(
     t.commit().await?;
     Ok(json!({"ok":true,"revoked":n}))
 }
+
+fn balance_file()->Result<Option<V>>{
+    use std::os::unix::fs::PermissionsExt;
+    let path=config_root().join("legacy-balances.json");
+    if !path.try_exists()?{return Ok(None)}
+    let m=path.symlink_metadata()?;
+    if !m.is_file()||m.permissions().mode()&0o777!=0o600||m.len()>4*1024*1024{return Err(bad("请检查旧余额清单权限"))}
+    let cfg=parse(std::fs::read_to_string(path)?)?;
+    field(&cfg,"source",48)?;
+    if !field(&cfg,"batch",40)?.bytes().all(|n|n.is_ascii_alphanumeric()||n==b'_')||!cfg["balances"].is_object(){return Err(bad("旧余额清单格式有误"))}
+    Ok(Some(cfg))
+}
+pub async fn legacy_balance(s:&App,actor:&str,v:&V)->Result<V>{
+    let commit=v["claim"]==true;
+    if commit{auth::confirm_sensitive(s,actor,v).await?}
+    let Some(cfg)=balance_file()? else{return Ok(V::Null)};
+    let mut t=s.db.begin().await?;
+    let result=legacy_apply(&mut t,actor,field(v,"uid",40)?,&cfg,commit).await?;
+    t.commit().await?;Ok(result)
+}
+async fn legacy_apply(t:&mut Tx<'_>,actor:&str,uid:&str,cfg:&V,commit:bool)->Result<V>{
+    let Some(row)=q("SELECT p.legacy_id FROM customer_profiles p JOIN users u ON p.uid=u.id JOIN wallets w ON w.uid=u.id WHERE p.uid=? AND p.legacy_source=? AND p.legacy_id>0 AND p.disabled=0 AND u.role_code<>'admin' FOR UPDATE")
+        .bind(uid).bind(st(cfg,"source")).fetch_optional(&mut **t).await? else{return Ok(V::Null)};
+    let n=row.get::<i64,_>(0).to_string();
+    let Some(amount)=cfg["balances"][&n].as_i64().filter(|x|(1..=100000000).contains(x))else{return Ok(V::Null)};
+    let reference=format!("legacy-{}-{n}",st(cfg,"batch"));
+    if q("SELECT id FROM credits WHERE ref_no=? FOR UPDATE").bind(&reference).fetch_optional(&mut **t).await?.is_some(){return Ok(V::Null)}
+    if commit{
+        sales::credit(t,actor,&json!({"userId":uid,"reference":reference,"amount":amount,"kind":"赠送","reason":"旧站余额承接"}),None).await?;
+    }
+    Ok(json!({"amountFen":amount,"claimed":commit}))
+}
+#[tokio::test]
+#[ignore="fresh, fixture-only database"]
+async fn legacy_balance_mysql()->Result<()>{
+    let db=MySqlPoolOptions::new().connect(&env::var("ISOLATED_TEST_DATABASE_URL")?).await?;
+    anyhow::ensure!(scalar::<_,String>("SELECT DATABASE()").fetch_one(&db).await?.starts_with("rustidc_test_"));
+    migrate(&db).await?;
+    let mut t=db.begin().await?;
+    let uid=auth::create(&mut t,"old@example.test","buyer","fixture","user").await?;
+    q("INSERT INTO customer_profiles(customer_key,uid,legacy_source,legacy_id) VALUES('u',?,'example',7) ON DUPLICATE KEY UPDATE legacy_source='example',legacy_id=7").bind(&uid).execute(&mut *t).await?;
+    let cfg=json!({"source":"example","batch":"demo","balances":{"7":803}});
+    assert!(legacy_apply(&mut t,"admin",&uid,&json!({"source":"other"}),false).await?.is_null());
+    t.commit().await?;
+    let attempt=||async{
+        let mut t=db.begin().await?;
+        let done=legacy_apply(&mut t,"admin",&uid,&cfg,true).await?;
+        t.commit().await?;Ok::<_,anyhow::Error>(done["claimed"]==true)
+    };
+    let (a,b)=tokio::join!(attempt(),attempt());
+    assert_ne!(a?,b?);
+    assert_eq!(scalar::<_,i64>("SELECT balance FROM wallets WHERE uid=?").bind(&uid).fetch_one(&db).await?,803);
+    assert_eq!(scalar::<_,String>("SELECT kind FROM credits WHERE ref_no='legacy-demo-7'").fetch_one(&db).await?,"赠送");
+    Ok(())
+}

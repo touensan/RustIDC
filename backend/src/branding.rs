@@ -89,7 +89,9 @@ pub async fn render(mut req:axum::extract::Request,next:axum::middleware::Next)-
     let site=endpoints::site().unwrap_or("https://idc.example.invalid");
     let text=customize(&data,site,&b);
     parts.headers.remove(header::LAST_MODIFIED);
-    parts.headers.insert(header::CACHE_CONTROL,"no-store".parse().unwrap());
+    // The workspace already answers with its own private rule.
+    let private=parts.headers.get(header::CACHE_CONTROL).and_then(|v|v.to_str().ok()).is_some_and(|v|v.contains("no-store"));
+    if !private{parts.headers.insert(header::CACHE_CONTROL,"no-store".parse().unwrap());}
     parts.headers.insert(header::CONTENT_LENGTH,text.len().into());
     Response::from_parts(parts,if head{axum::body::Body::empty()}else{text.into()})
 }

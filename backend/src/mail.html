@@ -1,25 +1,12 @@
-<!doctype html>
-<html lang="zh-CN">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>__SITE_NAME__ · 邮件通道测试</title>
-</head>
-<body style="margin:0;background:#f3f5f6;color:#1c232d;font:15px/1.8 'PingFang SC','Microsoft YaHei',Arial,sans-serif">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
-    <td align="center" style="padding:36px 14px">
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:540px;background:#fff;border-radius:12px;overflow:hidden;text-align:left">
-        <tr><td style="padding:19px 28px;background:#fff;border-bottom:1px solid #e7e9ed;color:#1c232d;font-size:20px;font-weight:bold">
-          __SITE_NAME__ <span style="font-size:14px;color:#66717d;font-weight:normal">&nbsp; 云服务控制台</span>
-        </td></tr>
-        <tr><td style="padding:32px 28px">
-          <div style="font-size:13px;font-weight:bold;color:#08765e">邮件通道测试</div>
-          <h1 style="font-size:23px;line-height:1.5;margin:6px 0 16px">测试邮件已送达</h1>
-          <p style="margin:0">这封邮件用于确认 __SITE_NAME__ 可以向此邮箱发送通知。收到邮件即表示本次收件测试成功。</p>
-          <p style="margin:26px 0 0;padding-top:16px;border-top:1px solid #e7e9ed;color:#6a727f;font-size:13px">无需回复或进行任何操作。</p>
-        </td></tr>
-      </table>
-    </td>
-  </tr></table>
-</body>
-</html>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>{{heading}}</title><style>
+@media(max-width:520px){.out{padding:0!important}.card{border-radius:0!important;border-left:0!important;border-right:0!important}.pad{padding-left:22px!important;padding-right:22px!important}.pin{font-size:34px!important;letter-spacing:7px!important;padding-left:7px!important}}
+@media(prefers-color-scheme:dark){.bg{background:#11161a!important}.card{background:#1b2126!important;border-color:#2d363d!important}.ink{color:#f2f5f7!important}.text{color:#ccd4db!important}.mute{color:#95a1ac!important}.soft{background:#232b31!important}.code{background:#15352d!important;border-color:#24564a!important}.pin{color:#6fdcbc!important}.rule{border-color:#2d363d!important}.link{color:#6fdcbc!important}}
+</style></head>
+<body class="bg" style="margin:0;padding:0;background:#eaf0ef;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei','Segoe UI',Arial,sans-serif">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0">{{preview}}</div>
+<table role="presentation" class="bg" width="100%" cellpadding="0" cellspacing="0" style="background:#eaf0ef"><tr><td class="out" align="center" style="padding:36px 12px">
+<table role="presentation" class="card" width="100%" cellpadding="0" cellspacing="0" style="max-width:580px;background:#ffffff;border:1px solid #dbe5e2;border-radius:18px;border-collapse:separate;overflow:hidden;text-align:left">
+<tr><td align="center" bgcolor="{{color}}" style="padding:30px 24px;background:{{color}};border-radius:17px 17px 0 0">{{logo}}</td></tr>
+<tr><td class="pad" style="padding:36px 44px 30px"><h1 class="ink" style="margin:0 0 20px;font-size:24px;line-height:1.4;font-weight:700;color:#17211f">{{heading}}</h1>{{body}}</td></tr>
+<tr><td class="pad" style="padding:0 44px 30px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td class="rule" style="padding-top:20px;border-top:1px solid #e2eae8">{{links}}<p class="mute" style="margin:0;font-size:12px;line-height:1.8;color:#71807c">此邮件由系统自动发送，请勿直接回复。{{brand}}不会以任何理由向您索要密码或验证码。</p></td></tr></table></td></tr>
+</table></td></tr></table></body></html>

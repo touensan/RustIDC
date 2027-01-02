@@ -19,13 +19,14 @@ enum Driver { Mofang, Rainyun }
 fn driver(s: &App, o: &V) -> Result<Driver> {
     match st(o, "merchant") {
         rainyun::MERCHANT => Ok(Driver::Rainyun),
-        id if !id.is_empty() && id == s.merchant => Ok(Driver::Mofang),
+        id if connections::dynamic(id) || !id.is_empty() && id == s.merchant => Ok(Driver::Mofang),
         _ => Err(missing()),
     }
 }
 
 pub async fn selection(s: &App, id: &str) -> Result<V> {
     let o = market::fetch(s, id).await?;
+    if connections::dynamic(st(&o,"merchant")) {connections::active(&mut s.db.begin().await?,st(&o,"merchant")).await?;}
     if !commerce_ops::visible(&o, true) { return Err(missing()); }
     match driver(s, &o)? {
         Driver::Mofang => mofang::Mofang::selection(s, &o).await,

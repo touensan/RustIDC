@@ -10,6 +10,7 @@ const TOTAL: &str = "/cart/get_total";
 
 pub struct Provider {
     origin: String,
+    readonly: bool,
     client: Client,
     username: String,
     key: String,
@@ -63,9 +64,17 @@ fn success(v: &Value) -> Result<()> {
     Ok(())
 }
 
-async fn decode(response: Response) -> Result<Value> {
+async fn decode(mut response: Response, limited:bool) -> Result<Value> {
     let status = response.status();
     ensure!(status.is_success(), "上游 HTTP {status}");
+    if limited {
+        let mut bytes=Vec::new();
+        while let Some(chunk)=response.chunk().await? {
+            ensure!(bytes.len()+chunk.len()<=2_097_152,"响应过大");
+            bytes.extend_from_slice(&chunk);
+        }
+        return Ok(serde_json::from_slice(&bytes)?)
+    }
     response
         .json()
         .await
@@ -91,7 +100,7 @@ impl Provider {
             None => (crate::endpoints::origin(base)?, builder.https_only(true)),
         };
         Ok(Self {
-            origin,
+            origin, readonly:false,
             client: builder
                 .no_proxy()
                 .redirect(Policy::none())
@@ -103,6 +112,9 @@ impl Provider {
         })
     }
 
+    pub(crate) fn connection(origin:String,client:Client,username:String,key:String)->Self {
+        Self{origin,client,username,key,readonly:true,token:Mutex::new(None)}
+    }
     async fn login(&self) -> Result<String> {
         let mut token = self.token.lock().await;
         if let Some(jwt) = token.as_ref() {
@@ -118,7 +130,7 @@ impl Provider {
             .send()
             .await
             .map_err(|_| anyhow!("上游认证连接失败"))?;
-        let body = decode(response).await?;
+        let body = decode(response,self.readonly).await?;
         success(&body)?;
         let jwt = string(&body["jwt"])?.to_owned();
         *token = Some(jwt.clone());
@@ -145,6 +157,9 @@ impl Provider {
             url.origin().ascii_serialization() == self.origin && url.path() != "/zjmf_api_login",
             "上游地址无效"
         );
+        ensure!(!self.readonly || matches!((method,path),
+            ("GET","/cart/all"|"/cart/get_product_config"|"/cart/get_shop_data"|"/cart/check_page"|"/host/renewpage"|"/get_invoices_detail") |
+            ("POST",TOTAL)), "仅允许只读查询");
         let safe = method == "GET" || (method == "POST" && path == TOTAL);
         for attempt in 0..2 {
             let req = match method {
@@ -158,10 +173,13 @@ impl Provider {
                 .send()
                 .await
                 .map_err(|_| anyhow!("上游通信失败，请核对请求结果"))?;
+            if self.readonly && path=="/host/renewpage" && response.status().as_u16()==404{
+                return Ok(serde_json::json!({"status":404}))
+            }
             let body = if response.status().as_u16() == 401 {
                 None
             } else {
-                Some(decode(response).await?)
+                Some(decode(response,self.readonly).await?)
             };
             if let Some(v) = body {
                 if integer(&v["status"]).ok() != Some(401) {
@@ -523,5 +541,21 @@ mod tests {
         choice["options"]["1"] = json!("11");
         choice["quantity"] = json!(2);
         assert!(quote_fields(&cfg, &choice).is_err());
+    }
+}
+
+#[test]
+fn quote_requires_cny_and_selected_period(){
+    let cfg=json!({"stock":1,"options":[],"_private":{"currency":"1","name":"vm"}});
+    let choice=json!({"quantity":1,"period":"monthly"});
+    let body=json!({"currency":{"code":"CNY","id":1},"products":{"billingcycle":"monthly","product_name":"vm",
+        "stock_control":1,"qty":1,"child":[],"signal_price":"9.90","signal_setupfee":"0","sale_total":"9.90",
+        "total":"9.90","setupfee_total":"0","sale_setupfee_total":"0"}});
+    assert_eq!(check_total(&cfg,&choice,&body).unwrap()["amount"],990);
+    for (path,value) in [("/currency/code",json!("USD")),("/currency/code",Value::Null),
+        ("/products/billingcycle",json!("quarterly")),("/products/sale_total",json!("9.89"))] {
+        let mut bad=body.clone();
+        *bad.pointer_mut(path).unwrap()=value;
+        assert!(check_total(&cfg,&choice,&bad).is_err());
     }
 }

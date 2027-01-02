@@ -21,7 +21,7 @@ const PLUGINS: &[Plugin] = &[alipay::PLUGIN];
 const LEGACY: &str = "alipay";
 
 fn select<'a>(plugins: &'a [Plugin], v: &V) -> Result<&'a Plugin> {
-    let requested = match v.get("provider") {
+    let requested = match v.get("method").or_else(||v.get("provider")) {
         None => LEGACY,
         Some(V::String(id)) => id.as_str(),
         _ => return Err(bad("请选择实名认证方式")),
@@ -109,8 +109,9 @@ async fn status_with(s: &App, uid: &str, plugins: &[Plugin]) -> Result<V> {
         _ => default_provider,
     };
     let visible = |key: &str| if state == "passed" { row.get::<Option<String>,_>(key) } else { None };
+    let reverify=if state=="passed"{let mut t=s.db.begin().await?;rain::trial::legacy(&mut t,uid).await.unwrap_or(false)}else{false};
     Ok(json!({"providers":providers,"provider":provider,
-        "maskedName":visible("masked_name"),"maskedIdCard":visible("masked_id_card"),
+        "reverify":reverify,"maskedName":visible("masked_name"),"maskedIdCard":visible("masked_id_card"),
         "enabled":enabled,"status":state,"id":row.get::<String,_>("id"),
         "verifiedAt":row.get::<Option<i64>,_>("verified_at"),"expiresAt":created + WINDOW}))
 }
@@ -132,7 +133,7 @@ async fn start_with(s: &App, uid: &str, v: &V, key: &str, plugins: &[Plugin]) ->
     let rows = q("SELECT state,consent_at FROM identity_attempts WHERE uid=? ORDER BY consent_at DESC LIMIT 5 FOR UPDATE")
         .bind(uid).fetch_all(&mut *tx).await?;
     if let Some(last) = rows.first() {
-        if last.get::<String,_>("state") == "passed" {
+        if last.get::<String,_>("state") == "passed" && !(v["reverify"]==true && rain::trial::legacy(&mut tx,uid).await?) {
             return Err(fail(409, "IDENTITY_DONE", "当前账号已通过实名认证"));
         }
         if last.get::<i64,_>("consent_at") > at - 60_000
@@ -145,6 +146,7 @@ async fn start_with(s: &App, uid: &str, v: &V, key: &str, plugins: &[Plugin]) ->
         .bind(uid).execute(&mut *tx).await?;
     q("INSERT INTO identity_attempts(id,uid,request_hash,provider_hash,consent_at,state) VALUES(?,?,?,?,?,'starting')")
         .bind(&rid).bind(uid).bind(hash(key)).bind(hash(&api.1)).bind(at).execute(&mut *tx).await?;
+    rain::trial::personal(&mut tx,uid,&rid,&card).await?;
     q("INSERT INTO identity_preview(attempt_id,provider,masked_name,masked_id_card) VALUES(?,?,?,?)")
         .bind(&rid).bind(plugin.id).bind(masked_name).bind(masked_card).execute(&mut *tx).await?;
     tx.commit().await?;

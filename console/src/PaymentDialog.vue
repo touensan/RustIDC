@@ -10,7 +10,7 @@ const c=useCloud(), box=ref(), qr=ref(false), busy=ref(false), error=ref('')
 const order=c.payment
 const manual=order.channel==='offline', wechat=order.channel==='wechat'
 const pending=ref(order.review==='pending')
-const link=ref(order.payUrl?order:null)
+const link=ref(null)
 const paid=ref(!!order.paidAt)
 const now=ref(Date.now())
 const left=computed(()=>Math.max(0,Math.ceil(((link.value?.expiresAt||order.expiresAt)-now.value)/1000)))

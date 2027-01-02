@@ -21,7 +21,7 @@ function dismiss(){
   if(confirmation) MessagePlugin.close(confirmation)
   confirmation=undefined
 }
-function go(path){ location.hash='#/'+(props.staff?'admin/':'')+path }
+function go(path){ location.hash='#/'+(__STAFF__&&props.staff?'admin/':'')+path }
 async function write(path,body,label){
   if(busy.value)return
   busy.value=true
@@ -29,7 +29,7 @@ async function write(path,body,label){
   const key=retries.get(hash)||uuid()
   try {
     const result=props.preview ? simulate(props.staff,path,body)
-      : await api((props.staff?'/admin/':'/')+path,body,'POST',key)
+      : await api((__STAFF__&&props.staff?'/admin/':'/')+path,body,'POST',key)
     retries.delete(hash)
     await props.refresh()
     dismiss()

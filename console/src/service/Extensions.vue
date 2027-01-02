@@ -14,22 +14,43 @@ onMounted(async()=>{
 })
 const cfg=computed(()=>({...desk.value.plugins,transfer:transfer.value}))
 const available=computed(()=>transfer.value?[{id:'transfer',icon:'Wallet',area:'支付方式',name:'人工转账',description:'上传收款二维码，自定义付款说明和联系链接。'},...extensions]:extensions)
-const selected=ref(null),form=ref(null),list=ref(''),q=ref(''),area=ref('全部插件')
+const selected=ref(null),form=ref(null),list=ref(''),q=ref(''),area=ref(props.preview?'全部插件':'对接插件')
 const page=ref(1),size=ref(10)
-const supplierNames=computed(()=>{
-  const profiles=props.db.supplierProfiles||{}
-  const names=[profiles.primary?.name||props.db.provider.name]
-  if(props.db.offers.some(o=>o.supplier==='rainyun'))names.unshift(profiles.rainyun?.name||'雨云')
-  return names.join('、')
-})
 const status=ref(''), changing=ref(false)
-const categories=['全部插件',...new Set(extensions.map(a=>a.area)), ...(!props.preview?['支付方式']:[]), '业务接口']
+const categories=[...(props.preview?[]:['对接插件']),'全部插件',...new Set(extensions.map(a=>a.area)), ...(!props.preview?['支付方式']:[])]
+// Integrations are grouped by what they do, so a new site can be set up from one page.
+const groups=computed(()=>{
+  const db=props.db,profiles=db.supplierProfiles||{},offers=db.offers||[]
+  const sold=key=>offers.filter(o=>(o.supplier||'primary')===key).length
+  const sites=Object.entries(profiles).filter(([k,v])=>k.startsWith('mf_')&&v.connection)
+  const supplier=(name,note,on,count)=>({name,note,on,state:on?(count?'已导入 '+count+' 款':'已接入'):'未配置',to:'catalog'})
+  const rain=sold('rainyun')
+  return [
+    ['上游供应商','接入后可读取全部商品，筛选后一键导入','Internet',[
+      supplier(profiles.rainyun?.name||'雨云','云服务器、游戏云、裸金属、对象存储、域名、证书',rain>0,rain),
+      ...sites.map(([k,v])=>supplier(v.name||v.connection.name||'魔方财务','魔方财务站点',!!v.connection.configured,sold(k))),
+      {name:'魔方财务',note:'填写站点地址、账号和接口密钥即可新增',state:'可添加多个',to:'catalog'},
+    ]],
+    ['支付收款','客户充值和付款的方式','Wallet',[
+      {name:'易支付',note:'在线支付，自动到账',on:!!db.channels?.epay,state:db.channels?.epay?'已启用':'未配置',to:'settings'},
+      {name:'人工转账',note:'展示收款码，人工核款',on:!!transfer.value?.enabled,state:transfer.value?.enabled?'已启用':'已停用',edit:true},
+    ]],
+    ['实名认证','按商品地区要求客户实名','Certificate',[
+      {name:'个人实名',note:'支付宝人脸核验',on:!!db.channels?.identity,state:db.channels?.identity?'已启用':'未配置',to:'settings'},
+      {name:'企业实名',note:'客户提交资料，人工审核',on:true,state:'内置',to:'kyc'},
+    ]],
+    ['通知与安全','邮件提醒和人机验证','Notification',[
+      {name:'邮件服务',note:'验证码、开通、到期提醒',state:'查看设置',to:'mail'},
+      {name:'人机验证',note:'注册和登录防刷',state:'查看设置',to:'verification'},
+    ]],
+  ]
+})
 const apps=computed(()=>available.value.filter(a=>
   (area.value==='全部插件'||area.value===a.area)
   && (!status.value || status.value===(cfg.value[a.id].enabled?'已启用':'已停用'))
   && (a.name+a.description+a.id+a.area).toLowerCase().includes(q.value.toLowerCase().trim())))
 watch([q,area,status],()=>page.value=1)
-function reset(){ q.value=''; area.value='全部插件'; status.value='' }
+function reset(){ q.value=''; status.value='' }
 const enabled=computed(()=>available.value.filter(a=>cfg.value[a.id].enabled).length)
 const count=id=>id==='support'?desk.value.tickets.length:desk.value.items.filter(i=>i.kind===id&&i.status==='发布').length
 function configure(item,toggle=false){
@@ -61,10 +82,14 @@ async function save(){
     <div class="desk-bar desk-tabs plugin-tabs" aria-label="插件分类">
       <button v-for="name in categories" :key="name" :class="{chosen:area===name}" :aria-pressed="area===name" @click="area=name">{{name}}</button>
     </div>
-    <template v-if="area==='业务接口'">
-      <button class="ops-line" @click="go('catalog')"><Glyph n="Internet"/><b>上游接口</b><span>{{supplierNames}}</span><span class="ops-tail">供应商管理</span><Glyph n="ChevronRight"/></button>
-      <button class="ops-line" @click="go('settings')"><Glyph n="Wallet"/><b>支付接口</b><span>在线支付 · 人工转账</span><span class="ops-tail">充值中心</span><Glyph n="ChevronRight"/></button>
-    </template>
+    <div v-if="area==='对接插件'" class="plugin-groups">
+      <section v-for="[title,hint,icon,rows] in groups" :key="title">
+        <h3><Glyph :n="icon"/>{{title}}<small>{{hint}}</small></h3>
+        <button v-for="p in rows" :key="p.name+p.note" @click="p.edit?editing=true:go(p.to)">
+          <span><b>{{p.name}}</b><small>{{p.note}}</small></span><em :class="{on:p.on}">{{p.state}}</em><Glyph n="ChevronRight"/>
+        </button>
+      </section>
+    </div>
     <template v-else>
       <div class="desk-bar plugin-filter">
         <t-input class="desk-search" v-model="q" clearable placeholder="搜索插件名称、标识或功能" aria-label="搜索插件"><template #prefix-icon><Glyph n="Search"/></template></t-input>
@@ -114,3 +139,18 @@ async function save(){
     </form>
   </t-dialog>
 </template>
+<style scoped>
+.plugin-groups{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:14px}
+.plugin-groups section{border:1px solid var(--edge);border-radius:12px;padding:16px;min-width:0}
+.plugin-groups h3{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:0 0 8px;font-size:15px}
+.plugin-groups h3 small{font-weight:400;font-size:12px;color:var(--sub)}
+.plugin-groups button{display:flex;align-items:center;gap:10px;width:100%;min-height:52px;padding:8px 10px;border:0;border-radius:8px;background:none;color:var(--ink);text-align:left}
+.plugin-groups button:hover{background:var(--soft)}
+.plugin-groups button>span{flex:1;min-width:0;display:grid;gap:2px}
+.plugin-groups button small{color:var(--sub);font-size:12px;line-height:1.5}
+.plugin-groups b{font-weight:600}
+.plugin-groups em{font-style:normal;font-size:12px;color:var(--sub);white-space:nowrap}
+.plugin-groups em.on{color:var(--mint-solid)}
+:root[theme-mode="dark"] .plugin-groups em.on{color:var(--mint-link)}
+@media(max-width:760px){.plugin-groups{grid-template-columns:minmax(0,1fr)}.plugin-groups section{padding:12px}}
+</style>

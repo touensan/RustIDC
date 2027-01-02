@@ -4,11 +4,17 @@ import { collections } from './productInfo'
 import ProductMark from './ProductMark.vue'
 import RegionFlag from './RegionFlag.vue'
 import { byEntry, families, matches, soldOut, unique } from './selection'
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { useCloud } from './cloud'
 import { actions, expiring, money, titles, domainLike } from './model'
 import ResourceTable from './ResourceTable.vue'
 const c = useCloud()
+const narrow = window.matchMedia('(max-width:650px)')
+const shortSearch = ref(narrow.matches)
+const updateSearchWidth = () => { shortSearch.value = narrow.matches }
+narrow.addEventListener('change', updateSearchWidth)
+onBeforeUnmount(() => narrow.removeEventListener('change', updateSearchWidth))
+const searchLabel = computed(() => domainLike(c.page) ? '搜索域名或 ID' : '搜索资源名称、IP 或 ID')
 const size=ref(10), catalogSize=ref(12)
 const page = ref(1),
   query = ref(''),
@@ -43,6 +49,14 @@ const rows = computed(() =>
       [r.name, r.id, titles[r.type], r.ip].join(' ').toLowerCase().includes(query.value.toLowerCase().trim()),
   ),
 )
+// Region menus can render outside the canvas, and typing need not trigger a click.
+const inventory = ref(null)
+watch([region, query, filter], () => {
+  const panel = inventory.value
+  if (panel) panel.style.minHeight = window.scrollY
+    ? Math.max(0, Math.ceil(window.innerHeight - panel.getBoundingClientRect().top)) + 'px'
+    : ''
+})
 function selectFilter(value) {
   filter.value = value
   page.value = 1
@@ -54,15 +68,14 @@ function clearFilters() {
 }
 </script>
 <template>
-  <div class="pageHead">
-    <h1>{{ ownedCategory || titles[c.page] }}</h1>
-    <div class="grow" />
-    <t-input v-if="c.page === 'catalog'" class="catalogSearch" v-model="query" clearable placeholder="搜索产品或功能">
-      <template #prefix-icon><Glyph n="Search" /></template>
-    </t-input>
-    <t-button v-else-if="list.length" @click="c.go(purchase)"><template #icon><Glyph n="Add" /></template>{{ orderLabel }}</t-button>
-  </div>
   <template v-if="c.page === 'catalog'">
+    <div class="pageHead">
+      <h1>{{ titles[c.page] }}</h1>
+      <div class="grow" />
+      <t-input class="catalogSearch" v-model="query" clearable placeholder="搜索产品或功能">
+        <template #prefix-icon><Glyph n="Search" /></template>
+      </t-input>
+    </div>
     <template v-if="!c.sandbox">
     <article class="panel browseFilters">
       <div class="picks familyTabs"><button :data-product-label="name||null" v-for="name in ['',...classes]" :key="name" :aria-pressed="name===category" @click="category=name">{{name||'全部分类'}}</button></div>
@@ -98,53 +111,64 @@ function clearFilters() {
     </div>
     <div v-if="c.sandbox ? !products.length : !offers.length" class="empty">未找到相关产品</div>
   </template>
-  <article v-else-if="!list.length" class="panel inventory emptyInventory">
-    <ProductMark v-if="c.product" :type="c.page" />
-    <Glyph v-else n="Layers" />
-    <h2>暂无{{ ownedCategory || c.product?.title || '资源' }}</h2>
-    <p>订购并开通后，可在这里查看配置、管理服务和办理续费。</p>
-    <t-button @click="c.go(purchase)"><template #icon><Glyph n="Add" /></template>{{ orderLabel }}</t-button>
-  </article>
-  <article v-else class="panel inventory">
-    <div class="tabsRow">
-      <button
-        v-for="f in filters"
-        :key="f"
-        :class="{ active: filter === f }"
-        @click="selectFilter(f)"
-      >
-        {{ f }} ({{ list.filter((r) => count(r, f)).length }})
-      </button>
+  <article v-else ref="inventory" class="panel inventory">
+    <div class="pageHead inventoryHead">
+      <h1>{{ ownedCategory || titles[c.page] }}</h1>
+      <t-button v-if="list.length" theme="primary" @click="c.go(purchase)">
+        <template #icon><Glyph n="Add" /></template>{{ orderLabel }}
+      </t-button>
     </div>
-    <div class="toolbar">
-      <t-select
-        v-if="!domainLike(c.page)"
-        v-model="region"
-        :options="
-          ['全部地域', ...new Set(list.map((r) => r.region))].map((value) => ({ value, label: value }))
-        "
-        @change="page = 1"
-      />
-      <t-input
-        v-model="query"
-        clearable
-        :placeholder="domainLike(c.page) ? '搜索域名或 ID' : '搜索资源名称、IP 或 ID'"
-        @change="page = 1"
-        ><template #prefix-icon><Glyph n="Search" /></template
-      ></t-input>
-      <button v-if="query || region !== '全部地域' || filter !== '全部'" class="link" @click="clearFilters">清空筛选</button>
-      <div class="grow" />
-      <t-button theme="default" variant="outline" shape="square" aria-label="刷新" @click="c.refresh()"
-        ><Glyph n="Refresh"
-      /></t-button>
+    <div v-if="!list.length" class="emptyInventory">
+      <ProductMark v-if="c.product" :type="c.page" />
+      <Glyph v-else n="Layers" />
+      <h2>暂无{{ ownedCategory || c.product?.title || '资源' }}</h2>
+      <p>订购并开通后，可在这里查看配置、管理服务和办理续费。</p>
+      <t-button @click="c.go(purchase)"><template #icon><Glyph n="Add" /></template>{{ orderLabel }}</t-button>
     </div>
-    <Pager v-model:page="page" v-model:size="size" :total="rows.length">
-      <div v-if="!rows.length" class="empty filteredEmpty">
-        <Glyph n="Search" />没有匹配的资源
-        <t-button theme="default" variant="outline" @click="clearFilters">查看全部{{ ownedCategory || c.product?.title || '资源' }}</t-button>
+    <template v-else>
+      <div class="inventoryControls">
+        <div class="tabsRow">
+          <button
+            v-for="f in filters"
+            :key="f"
+            :class="{ active: filter === f }"
+            :aria-pressed="filter === f"
+            @click="selectFilter(f)"
+          >
+            {{ f }} ({{ list.filter((r) => count(r, f)).length }})
+          </button>
+        </div>
+        <div class="toolbar">
+          <t-select
+            v-if="!domainLike(c.page)"
+            v-model="region"
+            :options="
+              ['全部地域', ...new Set(list.map((r) => r.region))].map((value) => ({ value, label: value }))
+            "
+            @change="page = 1"
+          />
+          <t-input
+            v-model="query"
+            clearable
+            :aria-label="searchLabel"
+            :placeholder="shortSearch ? '搜索' : searchLabel"
+            @change="page = 1"
+            ><template #prefix-icon><Glyph n="Search" /></template
+          ></t-input>
+          <button v-if="query || region !== '全部地域' || filter !== '全部'" class="link" @click="clearFilters">清空筛选</button>
+          <t-button theme="default" variant="outline" shape="square" aria-label="刷新" @click="c.refresh()"
+            ><Glyph n="Refresh"
+          /></t-button>
+        </div>
       </div>
-      <ResourceTable v-else :rows="rows.slice(size * (page - 1), size * page)" :type="ownedCategory || c.product?.id" />
-    </Pager>
+      <Pager v-model:page="page" v-model:size="size" :total="rows.length">
+        <div v-if="!rows.length" class="empty filteredEmpty">
+          <Glyph n="Search" />没有匹配的资源
+          <t-button theme="default" variant="outline" @click="clearFilters">查看全部{{ ownedCategory || c.product?.title || '资源' }}</t-button>
+        </div>
+        <ResourceTable v-else :rows="rows.slice(size * (page - 1), size * page)" :type="ownedCategory || c.product?.id" />
+      </Pager>
+    </template>
   </article>
 </template>
 
@@ -154,4 +178,52 @@ function clearFilters() {
 .plan-spec { display:grid; grid-template-columns: repeat(2, minmax(0,1fr)); margin-top: 9px; gap: 7px 10px; font-size: 13px; color: var(--sub); flex: 1; }
 .plan-spec span { overflow-wrap: anywhere; }
 .serverPlans .sectionHead { justify-content: space-between; }
+.inventory { container-type:inline-size; }
+.inventoryHead { justify-content:space-between; flex-wrap:wrap; margin-bottom:18px; }
+.inventoryHead h1 { font-size:clamp(18px, 2cqi, 21px); }
+.inventoryHead :deep(.t-button) { min-height:34px; padding-inline:18px; font-weight:600; }
+.inventoryControls {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:12px 16px;
+  margin-bottom:16px;
+}
+.inventoryControls .tabsRow { margin:0; gap:2px; padding:3px; border-radius:7px; }
+.inventoryControls .tabsRow > button {
+  min-height:32px;
+  padding:5px 12px;
+  border-radius:5px;
+  font-size:13px;
+  font-variant-numeric:tabular-nums;
+  white-space:nowrap;
+}
+.inventoryControls .tabsRow > button.active { color:var(--accent); }
+.inventoryControls .toolbar { flex:1 1 420px; min-width:0; justify-content:flex-end; margin:0; gap:8px; }
+.inventoryControls :deep(.toolbar > .t-select__wrap) { flex:0 1 140px; min-width:0; }
+.inventoryControls :deep(.toolbar > .t-input__wrap) { flex:1 1 180px; max-width:280px; min-width:0; }
+.inventoryControls .toolbar :deep(.t-input) { min-height:32px; }
+.inventoryControls .toolbar :deep(.t-button) { width:32px; height:32px; flex:none; }
+.inventoryControls .toolbar .link { font-size:13px; }
+@container (max-width:740px) {
+  .inventoryControls .toolbar { flex-basis:100%; justify-content:flex-start; }
+  .inventoryControls :deep(.toolbar > .t-input__wrap) { max-width:none; }
+}
+@container (max-width:520px) {
+  .inventoryHead { margin-bottom:14px; }
+  .inventoryControls .tabsRow { width:100%; flex-wrap:wrap; }
+  .inventoryControls .tabsRow > button {
+    flex:1 1 auto;
+    max-width:100%;
+    padding-inline:5px;
+    white-space:normal;
+    overflow-wrap:anywhere;
+  }
+  .inventoryControls :deep(.toolbar > .t-select__wrap) { flex-basis:36%; }
+  .inventoryControls :deep(.toolbar > .t-input__wrap) { flex-basis:0; }
+  .inventoryControls .toolbar .link { order:1; flex-basis:100%; justify-content:flex-start; }
+  .inventoryControls .toolbar :deep(.t-input), .inventoryControls .tabsRow > button { min-height:36px; }
+  .inventoryControls .toolbar :deep(.t-button) { width:36px; height:36px; }
+}
 </style>

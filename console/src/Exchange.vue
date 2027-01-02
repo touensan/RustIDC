@@ -18,10 +18,10 @@ const states={review:'待审核',listed:'在售中',sold:'已成交',withdrawn:'
 const actions={created:'发布',approve:'审核通过',reject:'驳回',reprice:'改价',sold:'成交',push_declined:'拒绝接收',withdraw:'撤回',expire:'到期'}
 const options=(map)=>Object.entries(map).map(([id,label])=>({id,label}))
 const sorts=options({new:'最新上架',price_asc:'价格从低到高',price_desc:'价格从高到低',daily_asc:'日均性价比最高',expiry_desc:'剩余租期最长'})
-const defaults={q:'',region:'',provider:'',min:'',max:'',renewableOnly:false,sort:'new'}
+const defaults={q:'',region:'',min:'',max:'',renewableOnly:false,sort:'new'}
 const filters=ref({...defaults}),cards=ref(false),page=ref(1),size=ref(10)
 const filterOpen=ref(false)
-const filterCount=computed(()=>['region','provider','min','max','renewableOnly'].filter(k=>filters.value[k]!==defaults[k]).length)
+const filterCount=computed(()=>['region','min','max','renewableOnly'].filter(k=>filters.value[k]!==defaults[k]).length)
 function resetFilters(){
  filters.value={...defaults,q:filters.value.q,sort:filters.value.sort}
 }
@@ -55,7 +55,7 @@ async function refresh(){
  const token=++seq,f=filters.value
  loading.value=true;error.value=''
  try{
-  const args=tab.value?{size:1}:{page:page.value,size:size.value,q:f.q,region:f.region,provider:f.provider,sort:f.sort,renewableOnly:f.renewableOnly}
+  const args=tab.value?{size:1}:{page:page.value,size:size.value,q:f.q,region:f.region,sort:f.sort,renewableOnly:f.renewableOnly}
   if(!tab.value){
    if(f.min!=='')args.minAskFen=fen(f.min)
    if(f.max!=='')args.maxAskFen=fen(f.max)
@@ -156,7 +156,7 @@ onUnmounted(()=>{seq++;detailSeq++;clearTimeout(timer);clearInterval(tick)})
   <div v-if="!guest" class="ex-actions ex-primary">
    <t-button v-if="settings.pushEnabled" theme="default" variant="outline" :disabled="!settings.enabled" @click="open('sell',{mode:'push'})">发起定向 Push</t-button>
    <t-button :disabled="!settings.enabled" @click="open('sell')">发布挂牌</t-button>
-   <t-button theme="default" variant="outline" aria-label="刷新" :loading="loading" @click="refresh"><Glyph n="Refresh"/></t-button>
+   <t-button theme="default" variant="outline" aria-label="刷新" :loading="loading" @click="refresh"><template #icon><Glyph n="Refresh"/></template></t-button>
   </div>
  </header>
  <div v-if="guest" class="ex-empty"><SpecArt/><p>登录后可查看在售实例、发布挂牌和处理过户。</p><t-button v-if="!preview&&c&&!c.sandbox" @click="c.go('login')">登录查看交易市场</t-button></div>
@@ -185,7 +185,6 @@ onUnmounted(()=>{seq++;detailSeq++;clearTimeout(timer);clearInterval(tick)})
    <div v-show="filterOpen" id="marketFilters" class="foldPanel" :inert="!filterOpen"><div>
     <div class="ex-drawer">
      <div>地区<ChoiceMenu v-model="filters.region" label="地区" :choices="facets('regions','全部地区')" v-slot="{item}"><span>{{item.label}}</span></ChoiceMenu></div>
-     <div v-if="market.providers?.length>1||filters.provider">供应商<ChoiceMenu v-model="filters.provider" label="供应商" :choices="facets('providers','全部供应商')" v-slot="{item}"><span>{{item.label}}</span></ChoiceMenu></div>
      <label>最低价<t-input v-model="filters.min" placeholder="¥ 最低价" inputmode="decimal"/></label>
      <label>最高价<t-input v-model="filters.max" placeholder="¥ 最高价" inputmode="decimal"/></label>
      <label class="ex-renew"><input type="checkbox" v-model="filters.renewableOnly">仅看可续费</label>
@@ -224,7 +223,7 @@ onUnmounted(()=>{seq++;detailSeq++;clearTimeout(timer);clearInterval(tick)})
       <span class="tag" :data-state="x.state" v-if="tab||x.mine">{{tab?states[x.state]:'我的挂牌'}}</span>
       <span v-if="tab===3" class="tag">{{x.mine?'卖方':'买方'}}</span>
      </div>
-     <p>{{x.provider}} {{x.specs.line}} <span v-if="x.renew" class="tag">可续费</span> · {{x.sellerLabel}} <template v-if="tab">· {{x.mode==='push'?'定向 Push':'公开市场'}} {{x.targetLabel}}</template></p>
+     <p>{{x.specs.line}} <span v-if="x.renew" class="tag">可续费</span> · {{x.sellerLabel}} <template v-if="tab">· {{x.mode==='push'?'定向 Push':'公开市场'}} {{x.targetLabel}}</template></p>
      <div class="ex-chips"><span v-for="[k,v] in chips(x)" :key="k">{{k}} {{v}}</span></div>
      <small v-if="tab">{{x.id}}</small>
      <p class="ex-note" v-if="x.remark">{{x.remark}}</p>
@@ -292,10 +291,10 @@ onUnmounted(()=>{seq++;detailSeq++;clearTimeout(timer);clearInterval(tick)})
    <div><b><RegionFlag :zone="item.specs.zone" :region="item.region"/>{{item.region}} {{item.name}} · {{yen(item.ask)}}</b>
     <p>{{item.id}} · {{states[item.state]}} · {{item.sellerLabel}} {{item.targetLabel}}</p></div>
    <template v-if="paying||modal==='detail'">
-    <div class="ex-grid"><div v-for="[k,v] in [...chips(item),['供应商',item.provider],['线路',item.specs.line||'—'],['可用区',item.specs.zone||'—']]" :key="k"><small>{{k}}</small>{{v}}</div></div>
+    <div class="ex-grid"><div v-for="[k,v] in [...chips(item),['线路',item.specs.line||'—'],['可用区',item.specs.zone||'—']]" :key="k"><small>{{k}}</small>{{v}}</div></div>
     <div>到期 {{time(item.expires)}} · 剩余 {{days(item)}} 天<p v-if="active(item)">{{countdown(item)}}</p></div>
     <div class="ex-box">日均 {{yen(item.dailyCostFen)}} · 折合30天 {{yen(item.monthlyEqFen)}}
-     <p>{{item.renew?'原续费参考 '+(item.rate?yen(item.rate)+'/30天':'暂无报价'):'不可站内续费'}} · 折算仅供参考，不承诺上游额外续期。</p>
+     <p>{{item.renew?'原续费参考 '+(item.rate?yen(item.rate)+'/30天':'暂无报价'):'不可站内续费'}} · 折算仅供参考，请以实际有效期为准。</p>
      <b>买家实付 {{yen(item.ask)}}</b> · 手续费 {{yen(item.feeFen)}} · 卖家实收 {{yen(item.sellerNetFen)}}
     </div>
     <div>卖家备注　{{item.remark||'无'}}<p v-if="item.rejectReason" class="ex-warn">{{item.rejectReason}}</p></div>

@@ -163,12 +163,14 @@ fn label(role: &str, uid: &str, no: Option<i64>) -> String {
     )
 }
 fn reason(o: &V, c: &V, ts: i64, busy: bool, new: bool) -> Option<&'static str> {
+    if rain::after::restricted(o){return Some("售后期内无法转让")}
+    if o["merchant"]=="native"{return Some("自营主机暂不支持转让")}
     let p = provider(o);
     if c["enabled"] != true {
         return Some("交易市场未开放");
     }
     if !c["allowedProviders"].as_array()?.iter().any(|x| x == p) {
-        return Some("供应商未开放转让");
+        return Some("该实例暂未开放转让");
     }
     if busy || !o["_awaiting"].is_null() || (new && !o["listing"].is_null()) {
         return Some("实例已锁定或有待处理操作");
@@ -195,11 +197,12 @@ pub async fn eligible(db: &Pool, uid: &str) -> Result<V> {
     for r in q("SELECT i.id,i.body,i.pending,CAST(EXISTS(SELECT 1 FROM operations WHERE instance_id=i.id AND state='处理中') AS SIGNED) busy FROM instances i WHERE uid=? ORDER BY updated DESC")
         .bind(uid).fetch_all(db).await?{
         let o=parse(r.get("body"))?;
-        let x=specs(&o,provider(&o));
+        let mut x=specs(&o,provider(&o));
+        x.as_object_mut().unwrap().remove("provider");
         let busy=r.get::<Option<String>,_>("pending").is_some() || r.get::<i64,_>("busy")!=0;
         let why=reason(&o,&c,ts,busy,true);
         let value=(num(&x,"renewFen") as i128*num(&x,"expiresAt").saturating_sub(ts).max(0) as i128/(30*DAY) as i128) as i64;
-        out.push(json!({"instanceId":r.get::<String,_>("id"),"name":x["name"],"provider":x["provider"],
+        out.push(json!({"instanceId":r.get::<String,_>("id"),"name":x["name"],
             "region":x["region"],"zone":x["zone"],"image":x["image"],"expires":x["expiresAt"],
             "rate":x["renewFen"],"renew":x["renewable"],"specs":x,"eligible":why.is_none(),"reason":why.unwrap_or(""),"estimatedValueFen":value}));
     }
@@ -258,6 +261,10 @@ fn project(r: &MySqlRow, uid: &str, staff: bool, ts: i64) -> Result<V> {
         item["seller"] = json!(seller);
         item["buyer"] = json!(buyer);
         item["buyerLabel"] = json!(buyer.as_ref().map(|b| label("买家", b, r.get("buyer_no"))));
+    }
+    if !staff{
+        item.as_object_mut().unwrap().remove("provider");
+        item["specs"].as_object_mut().unwrap().remove("provider");
     }
     Ok(item)
 }
@@ -405,10 +412,10 @@ pub async fn market(db: &Pool, uid: &str, v: &V) -> Result<V> {
             .filter(|s| !s.is_empty())
             .collect::<BTreeSet<_>>()
     };
-    let (regions, providers) = (facets("region"), facets("provider"));
+    let regions=facets("region");
     let mut out = page(rows, v, ts);
     out["regions"] = json!(regions);
-    out["providers"] = json!(providers);
+
     let mut public = get_settings(db).await?;
     public.as_object_mut().unwrap().retain(|k, _| matches!(k.as_str(),
         "enabled" | "pushEnabled" | "allowFreePush" | "feeBps" | "minFeeFen" | "listingHours" | "minRemainHours"

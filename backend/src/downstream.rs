@@ -233,6 +233,7 @@ async fn mapping(t: &mut Tx<'_>, mid: &str, external: &str) -> Result<Option<V>>
 }
 
 async fn catalog(s: &App, m: &Merchant) -> Result<V> {
+    if rain::after::only(){return Ok(json!({"offers":[],"discountBps":m.bps}))}
     let mut out = vec![];
     let entries = setting(&s.db, "rain.entry").await?;
     for raw in scalar::<_, String>("SELECT body FROM offers ORDER BY id")
@@ -274,7 +275,7 @@ async fn quote(s: &App, m: &Merchant, v: &V) -> Result<V> {
         return Err(bad("每个外部订单限一台实例"));
     }
     let mut o = market::fetch(s, oid).await?;
-    if !commerce_ops::visible(&o, true)
+    if rain::after::is(&o)||!commerce_ops::visible(&o, true)
         || o["id"] != oid
         || v.get("version").is_some_and(|x| x != &o["version"])
     {
@@ -365,7 +366,7 @@ async fn purchase(
             .fetch_one(&mut *t)
             .await?,
     )?;
-    if offer["version"] != line["version"] || !commerce_ops::visible(&offer, true) {
+    if rain::after::is(&offer)||offer["version"] != line["version"] || !commerce_ops::visible(&offer, true) {
         return Err(conflict());
     }
     site_ops::check_maintenance_in_tx(&mut t).await?;
@@ -399,6 +400,9 @@ async fn purchase(
         || cost > s.limit
     {
         return Err(fail(403, "NOT_OPEN", "该商品尚未开放采购或超出采购限额"));
+    }
+    if !manual && !cfg!(feature="lab") {
+        gate::reserve(&mut t,s,&jid,&m.uid,&oid,&line,"api",cost).await?;
     }
     line["invoice"] =
         json!({"total":amount,"listTotal":line["listAmount"],"discountFen":0,"couponCode":""});

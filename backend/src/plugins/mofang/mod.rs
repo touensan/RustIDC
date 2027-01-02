@@ -12,20 +12,23 @@ impl SupplyPlugin for Mofang {
         let renew = !a["instanceId"].is_null();
         let (cost, setup) = wholesale(s, o, a, renew).await?;
         let recurring = market::rate(o, cost, renew)?;
-        if recurring < cost && !pricing::verify_runtime_loss_consent(&s.db,"primary",Some(st(o,"id")),cost,recurring).await? {
+        if recurring < cost && !pricing::verify_runtime_loss_consent(&s.db,pricing::supplier(o),Some(st(o,"id")),cost,recurring).await? {
             return Err(fail(409,"PRICE_CHANGED","此配置的售价需要商家复核"));
         }
         Ok(UnitPrice { cost, setup, recurring })
     }
 }
 pub async fn wholesale(s: &App, o: &V, v: &V, renew: bool) -> Result<(i64, i64)> {
-    if o["merchant"] != s.merchant || o["stale"] != false || !renew && o["active"] != true {
+    if (o["merchant"] != s.merchant && !connections::dynamic(st(o,"merchant"))) || o["stale"] != false || !renew && o["active"] != true {
         return Err(conflict());
     }
     if !renew && o["stock"].as_i64().is_some_and(|x| x < num(v, "quantity")) {
         return Err(fail(409, "SOLD_OUT", "当前库存不足"));
     }
     let _slot = s.remote_slots.acquire().await?;
+    if connections::dynamic(st(o,"merchant")) {
+        return connections::quote(s,o,v).await
+    }
     #[cfg(feature = "lab")]
     {
         if v["options"]["1"] != "1" || v["period"] != "monthly" {

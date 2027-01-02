@@ -1,9 +1,9 @@
 import { registerProducts } from './i18n/catalog'
-// The cashier first opens a same-site endpoint, never a URL supplied by an upstream.
 export function isCashierLink(value) {
   const prefix = location.origin + '/api/v1/epay/pay/'
   return location.protocol === 'https:' && typeof value === 'string'
-    && value.startsWith(prefix) && /^[a-f0-9]{32}$/.test(value.slice(prefix.length))
+    && value.length === prefix.length + 32 && value.startsWith(prefix)
+    && /^[a-f0-9]{32}$/.test(value.slice(prefix.length))
 }
 export function uuid() {
   if (crypto.randomUUID) return crypto.randomUUID()
@@ -54,6 +54,8 @@ export function clearImpersonationState(token) {
 }
 const publicAuth = new Set(['/public/site','/public/agreements','/auth/login','/auth/register','/auth/register/email-code','/auth/login/email-code','/auth/login/email','/auth/password/reset-code','/auth/password/reset','/auth/state'])
 const confirmationCodes = new Set(['MFA_REQUIRED','MFA_INVALID','CONFIRM_FAILED','MFA_ENROLLMENT_REQUIRED'])
+// Reading a whole supplier catalogue takes longer than an ordinary request.
+const slow = new Set(['/admin/rain/discover','/admin/rain/key'])
 const errorHandlers = new WeakMap()
 export function onRequestError(body, handler) {
   errorHandlers.set(body, handler)
@@ -78,7 +80,7 @@ async function request(path,body,method,key,binary) {
   const {token} = getImpersonationState()
   if (token?.trim()) headers['X-Impersonation-Token'] = token.trim()
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 30000)
+  const timer = setTimeout(() => controller.abort(), slow.has(path) ? 100000 : 30000)
   try {
     const res = await fetch(url, {
       method, headers, credentials: 'same-origin', mode: 'same-origin', redirect: 'error',
@@ -91,8 +93,6 @@ async function request(path,body,method,key,binary) {
       clearImpersonationState(token)
     if (!res.ok || !data) {
       // Challenge and confirmation failures belong to the submitting form.
-      if (path.startsWith('/admin/') && data?.code === 'MFA_ENROLLMENT_REQUIRED')
-        window.dispatchEvent(new Event('admin-mfa-required'))
       if (res.status === 401 && !publicAuth.has(path.split('?')[0]) && !confirmationCodes.has(data?.code) && !data?.details?.mfaRequired)
         window.dispatchEvent(new Event('session-ended'))
       throw Object.assign(Error(data?.message || '请求失败，请重试'), {

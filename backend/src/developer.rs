@@ -6,7 +6,7 @@ fn unavailable() -> anyhow::Error {
     fail(503, "KEY_UNAVAILABLE", "密钥保护服务暂不可用，请联系管理员")
 }
 
-fn parse_key(raw: &str) -> Result<[u8; 32]> {
+pub(crate) fn parse_key(raw: &str) -> Result<[u8; 32]> {
     if raw.len() != 64 || !raw.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(unavailable());
     }
@@ -27,20 +27,23 @@ fn master() -> Result<[u8; 32]> {
     MASTER.get().copied().ok_or_else(unavailable)
 }
 
-fn load_or_create(dir: &std::path::Path, public: &std::path::Path, fresh: bool) -> Result<[u8; 32]> {
+const DEVELOPER: &str = "developer.key";
+const CONNECTIONS: &str = "connections.key";
+
+fn load_or_create(dir: &std::path::Path, public: &std::path::Path, name: &str, fresh: bool) -> Result<[u8; 32]> {
     use std::{fs, io::Write, os::unix::fs::{OpenOptionsExt, PermissionsExt}};
     let dir = dir.canonicalize()?;
     anyhow::ensure!(!dir.starts_with(public.canonicalize()?), "configuration directory inside public files");
-    let path = dir.join("developer.key");
+    let path = dir.join(name);
     match path.symlink_metadata() {
         Ok(meta) => {
             anyhow::ensure!(meta.is_file() && meta.permissions().mode() & 0o077 == 0,
-                "developer.key must be a private regular file (0600)");
-            parse_key(fs::read_to_string(path)?.trim()).context("invalid developer.key")
+                "{name} must be a private regular file (0600)");
+            parse_key(fs::read_to_string(path)?.trim()).with_context(||format!("invalid {name}"))
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound && fresh => {
             // Publish only a fully synced key. A competing installer can never be overwritten.
-            let tmp = dir.join(id(".developer-"));
+            let tmp = dir.join(id(".key-"));
             let mut file = fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(&tmp)?;
             let result = (|| -> Result<[u8; 32]> {
                 let mut key = [0u8; 32];
@@ -54,13 +57,34 @@ fn load_or_create(dir: &std::path::Path, public: &std::path::Path, fresh: bool) 
             fs::File::open(&dir)?.sync_all()?;
             result
         }
-        Err(e) => Err(e).context("restore the original developer.key from backup"),
+        Err(e) => Err(e).with_context(||format!("restore the original {name} from backup")),
     }
 }
 
 pub async fn initialize(db: &Pool, public: &std::path::Path) -> Result<()> {
     let key = persistent_key(db, &config_root(), public).await?;
+    connection_key(db, &config_root(), public).await?;
     MASTER.set(key).map_err(|_|unavailable())
+}
+
+// Supplier connections, hosting and machine credentials share this key. Create it
+// once, then refuse to start with a different file than the one that sealed them.
+async fn connection_key(db: &Pool, root: &std::path::Path, public: &std::path::Path) -> Result<()> {
+    const MARKER: &str = "connections.master.v1";
+    let mut tx = db.begin().await?;
+    let marker = desk::locked(&mut tx, MARKER).await?;
+    let fresh = marker.is_null() && scalar::<_, i64>("SELECT (SELECT COUNT(*) FROM supplier_connections)
+        +(SELECT COUNT(*) FROM hosting_network WHERE sealed IS NOT NULL)
+        +(SELECT COUNT(*) FROM hosting_sites WHERE origin_sealed IS NOT NULL)
+        +(SELECT COUNT(*) FROM rain_after)").fetch_one(&mut *tx).await? == 0;
+    let fingerprint = json!(hash(load_or_create(root, public, CONNECTIONS, fresh)?));
+    if marker.is_null() {
+        save(&mut tx, MARKER, &fingerprint).await?;
+    } else {
+        anyhow::ensure!(marker == fingerprint, "restore the original connections.key from backup");
+    }
+    tx.commit().await?;
+    Ok(())
 }
 
 async fn persistent_key(db: &Pool, root: &std::path::Path, public: &std::path::Path) -> Result<[u8;32]> {
@@ -69,7 +93,7 @@ async fn persistent_key(db: &Pool, root: &std::path::Path, public: &std::path::P
     let marker = desk::locked(&mut tx, MARKER).await?;
     let fresh = marker.is_null() && scalar::<_, i64>("SELECT COUNT(*) FROM developer_vault")
         .fetch_one(&mut *tx).await? == 0;
-    let key = load_or_create(root, public, fresh)?;
+    let key = load_or_create(root, public, DEVELOPER, fresh)?;
     let fingerprint = json!(hash(key));
     if marker.is_null() {
         if !fresh {
@@ -92,14 +116,14 @@ fn private_key_persistence_and_loss() -> Result<()> {
     let public = dir.join("public");
     fs::create_dir(&public)?;
     let path = dir.join("developer.key");
-    assert!(load_or_create(&public,&public,true).is_err());
-    let first = load_or_create(&dir,&public,true)?;
-    assert!(first == load_or_create(&dir,&public,false)?);
-    assert!(first == load_or_create(&dir,&public,true)?);
+    assert!(load_or_create(&public,&public,DEVELOPER,true).is_err());
+    let first = load_or_create(&dir,&public,DEVELOPER,true)?;
+    assert!(first == load_or_create(&dir,&public,DEVELOPER,false)?);
+    assert!(first == load_or_create(&dir,&public,DEVELOPER,true)?);
     fs::write(&path,"bad")?;
-    assert!(load_or_create(&dir,&public,true).is_err());
+    assert!(load_or_create(&dir,&public,DEVELOPER,true).is_err());
     fs::remove_file(path)?;
-    assert!(load_or_create(&dir,&public,false).is_err());
+    assert!(load_or_create(&dir,&public,DEVELOPER,false).is_err());
     fs::remove_dir(public)?;
     fs::remove_dir(dir)?;
     Ok(())
@@ -134,6 +158,14 @@ async fn oss_upgrade_mysql() -> Result<()> {
     fs::remove_file(&path)?;
     assert!(persistent_key(&db,&dir,&public).await.is_err());
     assert!(!path.exists());
+    let path = dir.join(CONNECTIONS);
+    connection_key(&db,&dir,&public).await?;
+    connection_key(&db,&dir,&public).await?;
+    fs::write(&path,"ff".repeat(32))?;
+    assert!(connection_key(&db,&dir,&public).await.is_err());
+    fs::remove_file(&path)?;
+    assert!(connection_key(&db,&dir,&public).await.is_err());
+    assert!(!path.exists());
     fs::remove_dir(public)?;
     fs::remove_dir(dir)?;
     q("INSERT INTO schema_log VALUES(?, 'future', 0)").bind(MIGRATIONS.len() as i32 + 1).execute(&db).await?;
@@ -145,7 +177,7 @@ async fn oss_upgrade_mysql() -> Result<()> {
     Ok(())
 }
 
-fn derive(key: &[u8; 32], label: &[u8]) -> hmac::Tag {
+pub(crate) fn derive(key: &[u8; 32], label: &[u8]) -> hmac::Tag {
     hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256,key), label)
 }
 

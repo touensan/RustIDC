@@ -1,11 +1,35 @@
 //! Product catalog, quote and fixed-path traffic pack adapter.
 use crate::*;
 mod purchase;
+mod keys;
+pub(crate) mod wire;
+pub(crate) mod catalog;
+fn ensure_writes()->Result<()>{
+    if cfg!(feature="rain-rehearsal"){return Err(bad("演练禁止上游写入"))}
+    Ok(())
+}
+#[cfg(not(feature="rain-rehearsal"))]
+fn api_base(_:Option<&str>)->Result<String>{Ok("https://api.v2.rainyun.com".into())}
+#[cfg(feature="rain-rehearsal")]
+fn api_base(key:Option<&str>)->Result<String>{
+    if key.is_some_and(|k|k!="fixture"){return Err(unavailable())}
+    let raw=secret("rain.rehearsal.origin").ok_or_else(unavailable)?;
+    let u=reqwest::Url::parse(&raw).map_err(|_|unavailable())?;
+    let ip=u.host_str().and_then(|v|v.parse::<std::net::Ipv4Addr>().ok()).ok_or_else(unavailable)?;
+    if !(ip.is_private()||ip.is_loopback())||u.scheme()!="http"||raw!=u.origin().ascii_serialization(){return Err(unavailable())}
+    Ok(raw)
+}
+pub(crate) mod after;
+pub(crate) mod funds;
+pub(crate) mod trial;
+pub(crate) mod provision;
 mod entry;
+pub(crate) mod game;
+pub mod discover;
 pub use entry::refresh_entries;
 pub mod traffic;
 pub use purchase::Rainyun;
-pub(crate) use purchase::pack_fee;
+pub(crate) use purchase::{pack_fee, terms};
 use std::collections::{BTreeMap, HashSet};
 use std::sync::OnceLock;
 pub const MERCHANT: &str = "rainyun";
@@ -17,27 +41,23 @@ fn unavailable() -> anyhow::Error {
 }
 pub(crate) async fn get(path: &str, params: &V) -> Result<V> {
     let key = secret("rainyun.key").ok_or_else(|| bad("该商品暂不可用"))?;
+    #[cfg(test)]
+    if key=="fixture"&&secret("rain.mock.port").is_some(){
+        return provision::request(&format!("product/{path}"),params,None).await
+    }
     fetch(path,params,Some(&key)).await
 }
 async fn fetch(path:&str, params:&V, key:Option<&str>)->Result<V> {
-    let client = CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
-            .https_only(true)
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(12))
-            .build()
-            .expect("https")
-    });
-    let mut req=client.get(format!("https://api.v2.rainyun.com/product/{path}"));
+    let client=CLIENT.get_or_init(||wire::builder().build().expect("http client"));
+    let mut req=client.get(format!("{}/product/{path}",api_base(key)?));
     if let Some(key)=key {
-        let mut header=reqwest::header::HeaderValue::from_str(key).map_err(|_|unavailable())?;
-        header.set_sensitive(true);
-        req=req.header("X-Api-Key",header);
+        if !matches!(path,"rcs/plans"|"rcs/os-templates"){req=req.headers(wire::headers(key)?);}
     }
     if !params.is_null() {
         req = req.query(params)
     }
-    let mut r = req.send().await.map_err(|_| unavailable())?;
+    let mut r = wire::send(req,true).await?;
+    if r.status()==429{return Err(fail(429,"RATE_LIMIT","请求过于频繁，已延后重试"))}
     let mut body = Vec::new();
     while let Some(bytes) = r.chunk().await.map_err(|_| unavailable())? {
         if body.len() + bytes.len() > 8 * 1024 * 1024 {
@@ -46,7 +66,7 @@ async fn fetch(path:&str, params:&V, key:Option<&str>)->Result<V> {
         body.extend_from_slice(&bytes)
     }
     let mut response: V = serde_json::from_slice(&body).map_err(|_| unavailable())?;
-    if response["code"] != 200 || response["data"].is_null() {
+    if !r.status().is_success() || response["code"] != 200 || response["data"].is_null() {
         return Err(if path.ends_with("/price") {
             fail(
                 422,
@@ -145,9 +165,12 @@ fn ips(k: &str, p: &V) -> Vec<V> {
     if k == "rgs" && st(p, "subtype") != "kvm" {
         return v;
     }
-    for flag in std::iter::once(line_flag).chain(list(&p["ip_selling"]).iter().filter_map(V::as_str))
+    // Dedicated servers can list a price for an address type that is not on sale.
+    let on_sale = list(&p["ip_selling"]);
+    for flag in std::iter::once(line_flag).chain(on_sale.iter().filter_map(V::as_str))
     {
         if flag == "ipv6"
+            || k == "rbm" && !on_sale.is_empty() && !on_sale.contains(&json!(flag))
             || !p["ip_prices"][flag].as_f64().is_some_and(|x| (0.0..=10_000_000.0).contains(&x))
         {
             continue;
@@ -157,10 +180,15 @@ fn ips(k: &str, p: &V) -> Vec<V> {
             continue;
         }
         let label = match flag {
+            "" if reg=="cn-sx1" => "50G 电信防御 IP",
+            "sx_bgpip" => "100G BGP 高防 IP",
+            "" if reg=="cn-wz1" => "100G 电信高防 IP",
+            "wz_cmip" => "100G 移动高防 IP",
+            "hk_ddosip" | "jp_ddosip" | "us_ddosip" => "300G 高防 IP（封 UDP）",
             "" => "独立 IPv4",
             "native" => "原生 IPv4",
             "home_ip" => "住宅 IP",
-            "nb_cmip" | "wz_cmip" => "移动 IP",
+            "nb_cmip" => "移动 IP",
             "nb_cuip" => "联通 IP",
             "nb_cntcpip" => "电信 IP",
             "zj_cnip" => "多线 IP",
@@ -259,11 +287,12 @@ fn plans(k: &str, p: &V, images: &V) -> Result<V> {
         }
         "rcs" => "云服务器",
         "rgs" => "游戏云",
-        "rbm" => "裸金属服务器",
+        "rbm" => "物理机",
         _ => "对象存储",
     };
+    let fixed = p["_config"].is_object();
     let spec = match k {
-        "rgs" => {
+        "rgs" if !fixed => {
             price = cents(&p["config"][0]["base_price"]);
             game(p, &mut opts)
         }
@@ -287,7 +316,9 @@ fn plans(k: &str, p: &V, images: &V) -> Result<V> {
                 num(p, "storage")
             };
             let mem = num(p, "memory") as f64 / if k == "rcs" { 1024. } else { 1. };
-            let mut s = format!("{} 核 · {mem} GB 内存", p["cpu"]);
+            // Dedicated x86 servers are counted in threads, Apple chips in cores.
+            let unit = if k == "rbm" && !st(p, "machine").starts_with("mac") { "线程" } else { "核" };
+            let mut s = format!("{} {unit} · {mem} GB 内存", p["cpu"]);
             if disk > 0 {
                 s += &format!(" · {disk} GB 硬盘")
             }
@@ -318,7 +349,7 @@ fn plans(k: &str, p: &V, images: &V) -> Result<V> {
                 && i["is_available"] == true
                 && i["is_eol"] != true
                 && (k == "rbm" || i["subtype"] == p["subtype"])
-                && (st(i, "machine").is_empty() || i["machine"] == p["machine"])
+                && (st(i, "machine").is_empty() || st(i, "machine").split(',').any(|m| p["machine"] == m))
         }) {
             os.push(choice(&i["id"].to_string(), st(i, "chinese_name")))
         }
@@ -327,7 +358,16 @@ fn plans(k: &str, p: &V, images: &V) -> Result<V> {
             opts.insert(0, select("os", "系统镜像", os))
         }
     }
-    let mut item = json!({"pid":format!("ry.{k}.{}",p["id"]),"remote":p["id"],"family":k,"category":category,"group":group(r,l),"region":area(r),"zone":r,"line":line(l),"machine":p["machine"],"charge":p["charge_type"],"stock":p["available_stock"],"name":p["chinese"],"spec":spec,"options":opts,"guide":price});
+    let mut item = json!({"pid":game::pid(k,p),"remote":p["id"],"family":k,"category":category,"group":group(r,l),"region":area(r),"zone":r,"line":line(l),"machine":p["machine"],"charge":p["charge_type"],"stock":p["available_stock"],"name":p["chinese"],"spec":spec,"options":opts,"guide":price});
+    if k=="rcs"{item["_trialSpec"]=json!({"CPU":p["cpu"],"Memory":p["memory"]})}
+    if k=="rbm"{
+        item["_trialSpec"]=json!({"CPU":p["cpu"],"Memory":p["memory"],"Disk":p["storage"]});
+        item["model"]=p["plan_name"].clone();
+    }
+    if fixed {
+        item["_trialSpec"]=json!({"CPU":p["cpu"],"Memory":p["memory"],"Disk":p["storage"],"config":p["_config"]});
+        item["name"]=json!(game::name(p));
+    }
     if item["name"] == "" {
         item["name"] = p["plan_name"].clone()
     }
@@ -365,9 +405,24 @@ fn flags(p: &V, key: &str, label: &str) -> Option<V> {
     }
 }
 async fn load() -> Result<(Vec<V>, usize)> {
+    let (mut all, mut history) = (vec![], 0);
+    for k in ["rcs", "rgs", "rbm", "ros", "more"] {
+        let (rows, skipped) = load_family(k).await?;
+        all.extend(rows);
+        history += skipped;
+    }
+    let mut ids = HashSet::new();
+    for p in &all {
+        if !ids.insert(field(p, "pid", 32)?) || st(p, "name").is_empty() || num(p, "guide") < 0 {
+            return Err(unavailable());
+        }
+    }
+    Ok((all, history))
+}
+pub(crate) async fn load_family(k: &str) -> Result<(Vec<V>, usize)> {
     let mut all = vec![];
     let mut history = 0;
-    for k in ["rcs", "rgs", "rbm", "ros"] {
+    if k != "more" {
         let path = format!("{k}/{}", if k == "rbm" { "models" } else { "plans" });
         let img = format!("{k}/os-templates");
         let (planset, images) = tokio::try_join!(get(&path, &V::Null), async {
@@ -385,8 +440,12 @@ async fn load() -> Result<(Vec<V>, usize)> {
                 history += 1;
                 continue;
             }
-            all.push(plans(k, p, &images)?)
+            // A managed shop sells each fixed size as its own product.
+            let sizes = if k == "rgs" && game::OPEN && after::only() { game::tiers(p) } else { vec![] };
+            if sizes.is_empty() { all.push(plans(k, p, &images)?); }
+            for size in &sizes { all.push(plans(k, size, &images)?); }
         }
+        return Ok((all, history));
     }
     let (domains, ssl, drops) = tokio::try_join!(
         get("domain/recommend-list", &V::Null),
@@ -487,12 +546,6 @@ async fn load() -> Result<(Vec<V>, usize)> {
         }
         all.push(i)
     }
-    let mut ids = HashSet::new();
-    for p in &all {
-        if !ids.insert(field(p, "pid", 32)?) || st(p, "name").is_empty() || num(p, "guide") < 0 {
-            return Err(unavailable());
-        }
-    }
     Ok((all, history))
 }
 fn product(i: &V, old: Option<&V>, publish: bool) -> V {
@@ -518,10 +571,13 @@ fn product(i: &V, old: Option<&V>, publish: bool) -> V {
         "remote",
         "metered",
         "selectionHash",
+        "_trialSpec",
+        "model",
     ] {
         o[key] = i[key].clone()
     }
     if let Some(prev) = old {
+        for k in ["_planIp","rainTrial","afterSale","_afterCost","_afterCap","trialSupport","_trialSoldOut","_trialCap","maxPerUser","requireKyc","visibility"]{if let Some(value)=prev.get(k){o[k]=value.clone()}}
         for key in [
             "id",
             "version",
@@ -554,12 +610,19 @@ pub async fn summary(s: &App) -> Result<V> {
     if c.is_null() {
         c = json!({})
     }
+    let found = setting(&s.db, discover::FOUND).await?;
+    if found["items"].is_array() { c = found; }
+    if let Some(rows) = c["items"].as_array_mut() {
+        for o in rows { o["trial"] = json!(discover::trialable(o)); }
+    }
     c["configured"] = json!(secret("rainyun.key").is_some());
+    c["afterOnly"] = json!(after::only());
     c["upstreamMinRateBps"] = json!(pricing::supplier_upstream_min_rate_bps(&s.db,MERCHANT).await?);
     c["lossConsent"] = pricing::supplier_consent(&s.db,MERCHANT).await?;
     Ok(c)
 }
 pub async fn test() -> Result<V> {
+    if after::only(){return wire::health().await}
     let p = get(
         "ros/price",
         &json!({"scene":"create","duration":1,"plan_id":1}),
@@ -571,6 +634,7 @@ pub async fn test() -> Result<V> {
     Ok(json!({"message":"雨云接口已连接，代理询价正常"}))
 }
 pub async fn sync(s: &App, uid: &str, init: bool) -> Result<V> {
+    if after::only(){return catalog::queue(s,&json!({"action":"full"}),uid).await}
     allow(s, MERCHANT).await?;
     let _guard = SYNC.try_lock().map_err(|_| bad("正在同步，请稍后刷新"))?;
     test().await?;
@@ -590,6 +654,7 @@ pub async fn sync(s: &App, uid: &str, init: bool) -> Result<V> {
         let o = parse(raw)?;
         prev.insert(st(&o, "pid").to_owned(), o);
     }
+    let rules=after::rules(&mut t).await?;
     let mut changed = 0;
     for i in &mut items {
         let pid = st(i, "pid").to_owned();
@@ -608,7 +673,9 @@ pub async fn sync(s: &App, uid: &str, init: bool) -> Result<V> {
             save(&mut t, &pid, &opt).await?
         }
         if init || old.is_some() {
-            let mut o = product(i, old.as_ref(), init);
+            let mut o = product(i, old.as_ref(), false);
+            after::apply_region(&mut o,&rules);
+            if !after::visible(&o){o["active"]=json!(false)}
             if Some(&o) != old.as_ref() {
                 market::store_offer(&mut t, &mut o, old.is_none()).await?;
                 changed += 1
@@ -677,7 +744,7 @@ pub async fn assign(s: &App, uid: &str, v: &V) -> Result<V> {
             .map(parse)
             .transpose()?;
         let mut o = if let Some(mut o) = old {
-            if (o["merchant"] != MERCHANT && o["merchant"] != s.merchant)
+            if (o["merchant"] != MERCHANT && o["merchant"] != s.merchant && !connections::dynamic(st(&o,"merchant")))
                 || o["version"] != row["version"]
             {
                 return Err(conflict());
@@ -695,6 +762,7 @@ pub async fn assign(s: &App, uid: &str, v: &V) -> Result<V> {
             product(i, None, false)
         };
         let before = o.clone();
+        after::apply_region(&mut o,&after::rules(&mut t).await?);
         classify(&mut o, v)?;
         if o["version"] == 0 || before != o {
             let insert = o["version"] == 0;
@@ -810,9 +878,17 @@ pub async fn options(s: &App, o: &V) -> Result<(V,V)> {
         let entries=setting(&s.db,entry::KEY).await?;
         entry::apply_ip(&mut opt,&entries[st(o,"pid")])?;
     }
-    if o["family"]=="rcs" {
+    if trial::machine(st(o,"family")) {
         let mut facts=setting(&s.db,"rain.facts").await?;
         constrain_disks(&mut opt, &facts[st(o,"pid")])?;
+        if after::is(o){
+            let rows=opt.as_array_mut().ok_or_else(conflict)?;
+            let ip=rows.iter_mut().find(|p|p["key"]=="ip").ok_or_else(conflict)?;
+            let choices:Vec<V>=list(&ip["values"]).iter().filter(|x|after::address(st(x,"id"))).cloned().collect();
+            if choices.is_empty(){return Err(bad("公网 IP 暂不可选，请联系商家"))}
+            *ip=select("ip","公网 IP",choices);
+            return Ok((opt,json!([])))
+        }
         let mut rates = facts[st(o,"pid")]["dataDiskRates"].take();
         // Existing catalog snapshots may still have the old 5 GB minimum.
         if let Some(media) = rates.as_array_mut() {
@@ -879,6 +955,7 @@ fn validate(opts: &V, v: &V) -> Result<()> {
 // Per-instance IPv4 limits by product and zone, from RegionIPLimit in
 // the supplied selector. Unlisted regions use the same one-address default.
 pub fn ip_limit(o:&V)->i64 {
+    if after::is(o){return 1}
     match (st(o,"family"),st(o,"zone")) {
         ("rcs","cn-sy1"|"cn-hk1"|"kr-st1"|"jp-tk1"|"cn-nb1"|"us-la1"|"us-la2"|"cn-xy1"|"cn-sz1")
         | ("rgs","cn-nb1"|"cn-sy1"|"cn-xy1"|"cn-sz1")
@@ -901,6 +978,33 @@ pub fn ip_count(o:&V,v:&V)->Result<i64>{
         return Err(bad("独立 IP 数量超出本地域可选范围"));
     }
     Ok(n)
+}
+
+// Customer-facing processor name. Unknown codes stay blank instead of leaking.
+pub fn cpu_label(o:&V)->String {
+    if o["family"]=="rbm" {
+        let model=if st(o,"model").is_empty(){st(&o["hardware"],"model")}else{st(o,"model")};
+        return match model {
+            "2650Lv3" => "双路 Intel Xeon E5-2650L v3",
+            "2650v4" => "双路 Intel Xeon E5-2650 v4",
+            "2680v4" => "双路 Intel Xeon E5-2680 v4",
+            "G6252" => "双路 Intel Xeon Gold 6252",
+            m if m.starts_with("macmini-m4") => "Apple M4",
+            _ => "",
+        }.into()
+    }
+    if o["family"]=="rgs" { return game::cpu(st(o,"machine")).1.into() }
+    match st(o,"machine") {
+        "P8v4" if st(o,"name").contains("8470") => "Intel Xeon Platinum 8470",
+        "G6v1" => "Intel Xeon Gold 第一代",
+        "G6v2" => "Intel Xeon Gold 第二代",
+        "EPYCv2" => "AMD EPYC 7K62 / 7702 系列",
+        "EPYCv3" => "AMD EPYC 7A23 系列",
+        "P8v2" => "Intel Xeon Platinum 8272CL / 8171M 系列",
+        "P8v4" => "Intel Xeon Platinum 第四代",
+        "E5v4" => "Intel Xeon E5 v4",
+        _ => "",
+    }.into()
 }
 
 #[cfg(test)]
@@ -993,6 +1097,13 @@ pub async fn profiles(s: &App) -> Result<V> {
         current[key]["upstreamMinRateBps"] = json!(rate);
         current[key]["lossConsent"] = pricing::supplier_consent(&s.db,key).await?;
     }
+    if current.as_object().is_some_and(|m|m.keys().any(|k|connections::dynamic(k))) {
+        for site in vals(&connections::list(s).await?["items"])? {
+            let key=st(site,"key");
+            current[key]["connection"]=site.clone();
+            current[key]["lossConsent"]=pricing::supplier_consent(&s.db,key).await?;
+        }
+    }
     Ok(current)
 }
 pub async fn allow(s: &App, key: &str) -> Result<()> {
@@ -1002,8 +1113,8 @@ pub async fn allow(s: &App, key: &str) -> Result<()> {
     Ok(())
 }
 pub async fn update(s: &App, uid: &str, v: &V) -> Result<V> {
-    let key = field(v, "key", 16)?;
-    if !matches!(key, "primary" | "rainyun") {
+    let key = field(v, "key", 32)?;
+    if !connections::dynamic(key) && !matches!(key, "primary" | "rainyun") {
         return Err(missing());
     }
     let name = field(v, "name", 40)?;
@@ -1012,7 +1123,7 @@ pub async fn update(s: &App, uid: &str, v: &V) -> Result<V> {
         return Err(bad("备注最多 120 个字"));
     }
     let paused = v["paused"].as_bool().ok_or_else(conflict)?;
-    let merchant = if key == MERCHANT { MERCHANT } else { s.merchant.as_str() };
+    let merchant = if connections::dynamic(key) {connections::exists(&s.db,key).await?;key} else if key == MERCHANT { MERCHANT } else { s.merchant.as_str() };
     let mut t = s.db.begin().await?;
     let agent = pricing::floor_tx(&mut t).await?;
     let mut data = scalar::<_, String>(
@@ -1073,6 +1184,9 @@ pub(crate) fn packs(plan:&V)->Vec<V>{
 }
 pub(crate) async fn public_plans(k:&str)->Result<V>{
     let route=match k{"rcs"=>"rcs/plans","rbm"=>"rbm/models","ros"=>"ros/plans","rgs"=>"rgs/plans",_=>return Err(missing())};
+    #[cfg(test)]
+    let data=if secret("rain.mock.port").is_some(){provision::request(&format!("product/{route}"),&V::Null,None).await?}else{fetch(route,&V::Null,None).await?};
+    #[cfg(not(test))]
     let data=fetch(route,&V::Null,None).await?;
     if list(&data).is_empty(){return Err(unavailable())}
     Ok(data)
@@ -1125,7 +1239,9 @@ pub async fn refresh_facts(s:&App)->Result<()>{
 }
 
 // Only commands whose wire format is defined for this product. Never retry a write.
-pub async fn control(s:&App,o:&V,act:&str,password:&str)->Result<()>{
+async fn control_binding(s:&App,o:&V,customer:bool)->Result<(String,i64)>{
+    ensure_writes()?;
+    if o["afterSale"]["stage"]=="refunded"{return Err(conflict())}
     let (kind,id,plan)=traffic::binding(o)?;
     allow(s,MERCHANT).await?;
     let _slot=s.remote_slots.try_acquire().map_err(|_|upstream())?;
@@ -1133,58 +1249,44 @@ pub async fn control(s:&App,o:&V,act:&str,password:&str)->Result<()>{
     let data=&info["Data"];
     if data["ID"].as_i64().or_else(||data["id"].as_i64())!=Some(id)
         || data["PlanID"].as_i64().or_else(||data["plan_id"].as_i64()).or_else(||data["Plan"]["id"].as_i64())!=Some(plan){return Err(conflict());}
+    if customer&&data["Try"]!=trial::on_trial(o){return Err(conflict())}
+    Ok((kind,id))
+}
+pub async fn control(s:&App,o:&V,act:&str,password:&str)->Result<()>{
+    let (kind,id)=control_binding(s,o,false).await?;
+    control_send(s,&kind,id,act,password,false).await
+}
+async fn control_send(s:&App,kind:&str,id:i64,act:&str,password:&str,customer:bool)->Result<()>{
+    ensure_writes()?;
+    let _slot=s.remote_slots.try_acquire().map_err(|_|upstream())?;
     if act=="ssh"{
-        return bind_fresh_key(&kind,id,password).await;
+        return keys::bind(s,&kind,id,password).await;
     }
-    let path=match (kind.as_str(),act){
-        ("rcs","start"|"stop"|"reboot")=>act,
-        ("rcs","reset")=>"reset-password",
+    let path=match (kind,act){
+        ("rcs"|"rgs","start"|"stop"|"reboot")=>act,
+        ("rcs"|"rgs","reset")=>"reset-password",
         ("rbm","start")=>"poweron",
         ("rbm","stop")=>"poweroff",
         _=>return Err(bad("此产品未开放该操作"))
     };
-    let mut token=reqwest::header::HeaderValue::from_str(&secret("rainyun.key").ok_or_else(upstream)?)?;
-    token.set_sensitive(true);
-    let mut req=reqwest::Client::builder().https_only(true).redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(10)).build()?.post(format!("https://api.v2.rainyun.com/product/{kind}/{id}/{path}"))
-        .header("X-Api-Key",token);
+    if customer&&matches!(act,"start"|"stop"|"reboot"){
+        crate::gate::check_stop(s,MERCHANT).await?;
+        let body=if path=="poweroff"{json!({"stop_mode":"soft"})}else{json!({})};
+        provision::request(&format!("product/{kind}/{id}/{path}"),&V::Null,Some(&body)).await?;
+        return Ok(());
+    }
+    let mut req=wire::builder().build()?.post(format!("{}/product/{kind}/{id}/{path}",api_base(None)?))
+        .headers(wire::headers(&secret("rainyun.key").ok_or_else(upstream)?)?);
     if path=="reset-password"{req=req.json(&json!({"password":password}));}
     if path=="poweroff"{req=req.json(&json!({"stop_mode":"soft"}));}
-    let reply:V=req.send().await.map_err(|_|upstream())?.error_for_status().map_err(|_|upstream())?.json().await.map_err(|_|upstream())?;
+    crate::gate::check_stop(s,MERCHANT).await?;
+    let reply:V=wire::send(req,false).await?.error_for_status().map_err(|_|upstream())?.json().await.map_err(|_|upstream())?;
     if reply["code"]!=200{return Err(bad("未获上游确认，请检查实例状态和接口权限，勿重复提交"));}
     Ok(())
 }
 
-// Never accept an existing key ID from the caller. Only a fresh import with
-// a matching unique alias and public material may be bound to this instance.
-async fn bind_fresh_key(kind:&str,remote:i64,public:&str)->Result<()>{
-    let alias=id("by-");
-    let mut token=reqwest::header::HeaderValue::from_str(&secret("rainyun.key").ok_or_else(upstream)?)?;
-    token.set_sensitive(true);
-    let client=reqwest::Client::builder().https_only(true).redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(10)).build()?;
-    let base="https://api.v2.rainyun.com/user/key_pairs";
-    let reply:V=client.post(base).header("X-Api-Key",token.clone()).json(&json!({"alias":alias,"product_type":kind,"public_key":public.trim()}))
-        .send().await.map_err(|_|upstream())?.error_for_status().map_err(|_|upstream())?.json().await.map_err(|_|upstream())?;
-    if reply["code"]!=200{return Err(bad("导入公钥未获确认，请检查供应商密钥列表"));}
-    let list:V=client.get(base).header("X-Api-Key",token.clone()).query(&[("product_type",kind),("options",r#"{"page":1,"perPage":100}"#)])
-        .send().await.map_err(|_|upstream())?.error_for_status().map_err(|_|upstream())?.json().await.map_err(|_|upstream())?;
-    let data=&list["data"];
-    let rows=data["Data"].as_array().or_else(||data["list"].as_array()).or_else(||data.as_array()).ok_or_else(upstream)?;
-    let key=rows.iter().find(|r|{
-        let text=r["public_key"].as_str().or_else(||r["PublicKey"].as_str()).unwrap_or_default();
-        (r["alias"]==alias||r["Alias"]==alias)
-            && text.split_whitespace().take(2).eq(public.split_whitespace().take(2))
-            && r["products"].as_array().or_else(||r["Products"].as_array()).is_some_and(|x|x.is_empty())
-    }).ok_or_else(||bad("未能验证新增公钥为空绑定，请到供应商控制台核对"))?;
-    let key_id=key["id"].as_u64().or_else(||key["ID"].as_u64()).filter(|n|*n>0).ok_or_else(upstream)?;
-    let result:V=client.put(format!("{base}/{key_id}/bind")).header("X-Api-Key",token)
-        .json(&json!({"products":[{"type":kind,"id":remote}]})).send().await.map_err(|_|upstream())?.error_for_status().map_err(|_|upstream())?.json().await.map_err(|_|upstream())?;
-    if result["code"]!=200{return Err(bad("公钥绑定未获确认，原密钥未撤销"));}
-    Ok(())
-}
-
 pub(crate) fn renewable(old: &V, line: &V) -> bool {
+    if after::restricted(old){return false}
     old["merchant"] == MERCHANT && old["pid"] == line["_pid"]
         && old["offerId"] == line["offerId"] && old["options"] == line["options"]
         && old["externalId"] == line["externalId"]
@@ -1250,12 +1352,23 @@ fn syncable(o: &V) -> bool {
 }
 
 fn merge_snapshot(o: &mut V, info: &V, remote: i64, plan: i64) -> bool {
-    if !syncable(o) { return false; }
+    merge_snapshot_at(o,info,remote,plan,now())
+}
+
+fn merge_snapshot_at(o: &mut V, info: &V, remote: i64, plan: i64, at: i64) -> bool {
+    if !syncable(o) || at<num(o,"syncedAt").max(num(o,"trafficUpdated")).max(num(o,"_renewedAt")) { return false; }
     let data = &info["Data"];
     if data["ID"].as_i64().or_else(|| data["id"].as_i64()) != Some(remote)
         || data["PlanID"].as_i64().or_else(|| data["plan_id"].as_i64())
             .or_else(|| data["Plan"]["id"].as_i64()) != Some(plan) {
         return false;
+    }
+    if after::is(o) {
+        let Ok(due)=provision::millis(&data["ExpDate"]) else{return false};
+        if data["Try"]!=trial::on_trial(o){return false}
+        // Store the observed expiry separately from the contract.
+        o["_upDue"]=json!(due);
+        after::receipt::sample(o,data,at);
     }
     let status = [st(info,"Status"),st(data,"Status"),st(data,"status"),st(data,"PowerStatus")]
         .into_iter().find(|s| !s.is_empty()).unwrap_or_default().to_ascii_lowercase();
@@ -1265,14 +1378,18 @@ fn merge_snapshot(o: &mut V, info: &V, remote: i64, plan: i64) -> bool {
         "active" | "已激活" => o["status"] = json!("已激活"),
         _ => {}
     }
-    if let Some(ip) = ["MainIP","MainIp","IP","ip","main_ip"].iter()
+    if o["_claim"].is_string(){
+        if let Some(ip)=provision::ipv4(info){o["ip"]=json!(ip)}
+    }else if let Some(ip) = ["MainIP","MainIp","IP","ip","main_ip"].iter()
         .find_map(|k| st(data,k).parse::<std::net::IpAddr>().ok()) {
         o["ip"] = json!(ip.to_string());
     }
-    if let Some(bytes) = data["TrafficBytes"].as_u64().or_else(|| data["traffic_bytes"].as_u64()) {
-        o["trafficBytes"] = json!(bytes);
+    if !after::is(o) {
+        if let Some(bytes) = data["TrafficBytes"].as_u64().or_else(|| data["traffic_bytes"].as_u64()) {
+            o["trafficBytes"] = json!(bytes);
+        }
     }
-    o["syncedAt"] = json!(now());
+    o["syncedAt"] = json!(at);
     true
 }
 
@@ -1303,25 +1420,41 @@ pub async fn sync_instances_batch(s: &App) -> Result<(i64,i64)> {
             .bind(external).bind(before).execute(&s.db).await?;
         if claimed.rows_affected() != 1 { continue; }
         if !syncable(&o) || o["externalId"] != external { continue; }
+        if after::is(&o) {
+            match after::receipt::read_snapshot(s,r.get("id"),Some(r.get("uid")),true).await {
+                Ok(true)=>processed+=1,Ok(false)=>{},Err(_)=>failed+=1,
+            }
+            continue;
+        }
         let mut parts = st(&o,"pid").split('.');
         let (Some("ry"),Some(kind @ ("rcs"|"rbm"|"rgs"|"ros")),Some(pid),None) =
             (parts.next(),parts.next(),parts.next(),parts.next()) else { continue; };
         let (Ok(remote),Ok(plan)) = (external.parse::<i64>(),pid.parse::<i64>()) else { continue; };
         if remote <= 0 || plan <= 0 { continue; }
+        let sampled_at=now();
         let result = {
             let _slot = s.remote_slots.acquire().await?;
             fetch(&format!("{kind}/{remote}/"),&V::Null,Some(&key)).await
         };
-        if !result.is_ok_and(|info| merge_snapshot(&mut o,&info,remote,plan)) {
+        if !result.is_ok_and(|info| merge_snapshot_at(&mut o,&info,remote,plan,sampled_at)) {
             failed += 1;
             continue;
         }
         // A suspension, transfer, refund or pending renewal during the GET wins.
+        let mut t=s.db.begin().await?;
         let changed = q("UPDATE instances SET body=?,updated=? WHERE id=? AND uid=? AND external_id=?
             AND pending IS NULL AND BINARY body=?")
             .bind(o.to_string()).bind(now()).bind(r.get::<&str,_>("id")).bind(r.get::<&str,_>("uid"))
-            .bind(external).bind(attempted).execute(&s.db).await?;
-        if changed.rows_affected() == 1 { processed += 1; } else { failed += 1; }
+            .bind(external).bind(&attempted).execute(&mut *t).await?;
+        if changed.rows_affected() == 1 {
+            let old=parse(attempted)?;
+            if o["_claim"].is_string() && o["ip"]!=old["ip"]{
+                let rid=r.get::<&str,_>("id");
+                messages::push_system_in_tx(&mut t,r.get("uid"),"order","公网地址变更",&format!("实例 {rid} 的公网地址已经更新，请前往实例页查看并更新解析。"),rid).await?;
+                audit(&mut t,"worker","公网地址变更",rid,&format!("{} → {}",hash(st(&old,"ip")),hash(st(&o,"ip")))).await?;
+            }
+            t.commit().await?;processed += 1;
+        } else { failed += 1; }
     }
     Ok((processed,failed))
 }
@@ -1354,4 +1487,17 @@ mod renewal_tests {
             assert_eq!(blocked,before);
         }
     }
+}
+
+// The existing instance endpoint identifies the account's host and plan, but
+// cannot attest the payment or the billing cycle. Independent review remains required.
+pub(crate) async fn check_delivery(h:&V)->Result<()> {
+    if secret("rainyun.key").is_none(){return Ok(())}
+    let Ok((kind,id,plan))=traffic::binding(h) else {return Ok(())};
+    let Ok(info)=get(&format!("{kind}/{id}/"),&V::Null).await else {return Ok(())};
+    let mut actual=h.clone();
+    if !merge_snapshot(&mut actual,&info,id,plan) || (!st(h,"ip").is_empty() && actual["ip"]!=h["ip"]) || actual["status"]=="已关机" {
+        return Err(conflict())
+    }
+    Ok(())
 }

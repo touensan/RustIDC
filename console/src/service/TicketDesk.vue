@@ -10,7 +10,7 @@ import { toast,copy } from '../cloud'
 import { options,sampleThread } from './desk'
 const {props,desk,busy,write,go}=inject('services')
 const emit=defineEmits(['customer','trace'])
-const staff=props.staff
+const staff=__STAFF__&&props.staff
 const states=['待处理','处理中','待客户回复','已关闭']
 const cfg=computed(()=>desk.value.plugins.support)
 const tickets=computed(()=>desk.value.tickets)
@@ -69,7 +69,7 @@ const meta=computed(()=>sla.value[selected.value])
 const slaLabel=m=>m.breached?'已超时':m.dueSoon?'即将超时':'SLA 正常'
 const owner=t=>sla.value[t.id]?.assignedName||customers.value.get(t.assignee)?.name||t.assignee||'未分配'
 watch(tickets,async (_,old,cleanup)=>{
-  if(!staff||props.preview)return
+  if(!__STAFF__||!staff||props.preview)return
   let stale=false
   cleanup(()=>{stale=true})
   try{
@@ -78,6 +78,7 @@ watch(tickets,async (_,old,cleanup)=>{
   }catch{if(!stale)sla.value={}}
 },{immediate:true})
 async function transfer(){
+  if(!__STAFF__)return
   assigning.value=!assigning.value
   if(!assigning.value)return
   assignedUid.value=meta.value?.assignedUid||current.value.assignee||''
@@ -145,7 +146,7 @@ async function read(id){
   error.value=''
   loading.value=true
   try{
-    const rows=props.preview?sampleThread(id,staff):(await api((staff?'/admin':'')+'/tickets/'+encodeURIComponent(id))).messages
+    const rows=props.preview?sampleThread(id,staff):(await api((__STAFF__&&staff?'/admin':'')+'/tickets/'+encodeURIComponent(id))).messages
     if(seq===sequence)thread.value=rows
   }catch(e){if(seq===sequence)error.value=e.message}
   finally{if(seq===sequence)loading.value=false}

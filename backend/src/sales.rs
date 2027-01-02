@@ -108,6 +108,12 @@ async fn quote(t: &mut Tx<'_>, uid: &str, qid: &str) -> Result<V> {
     Ok(a)
 }
 async fn valid(t: &mut Tx<'_>, s: &App, a: &V, issued: bool) -> Result<V> {
+    if native::is(a){
+        if a["instanceId"].is_string(){return Ok(a["_native"].clone())}
+        let current=parse(scalar("SELECT body FROM offers WHERE id=? FOR UPDATE").bind(st(a,"offerId")).fetch_optional(&mut **t).await?.ok_or_else(missing)?)?;
+        if current!=a["_native"]||!commerce_ops::visible(&current,true){return Err(conflict())}
+        return Ok(current)
+    }
     let o = parse(
         scalar("SELECT body FROM offers WHERE id=? LOCK IN SHARE MODE")
             .bind(st(a, "offerId"))
@@ -122,11 +128,13 @@ async fn valid(t: &mut Tx<'_>, s: &App, a: &V, issued: bool) -> Result<V> {
         if o["charge"]!="package_traffic" || fee != num(a,"unitSetup")
             || fee * num(a,"quantity") != num(a,"trafficPackAmount") { return Err(conflict()); }
     }
+    connections::active(t,st(a,"_merchant")).await?;
+    if a["instanceId"].is_null()&&!rain::catalog::available(&o){return Err(bad("暂时缺货，请刷新"))}
     if (!issued && a["version"] != o["version"])
         || (!issued && a["dataDisks"].as_array().is_some_and(|d| !d.is_empty()) && num(a,"dataDiskAmount")<=0)
         || a["_pid"] != o["pid"]
         || a["_merchant"] != o["merchant"]
-        || (a["_merchant"] != s.merchant && a["_merchant"] != rain::MERCHANT)
+        || (a["_merchant"] != s.merchant && a["_merchant"] != rain::MERCHANT && !connections::dynamic(st(a,"_merchant")))
         || o["stale"] != false
         || a["instanceId"].is_null() && o["active"] != true
     {
@@ -174,7 +182,7 @@ async fn add(t: &mut Tx<'_>, s: &App, uid: &str, v: &V) -> Result<V> {
         .await?;
     Ok(json!({"id":cid}))
 }
-async fn order(t: &mut Tx<'_>, s: &App, uid: &str, v: &V) -> Result<V> {
+pub(crate) async fn order(t: &mut Tx<'_>, s: &App, uid: &str, v: &V) -> Result<V> {
     let mut quantities = std::collections::BTreeMap::<String, (i64, i64)>::new();
     let mut require_kyc = false;
     let oid = id("B");
@@ -210,7 +218,17 @@ async fn order(t: &mut Tx<'_>, s: &App, uid: &str, v: &V) -> Result<V> {
     let mut units = 0;
     let mut rid = None;
     for qid in ids {
-        let a = quote(t, uid, &qid).await?;
+        let mut a = quote(t, uid, &qid).await?;
+        if rain::after::only()&&!rain::after::orderable(&a){return Err(missing())}
+        if rain::after::is(&a){
+            if !rain::after::accepting()||rain::wire::blocked(t).await?{return Err(bad("当前暂停接单"))}
+            if v["afterAck"].as_str().is_none() || v["afterAck"]!=a["afterSale"]["version"] {return Err(bad("请阅读并确认最新售后条款"))}
+            a["afterSale"]["acceptedAt"]=json!(now());
+        }
+        if rain::trial::is(&a){
+            rain::trial::reprice(&a,true).await?;
+            if a["rainMode"]=="trial"{rain::allow(s,"rainyun").await?;rain::trial::claim(t,uid,&oid,&a).await?;}
+        }
         let offer = valid(t, s, &a, false).await?;
         require_kyc |= offer["requireKyc"] == true;
         if let Some(i) = a["instanceId"].as_str() {
@@ -221,6 +239,7 @@ async fn order(t: &mut Tx<'_>, s: &App, uid: &str, v: &V) -> Result<V> {
                 .await?
                 .ok_or_else(missing)?;
             if r.get::<Option<String>, _>("pending").is_some()
+                || (connections::dynamic(st(&a,"_merchant")) && !connections::renewable(&parse(r.get(0))?,&a))
                 || parse(r.get(0))?["policy"]["renew"]==false
                 || parse(r.get(0))?["expires"] != a["before"]
             {
@@ -257,9 +276,13 @@ async fn order(t: &mut Tx<'_>, s: &App, uid: &str, v: &V) -> Result<V> {
         amount += num(&a, "amount");
         items.push(a);
     }
+    let trial=items.iter().any(rain::trial::is);
+    if trial && (items.len()!=1||units!=1||!st(v,"couponCode").is_empty()){return Err(bad("试用与转正请单独结算，不可叠加优惠券"))}
+    let own=items.iter().any(native::is);
+    if own && (items.len()!=1||units!=1){return Err(bad("自营主机请逐台结算"))}
     enterprise_kyc::check_order_identity_gate(&s.db, uid, require_kyc).await?;
     for (offer_id, (count, max)) in quantities {
-        commerce_ops::check_per_user_limit(t, uid, &offer_id, count, max).await?;
+        if !own {commerce_ops::check_per_user_limit(t, uid, &offer_id, count, max).await?;}
     }
     let code = match v.get("couponCode") {
         None | Some(V::Null) => "",
@@ -287,7 +310,7 @@ async fn order(t: &mut Tx<'_>, s: &App, uid: &str, v: &V) -> Result<V> {
     } else {
         coupons::redeem_in_tx(t, uid, &oid, code, amount, list_total).await?
     };
-    let paid = coupons::allocate(&prices, discount)?;
+    let paid = if (own||trial) && amount==0 && code.is_empty(){vec![0]}else{coupons::allocate(&prices,discount)?};
     amount -= discount;
     let mut start = 0;
     for line in &mut items {
@@ -310,8 +333,10 @@ async fn order(t: &mut Tx<'_>, s: &App, uid: &str, v: &V) -> Result<V> {
                 let stem: String = st(line, "_alias").chars().take(61).collect();
                 job_line["_alias"] = json!(format!("{stem}-{}", index + 1));
             }
+            let jid=id("J");
+            if own {native::reserve(t,uid,line,&jid).await?}
             q("INSERT INTO jobs(id,order_id,uid,unit_no,price,cost,state,step,payload,receipt,updated,due) VALUES(?,?,?,?,?,?,'unpaid','待支付',?,'{}',?,?)")
-                .bind(id("J")).bind(&oid).bind(uid).bind((start+index+1) as i64).bind(*price).bind(num(line,"_cost"))
+                .bind(jid).bind(&oid).bind(uid).bind((start+index+1) as i64).bind(*price).bind(num(line,"_cost"))
                 .bind(job_line.to_string()).bind(now()).bind(now()).execute(&mut **t).await?;
         }
         start = end;
@@ -321,9 +346,9 @@ async fn order(t: &mut Tx<'_>, s: &App, uid: &str, v: &V) -> Result<V> {
     let invoice =
         json!({"couponCode":code,"discountFen":discount,"listTotal":list_total,"total":amount});
     items[0]["invoice"] = invoice.clone();
-    if items.iter().any(|a| a["_merchant"]==rain::MERCHANT) {
+    if items.iter().any(|a| a["_merchant"]==rain::MERCHANT || connections::dynamic(st(a,"_merchant"))) {
         checkout::available(t,&items,false).await?;
-        if !(1..=100_000_000).contains(&amount) {return Err(bad("请拆分订单后支付"));}
+        if !(trial&&amount==0) && !(1..=100_000_000).contains(&amount) {return Err(bad("请拆分订单后支付"));}
     }
     let label = if units == 1 {
         st(&items[0], "name").to_owned()
@@ -340,6 +365,8 @@ async fn order(t: &mut Tx<'_>, s: &App, uid: &str, v: &V) -> Result<V> {
         .bind(amount)
         .execute(&mut **t)
         .await?;
+    if trial && amount==0 && gate::auto_config(&s.db).await?["enabled"]==true {change(t,s,uid,&oid,true).await?;}
+    if own && amount==0 {native::paid(t,uid,&oid,0).await?;}
     audit(t, uid, "提交订单", &oid, kind).await?;
     Ok(json!({"id":oid,"couponCode":code,"discountFen":discount,"listTotal":list_total,"total":amount}))
 }
@@ -351,6 +378,8 @@ pub async fn cancel(t: &mut Tx<'_>, actor: &str, oid: &str, state: &str) -> Resu
         .await?;
     if changed.rows_affected()!=1 {return Err(conflict());}
     coupons::restore_in_tx(t,oid).await?;
+    q("UPDATE rain_claims SET until_ms=-1 WHERE oid=? AND until_ms=0").bind(oid).execute(&mut **t).await?;
+    q("UPDATE host_allocations a JOIN jobs j ON j.id=a.job_id SET a.state='released' WHERE j.order_id=? AND a.state='unpaid'").bind(oid).execute(&mut **t).await?;
     q("UPDATE invoices SET cancelled=total WHERE order_id=?")
         .bind(oid)
         .execute(&mut **t)
@@ -367,7 +396,7 @@ pub async fn cancel(t: &mut Tx<'_>, actor: &str, oid: &str, state: &str) -> Resu
         .await?;
     audit(t, actor, state, oid, "").await
 }
-async fn change(t: &mut Tx<'_>, s: &App, uid: &str, oid: &str, pay: bool) -> Result<V> {
+pub(crate) async fn change(t: &mut Tx<'_>, s: &App, uid: &str, oid: &str, pay: bool) -> Result<V> {
     let r = q("SELECT state,total,expires,items FROM orders WHERE uid=? AND id=? FOR UPDATE")
         .bind(uid)
         .bind(oid)
@@ -385,8 +414,31 @@ async fn change(t: &mut Tx<'_>, s: &App, uid: &str, oid: &str, pay: bool) -> Res
         cancel(t, uid, oid, "已取消").await?;
         return Ok(json!({"id":oid}));
     }
+    if native::is(&parse(r.get(3))?[0]){
+        if r.get::<i64,_>(2)<=now(){return Err(conflict())}
+        return native::paid(t,uid,oid,r.get(1)).await
+    }
     if vals(&parse(r.get(3))?)?.iter().any(checkout::supported) {
-        let total=checkout::check(t,uid,oid,"待支付").await?;
+        let total=checkout::check(t,uid,oid,"待支付",true).await?;
+        let items=parse(r.get(3))?;
+        if let [line]=vals(&items)?.as_slice() {
+            rain::trial::reprice(line,false).await?;
+            let auto=rain::trial::is(line) && line["rainMode"]=="trial" && (rain::after::is(line)||!gate::rain_scope(s,uid,oid,line));
+            if !auto && rain::trial::is(line) && !gate::rain_scope(s,uid,oid,line){return Err(bad("试用采购尚未授权，未扣款"))}
+            if auto || gate::rain_scope(s,uid,oid,line) {
+                let jobs=q("SELECT id,payload,cost,price FROM jobs WHERE order_id=? AND uid=? AND state='unpaid' FOR UPDATE")
+                    .bind(oid).bind(uid).fetch_all(&mut **t).await?;
+                let [job]=jobs.as_slice() else {return Err(conflict())};
+                let mut payload=parse(job.get("payload"))?;
+                let cost=job.get("cost");
+                pricing::guard_job(t,&payload,cost,job.get("price")).await?;
+                if auto {gate::auto_reserve(t,job.get("id"),oid,&mut payload,cost).await?}else{gate::reserve(t,s,job.get("id"),uid,oid,&payload,"web",cost).await?;}
+                let result=checkout::hold(t,uid,oid,total,"余额支付").await?;
+                q("UPDATE jobs SET state='ready',step='待采购',due=? WHERE id=? AND state='manual'")
+                    .bind(now()).bind(job.get::<&str,_>("id")).execute(&mut **t).await?;
+                return Ok(result)
+            }
+        }
         return checkout::hold(t,uid,oid,total,"余额支付").await;
     }
     if !s.procurement.allows(uid, oid) {
@@ -398,7 +450,7 @@ async fn change(t: &mut Tx<'_>, s: &App, uid: &str, oid: &str, pay: bool) -> Res
     for item in vals(&parse(r.get(3))?)? {
         valid(t, s, item, true).await?;
     }
-    let rows=q("SELECT id,price,cost FROM jobs WHERE order_id=? AND state='unpaid' ORDER BY unit_no FOR UPDATE").bind(oid).fetch_all(&mut **t).await?;
+    let rows=q("SELECT id,price,cost,payload FROM jobs WHERE order_id=? AND state='unpaid' ORDER BY unit_no FOR UPDATE").bind(oid).fetch_all(&mut **t).await?;
     let total = r.get::<i64, _>(1);
     let cost = rows.iter().map(|r| r.get::<i64, _>(2)).sum::<i64>();
     if (matches!(s.procurement, Procurement::Trial { .. }) && rows.len() != 1)
@@ -407,6 +459,10 @@ async fn change(t: &mut Tx<'_>, s: &App, uid: &str, oid: &str, pay: bool) -> Res
         || rows.iter().map(|r| r.get::<i64, _>(1)).sum::<i64>() != total
     {
         return Err(bad("订单超出当前采购限额"));
+    }
+    if !cfg!(feature="lab") {
+        if rows.len()!=1 {return Err(bad("采购授权仅限单台"))}
+        gate::reserve(t,s,rows[0].get(0),uid,oid,&parse(rows[0].get("payload"))?,"web",cost).await?;
     }
     for job in &rows {
         let j = job.get::<String, _>(0);
@@ -477,6 +533,11 @@ pub async fn write(s: &App, uid: &str, method: &str, p: &[&str], key: &str, v: &
         return parse(old);
     }
     let res = match (method, p) {
+        ("POST", ["native","quote"])=>native::quote(&mut t,uid,v).await?,
+        ("POST", ["native","files"])=>native::action(&mut t,uid,v,false).await?,
+        ("POST", ["admin","native","node"])=>native::save(&mut t,uid,v).await?,
+        ("POST", ["admin","native","action"])=>{auth::confirm_sensitive(s,uid,v).await?;native::action(&mut t,uid,v,true).await?},
+        ("POST", ["admin","offers",oid]) if v["supplier"]=="native"=>native::edit(&mut t,uid,oid,v).await?,
         ("POST", ["exchange"]) => exchange::publish(&mut t,uid,v).await?,
         ("POST", ["exchange",lid,act @ ("withdraw"|"buy")]) => exchange::change(Some(s),&mut t,uid,lid,act,v).await?,
         ("POST", ["admin","exchange",lid,act @ ("approve"|"reject")]) => exchange::change(Some(s),&mut t,uid,lid,act,v).await?,
@@ -543,7 +604,10 @@ pub async fn write(s: &App, uid: &str, method: &str, p: &[&str], key: &str, v: &
         ("POST", ["admin", "offers", oid]) => {
             market::edit(&mut t, &s.merchant, uid, oid, v).await?
         }
-        ("POST", ["admin", "credits"]) => credit(&mut t, uid, v, None).await?,
+        ("POST", ["admin", "credits"]) => {
+            if field(v,"reference",96)?.to_ascii_lowercase().starts_with("legacy-"){return Err(bad("历史余额请使用专用入口"))}
+            credit(&mut t, uid, v, None).await?
+        },
         ("POST", ["admin", "credits", cid, "reverse"]) => credit(&mut t, uid, v, Some(cid)).await?,
         ("POST", ["cart", "lines"]) => add(&mut t, s, uid, v).await?,
         ("DELETE", ["cart", "lines", cid]) => {
@@ -552,7 +616,7 @@ pub async fn write(s: &App, uid: &str, method: &str, p: &[&str], key: &str, v: &
         }
         ("POST", ["orders",oid,"offline"]) if *v==json!({}) => checkout::offline(&mut t,uid,oid).await?,
         ("POST", ["admin","orders",oid,"offline"]) => checkout::review(&mut t,uid,oid,v).await?,
-        ("POST", ["admin","jobs",jid,"manual"]) => worker::manual(&mut t,uid,jid,v).await?,
+        ("POST", ["admin","jobs",jid,"manual"]) => worker::manual(s,&mut t,uid,jid,v).await?,
         ("POST", ["orders"]) => order(&mut t, s, uid, v).await?,
         ("POST", ["orders", oid, action @ ("pay" | "cancel")]) if *v==json!({}) => {
             change(&mut t, s, uid, oid, *action == "pay").await?
@@ -567,4 +631,55 @@ pub async fn write(s: &App, uid: &str, method: &str, p: &[&str], key: &str, v: &
         .await?;
     t.commit().await?;
     Ok(res)
+}
+
+#[tokio::test]
+#[ignore="fresh rustidc_test_* MySQL database and isolated config required"]
+async fn rain_checkout_mysql()->Result<()> {
+    let db=MySqlPoolOptions::new().connect(&env::var("ISOLATED_TEST_DATABASE_URL")?).await?;
+    anyhow::ensure!(scalar::<_,String>("SELECT DATABASE()").fetch_one(&db).await?.starts_with("rustidc_test_"));
+    anyhow::ensure!(secret("rainyun.key").as_deref()==Some("fixture"));
+    migrate(&db).await?;
+    let uid=id("U");
+    let oid=id("B");
+    let s=Arc::new(Server{db:db.clone(),mofang:false,catalog_key:"catalog",provider_name:"fixture",up:None,
+        origin:String::new(),procurement:Procurement::Trial{user:uid.clone(),order:oid.clone()},limit:3000,merchant:"fixture".into(),
+        guest_slots:tokio::sync::Semaphore::new(1),hash_slots:tokio::sync::Semaphore::new(1),remote_slots:tokio::sync::Semaphore::new(1)});
+    let line=json!({"name":"host","quantity":1,"amount":3000,"_cost":1950,"_merchant":"rainyun","_pid":"ry.rcs.1197",
+        "family":"rcs","period":"monthly","options":{"ip":"ipv4","os":"152","disk_type":"ssd","add_disk_size":"0"},
+        "ipCount":1,"offerId":"o","zone":"cn-hk1","version":1});
+    let grant=json!({"merchant":"rainyun","uid":uid,"orderId":oid,"action":"create","channel":"web","dailyFen":1950,
+        "proofKind":"expense","offerId":"o","pid":"ry.rcs.1197","keyPairId":7,"zone":"hk"});
+    let file=config_root().join("purchase_grant");
+    std::fs::OpenOptions::new().write(true).create_new(true).open(&file)?;
+    struct RemoveGrant(PathBuf);
+    impl Drop for RemoveGrant {fn drop(&mut self){let _=std::fs::remove_file(&self.0);}}
+    let _guard=RemoveGrant(file.clone());
+    std::fs::write(&file,grant.to_string())?;
+    assert!(!gate::rain_scope(&s,"other",&oid,&line));
+    for (field,v) in [("quantity",json!(2)),("ipCount",json!(2)),("couponCode",json!("sale")),("trafficPackGB",json!(10)),("dataDisks",json!([{}]))]{
+        let mut bad=line.clone();bad[field]=v;assert!(!gate::rain_scope(&s,&uid,&oid,&bad));
+    }
+    let mut t=db.begin().await?;
+    q("INSERT INTO users VALUES(?,'buyer@example.test','buyer','','user',0),('a','a@example.test','a','','admin',0)")
+        .bind(&uid).execute(&mut *t).await?;
+    q("INSERT INTO wallets(uid,balance) VALUES(?,3000)").bind(&uid).execute(&mut *t).await?;
+    q("INSERT INTO offers VALUES('o','ry.rcs.1197',?,1,0)").bind(json!({"active":true,"stale":false,"merchant":"rainyun","family":"rcs","pid":"ry.rcs.1197","version":1,"stock":1}).to_string()).execute(&mut *t).await?;
+    q("INSERT INTO orders(id,uid,label,kind,state,total,items,created,expires) VALUES(?,?,'fixture','新购','待支付',3000,?,?,?)")
+        .bind(&oid).bind(&uid).bind(json!([line]).to_string()).bind(now()).bind(now()+60000).execute(&mut *t).await?;
+    q("INSERT INTO jobs(id,order_id,uid,unit_no,price,cost,state,step,payload,receipt,updated,due) VALUES('j',?,?,1,3000,1950,'unpaid','待支付',?,'{}',0,0)")
+        .bind(&oid).bind(&uid).bind(line.to_string()).execute(&mut *t).await?;
+    q("INSERT INTO procurement_gates(merchant,checked) VALUES('rainyun',?)").bind(now()).execute(&mut *t).await?;
+    assert!(change(&mut t,&s,&uid,&oid,true).await.is_err());
+    q("INSERT INTO users VALUES('b','b@example.test','b','','admin',0)").execute(&mut *t).await?;
+    assert!(change(&mut t,&s,&uid,&oid,true).await.is_err());
+    q("UPDATE procurement_gates SET balance=11950").execute(&mut *t).await?;
+    change(&mut t,&s,&uid,&oid,true).await?;
+    assert!(change(&mut t,&s,&uid,&oid,true).await.is_err());
+    assert_eq!(scalar::<_,String>("SELECT state FROM jobs WHERE id='j'").fetch_one(&mut *t).await?,"ready");
+    assert_eq!(scalar::<_,i64>("SELECT cost FROM procurement_reserves WHERE job_id='j'").fetch_one(&mut *t).await?,1950);
+    assert_eq!(scalar::<_,i64>("SELECT frozen FROM wallets WHERE uid=?").bind(&uid).fetch_one(&mut *t).await?,3000);
+    assert_eq!(scalar::<_,i64>("SELECT COUNT(*) FROM ledger").fetch_one(&mut *t).await?,1);
+    t.rollback().await?;
+    Ok(())
 }

@@ -1,0 +1,58 @@
+.native-area,.native-grid,.native-form,.native-scroll,.native-card{display:grid;min-width:0;gap:14px;grid-template-columns:minmax(0,1fr)}
+.native-area{margin-bottom:18px}
+.native-grid{grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr))}
+.native-card{padding:18px;background:var(--surface);border:1px solid var(--stroke);border-radius:12px;align-content:start;overflow-wrap:anywhere}
+.native-scroll{max-height:min(680px,calc(100dvh - 220px));overflow:auto;overscroll-behavior:contain;padding:2px 8px 8px 2px}
+.native-tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0;overflow-wrap:anywhere}
+.native-tools>strong,.native-tools>h2,.native-tools>[role=alert]{margin-right:auto}
+.native-grid label{display:grid;gap:5px;min-width:0}
+.native-form :is(label,.native-tools)>input:not([type=checkbox]){font:inherit;min-width:0;max-width:100%;padding:8px 10px;border:1px solid var(--stroke);background:var(--surface);color:inherit;border-radius:7px}
+:is(.native-area,.native-form) :is(h2,h3,p){margin:0;line-height:1.55}
+:is(.native-area,.native-form) h2{font-size:19px}
+:is(.native-area,.native-form) h3{font-size:15px}
+:is(.native-area,.native-form) p{color:var(--sub);font-size:13px}
+.native-warn{color:var(--td-error-color)!important;overflow-wrap:anywhere}
+@media(max-width:600px){.native-card{padding:14px}.native-scroll{max-height:calc(100dvh - 235px)}.native-tools{gap:8px}}
+.native-tools>label{min-width:0;max-width:100%}
+.native-tools input[type=file]{display:block;width:100%;box-sizing:border-box;margin-top:5px}
+.native-form .native-scroll{gap:16px;align-content:start}
+.native-form .native-grid{align-items:start}
+.native-form small{color:var(--sub);font-size:12px;line-height:1.55}
+.native-form summary{cursor:pointer;color:var(--td-brand-color)}
+.native-form details>*+*{margin-top:12px}
+.native-form label>input:not([type=checkbox]){width:100%;box-sizing:border-box}
+.native-stack,.native-plans,.native-spec{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;min-width:0;align-content:start}
+.native-pair{grid-template-columns:repeat(auto-fit,minmax(min(345px,100%),1fr));gap:26px;padding:24px}
+.native-stack a{color:var(--td-brand-color);text-decoration:none}
+.native-stack strong{font-weight:600}
+.native-stack>.native-tools:first-child strong{font-size:16px}
+.native-drop{display:grid;justify-items:center;gap:12px;padding:26px 12px;border:1px dashed var(--td-component-border);border-radius:8px;background:var(--td-bg-color-secondarycontainer)}
+.native-plans{grid-template-columns:repeat(auto-fit,minmax(min(315px,100%),1fr))}
+.native-spec{grid-template-columns:repeat(2,minmax(0,1fr));margin:0;gap:8px 18px;font-size:13px}
+.native-spec div{display:flex;justify-content:space-between;gap:6px;padding-block:5px;border-bottom:1px solid var(--stroke)}
+.native-spec dt{color:var(--sub)}
+.native-spec dd{margin:0;font-weight:500}
+@media(max-width:600px){.native-pair{padding:14px;gap:18px}.native-spec{gap:6px 12px}}
+.t-dialog.t-dialog--default>.t-dialog__body:has(>.native-form){max-height:none;overflow:visible}
+.native-form{max-height:calc(100dvh - 156px);grid-template-rows:minmax(0,1fr) auto}
+.native-form>.native-scroll{min-height:0}
+.native-form>.native-tools{justify-content:flex-end}
+.native-form>.native-tools [role=alert]{max-height:65px;overflow:auto}
+.native-drop progress{accent-color:var(--td-brand-color);max-width:100%}
+.native-form .t-checkbox,.native-form .t-checkbox__label{height:auto;white-space:normal;line-height:1.55}
+.native-form .t-checkbox{align-items:flex-start}
+.native-form .native-grid>label{grid-template-columns:minmax(0,1fr)}
+.native-form .native-grid .t-select__wrap,.native-form .native-grid .t-input,.native-form .native-grid .t-select,.native-form .native-grid .t-select-input{min-width:0;width:100%;max-width:100%;box-sizing:border-box}
+.native-form label>input:not([type=checkbox]){height:var(--td-comp-size-m,32px);padding:0 10px}
+@media(pointer:coarse){.native-form label>input:not([type=checkbox]){height:38px}}
+
+.native-form .native-period>input[type=number]{box-sizing:border-box;flex:0 1 152px;width:152px;height:var(--td-comp-size-m,32px);padding:0 10px}
+.native-form .native-period .t-button{height:var(--td-comp-size-m,32px)}
+.native-form p.native-tip{color:var(--td-brand-color)}
+@media(pointer:coarse){.native-form .native-period>input[type=number],.native-form .native-period .t-button{height:38px}}
+
+.native-head{grid-template-columns:minmax(0,1fr) auto;align-items:center}
+.native-head h1{margin:0 0 4px;font-size:20px;line-height:1.4}
+.native-empty{justify-items:center;text-align:center;gap:10px;padding:44px 20px}
+.native-empty strong{font-size:16px;font-weight:600}
+.native-empty .t-button{margin-top:8px}

@@ -3,17 +3,21 @@
 use super::*;
 
 pub fn supported(line: &V) -> bool {
+    if connections::dynamic(st(line,"_merchant")) {
+        return (line["instanceId"].is_null() || (line["instanceId"].is_string() && num(line,"quantity")==1)) && num(line,"amount")>0 && !st(line,"offerId").is_empty()
+    }
     line["_merchant"] == rain::MERCHANT
         && matches!(st(line, "family"), "rcs" | "rgs" | "rbm" | "ros")
         && (line["instanceId"].is_null()
             || (!st(line, "instanceId").is_empty() && num(line, "quantity") == 1
                 && num(line, "before") > 0 && !st(line, "externalId").is_empty()))
-        && num(line, "amount") > 0
+        && (num(line,"amount")>0 || (rain::trial::is(line)&&line["amount"]==0))
 }
 
 pub async fn available(t: &mut Tx<'_>, lines: &[V], issued: bool) -> Result<()> {
     let mut counts = std::collections::BTreeMap::new();
     for a in lines {
+        if rain::after::only()&&!rain::after::orderable(a){return Err(missing())}
         if !supported(a) {
             return Err(bad("请选择同类可订购的商品结算"));
         }
@@ -28,9 +32,12 @@ pub async fn available(t: &mut Tx<'_>, lines: &[V], issued: bool) -> Result<()> 
     for (offer, count) in counts {
         let o = parse(scalar("SELECT body FROM offers WHERE id=? FOR UPDATE")
             .bind(offer).fetch_optional(&mut **t).await?.ok_or_else(missing)?)?;
-        if (count > 0 && o["active"] != true) || o["stale"] != false || o["merchant"] != rain::MERCHANT
+        let dynamic=connections::dynamic(st(&o,"merchant"));
+        connections::active(t,st(&o,"merchant")).await?;
+        if (count > 0 && o["active"] != true) || o["stale"] != false || (!dynamic && o["merchant"] != rain::MERCHANT)
             || lines.iter().any(|a| st(a, "offerId")==offer &&
-                ((!issued && a["version"] != o["version"]) || a["_pid"] != o["pid"] || a["family"] != o["family"])) {
+                ((dynamic && (a["_fulfilment"]["connection"]!=o["merchant"] || a["_fulfilment"]["site"]!=o["_site"]
+                    || a["_fulfilment"]["pid"]!=o["remotePid"])) || a["_merchant"]!=o["merchant"] || ((!issued || dynamic) && a["version"] != o["version"]) || a["_pid"] != o["pid"] || a["family"] != o["family"])) {
             return Err(fail(409,"STALE","商品已更新，请重新选择配置"));
         }
         if count == 0 { continue; }
@@ -68,7 +75,10 @@ fn expiry_requires_submitted_proof() {
     assert!(!expired(10, 11, true));
 }
 
-pub async fn check(t: &mut Tx<'_>, uid: &str, oid: &str, state: &str) -> Result<i64> {
+pub fn balance_only(line:&V)->bool{
+    rain::trial::is(line) || connections::dynamic(st(line,"_merchant")) && line["instanceId"].is_string()
+}
+pub async fn check(t: &mut Tx<'_>, uid: &str, oid: &str, state: &str, wallet:bool) -> Result<i64> {
     let sql = format!("SELECT id,state,total,expires,items,CAST({PENDING_PROOF} AS SIGNED) AS pending_proof
                        FROM orders o WHERE uid=? AND id=? FOR UPDATE");
     let r = q(&sql)
@@ -82,17 +92,20 @@ pub async fn check(t: &mut Tx<'_>, uid: &str, oid: &str, state: &str) -> Result<
     }
     let items = parse(r.get("items"))?;
     let lines = vals(&items)?;
+    if !wallet && lines.iter().any(balance_only){return Err(conflict())}
     let total = r.get::<i64,_>("total");
-    if lines.is_empty() || !(1..=100_000_000).contains(&total)
+    if lines.is_empty() || (!(1..=100_000_000).contains(&total) && !(lines.len()==1 && rain::trial::is(&lines[0]) && total==0))
         || lines.iter().map(|a| num(a,"amount")).sum::<i64>() != total {
         return Err(bad("请拆分订单后支付"));
     }
     available(t, lines, true).await?;
     for line in lines.iter().filter(|a| !a["instanceId"].is_null()) {
         let body = parse(scalar("SELECT body FROM instances WHERE id=? AND uid=? AND pending=? AND external_id=? FOR UPDATE")
-            .bind(st(line,"instanceId")).bind(uid).bind(oid).bind(st(line,"externalId"))
+            .bind(st(line,"instanceId")).bind(uid).bind(oid).bind(connections::scoped(st(line,"_merchant"),st(line,"externalId")))
             .fetch_optional(&mut **t).await?.ok_or_else(conflict)?)?;
-        if !rain::renewable(&body, line) || body["expires"] != line["before"] {
+        if balance_only(line)&&!rain::trial::is(line){
+            if !connections::renewable(&body,line){return Err(conflict())}
+        }else if !rain::renewable(&body, line) || body["expires"] != line["before"] {
             return Err(conflict());
         }
     }
@@ -107,14 +120,21 @@ pub async fn check(t: &mut Tx<'_>, uid: &str, oid: &str, state: &str) -> Result<
 }
 
 pub async fn hold(t: &mut Tx<'_>, uid: &str, oid: &str, total: i64, method: &str) -> Result<V> {
-    let rows = q("SELECT id,price FROM jobs WHERE order_id=? AND uid=? AND state='unpaid' ORDER BY unit_no FOR UPDATE")
+    let rows = q("SELECT id,price,payload,cost FROM jobs WHERE order_id=? AND uid=? AND state='unpaid' ORDER BY unit_no FOR UPDATE")
         .bind(oid).bind(uid).fetch_all(&mut **t).await?;
     if rows.is_empty() || rows.iter().map(|r| r.get::<i64,_>("price")).sum::<i64>()!=total {
         return Err(conflict());
     }
     for r in rows {
+        let payload=parse(r.get("payload"))?;
+        if connections::dynamic(st(&payload,"_merchant")){
+            connections::active(t,st(&payload,"_merchant")).await?;
+            pricing::guard_job(t,&payload,r.get("cost"),r.get("price")).await?;
+        }
+        if rain::trial::is(&payload)&&total==0{continue}
         let key = format!("hold-{}",r.get::<String,_>("id"));
         sales::post(t,uid,&key,Some(oid),"冻结",method,0,r.get("price")).await?;
+        if rain::after::only()&&payload["instanceId"].is_string(){rain::after::renewal_due(t,oid,num(&payload,"before")).await?}
     }
     q("UPDATE orders SET state='待开通',paid=?,held=total WHERE id=?")
         .bind(now()).bind(oid).execute(&mut **t).await?;
@@ -125,7 +145,7 @@ pub async fn hold(t: &mut Tx<'_>, uid: &str, oid: &str, total: i64, method: &str
 }
 
 pub async fn offline(t: &mut Tx<'_>, uid: &str, oid: &str) -> Result<V> {
-    check(t,uid,oid,"待支付").await?;
+    check(t,uid,oid,"待支付",false).await?;
     q("UPDATE orders SET state='待核款' WHERE id=?")
         .bind(oid).execute(&mut **t).await?;
     audit(t,uid,"申请线下付款",oid,"").await?;
@@ -142,7 +162,7 @@ pub async fn review(t: &mut Tx<'_>, actor: &str, oid: &str, v: &V) -> Result<V> 
         audit(t,actor,"驳回线下付款",oid,field(v,"reason",200)?).await?;
         return Ok(json!({"id":oid}));
     }
-    let total=check(t,&uid,oid,"待核款").await?;
+    let total=check(t,&uid,oid,"待核款",false).await?;
     if v["decision"]!="received" || num(v,"receivedFen")!=total {
         return Err(bad("请核对实际收款金额"));
     }

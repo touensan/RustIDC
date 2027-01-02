@@ -42,7 +42,7 @@ const branches = computed(() => [
 ].filter(branch => branch.children.length))
 const sections = computed(() => [
   { title: '', entries: c.sandbox ? [leaf('home'), leaf('tickets')] : [leaf('home'),leaf('tickets'),leaf('messages'),leaf('help')] },
-  { title: '产品与服务', entries: [...branches.value,...(c.sandbox?[]:[leaf('exchange','交易市场','Cart')])] },
+  { title: '产品与服务', entries: [...branches.value,...(!c.db.visitor&&!c.sandbox?[leaf('hosting','网站主机','Internet')]:[]),...(c.sandbox?[]:[leaf('exchange','交易市场','Cart')])] },
   { title: '账户', entries: [
     leaf('account'), ...(!c.sandbox?[leaf('promotion'),leaf('developer','API 管理','Secured')]:[]), ...(!c.db.visitor && !c.sandbox ? [leaf('account/identity','实名认证','Certificate')] : []), leaf('finance/flows','我的钱包','Wallet'), leaf('finance','我的订单','FilePaste'), ...(!c.sandbox?[leaf('account/settings','账户设置','Setting')]:[]), ...(c.sandbox ? [leaf('logs')] : []),
   ] },

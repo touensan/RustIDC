@@ -122,6 +122,10 @@ fn finish(o: &mut V, cancelled: bool) {
 }
 
 fn transition(o: &mut V, p: &V, at: i64) -> Option<&'static str> {
+    if o["rainTrial"]["enabled"]==true{
+        if active(o)&&due(num(o,"expires"),0,at){suspend(o,"overdue",at);return Some("auto_suspended")}
+        return None
+    }
     if terminal(o) || o["suspendExempt"] == true || !due(num(o, "expires"), 0, at) {
         return None;
     }
@@ -257,6 +261,7 @@ impl Instance {
 async fn process_expiry(db: &Pool, rid: &str, reminders: bool) -> Result<bool> {
     let mut t = db.begin().await?;
     let mut i = Instance::lock(&mut t, rid).await?;
+    if i.body["merchant"]=="native"{return Ok(false)}
     // A policy change disabling reclamation must also affect an already running batch.
     let raw: Option<String> =
         scalar("SELECT body FROM config_store WHERE item=? LOCK IN SHARE MODE")
@@ -417,8 +422,12 @@ pub async fn customer_cancel_request(s: &App, uid: &str, rid: &str, v: &V) -> Re
     let reason = field(v, "reason", 400)?;
     let mut t = s.db.begin().await?;
     let i = Instance::lock(&mut t, rid).await?;
+    if i.body["merchant"]=="native"{return Err(conflict())}
     if uid != i.uid {
         return Err(missing());
+    }
+    if rain::after::is(&i.body)&&(rain::after::restricted(&i.body)||mode!="end_of_period"){
+        return Err(bad("确认收货并完成续费后才可申请到期退订"));
     }
     if terminal(&i.body) || q("SELECT id FROM exchange_items WHERE rid=? AND state IN ('listed','review') LIMIT 1 FOR UPDATE")
         .bind(rid).fetch_optional(&mut *t).await?.is_some()
@@ -624,6 +633,7 @@ pub async fn admin_instance_lifecycle(s: &App, uid: &str, rid: &str, v: &V) -> R
     }
     let mut t = s.db.begin().await?;
     let mut i = Instance::lock(&mut t, rid).await?;
+    if i.body["merchant"]=="native"{return Err(conflict())}
     i.check_expected(v)?;
     if terminal(&i.body) {
         return Err(conflict());
@@ -809,6 +819,7 @@ pub async fn execute_task(s: &App, code: &str, trigger_by: &str) -> Result<V> {
 }
 
 pub async fn tick_scheduler(s: &App) {
+    if gate::observe(s).await.is_err(){eprintln!("scheduler: supplier balance unavailable")}
     let rows = scalar::<_, String>(
         "SELECT code FROM scheduled_tasks WHERE enabled=1
         AND (next_run_at IS NULL OR next_run_at<=?) ORDER BY next_run_at,code",
@@ -1026,4 +1037,21 @@ mod tests {
         assert!(!due(0, 0, DAY));
         assert!(!due(i64::MAX, 1, i64::MAX));
     }
+}
+
+pub(crate) async fn native_notice(t:&mut Tx<'_>,rid:&str,expires:i64,reason:&str)->Result<()> {
+    let i=Instance::lock(t,rid).await?;
+    let key=format!("native:{rid}:{expires}:{}", &hash(reason)[..8]);
+    let days=(expires-now()+DAY-1)/DAY;
+    if i.event(t,&key,"expiry_reminder",state(&i.body),reason,"","expiry_reminder",json!({"days":days,"daysLeft":days})).await?{
+        messages::push_system_in_tx(t,&i.uid,"order",reason,st(&i.body,"name"),rid).await?;
+    }
+    Ok(())
+}
+
+#[test]
+fn rain_trial_expiry(){
+    let mut i=json!({"rainTrial":{"enabled":true},"active":true,"status":"运行中","expires":1800000000000i64});
+    assert_eq!(transition(&mut i,&defaults(),1799999999999),None);
+    assert_eq!(transition(&mut i,&defaults(),1800000000000),Some("auto_suspended"));
 }

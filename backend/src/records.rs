@@ -39,7 +39,7 @@ fn source(kind: &str) -> Result<Source> {
         "jobs" => Source {
             overdue_before,
             table:"jobs j JOIN orders o ON o.id=j.order_id",key:"j.id",uid:"j.uid",time:"j.updated",state:"j.state",
-            columns:"j.id,j.unit_no AS unitNo,j.uid AS userId,j.order_id AS orderId,j.state AS status,j.step,j.remote_invoice AS externalId,j.err AS error,j.updated,j.cost,j.instance_id AS instanceId,j.receipt,j.payload,o.created",
+            columns:"j.id,j.unit_no AS unitNo,j.uid AS userId,j.order_id AS orderId,j.state AS status,j.step,j.remote_invoice AS externalId,j.err AS error,j.updated,j.cost,j.instance_id AS instanceId,j.receipt,j.payload,o.created,j.generation,j.attempts,(SELECT COUNT(*) FROM procurement_reserves pr WHERE pr.job_id=j.id) AS reserved",
             amount:Some("j.cost"),search:&["j.order_id","j.step","j.remote_invoice","j.err","j.instance_id","o.label"],
             csv:"id orderId unitNo externalId instanceId cost supplierPaid overdue status step updated error",
         },

@@ -129,7 +129,9 @@ fn sign(params: &Params, key: &str) -> String {
 }
 
 fn submit_url(c: &Config, oid: &str, fen: i64, subject: &str, channel:&str) -> Result<String> {
-    let site = endpoints::site()?;
+    submit_for_site(c,oid,fen,subject,channel,endpoints::site()?)
+}
+fn submit_for_site(c: &Config, oid: &str, fen: i64, subject: &str, channel:&str, site:&str) -> Result<String> {
     let mut p = Params::from([
         ("pid".into(), c.pid.clone()),
         ("type".into(), if channel=="wechat" {"wxpay"}else{"alipay"}.into()),
@@ -310,7 +312,7 @@ pub async fn purchase(s: &App, uid: &str, oid: &str) -> Result<V> {
     let state: String=scalar("SELECT state FROM orders WHERE uid=? AND id=? FOR UPDATE")
         .bind(uid).bind(oid).fetch_optional(&mut *t).await?.ok_or_else(missing)?;
     if !matches!(state.as_str(),"待支付"|"支付宝待付") {return Err(conflict());}
-    let amount=checkout::check(&mut t,uid,oid,&state).await?;
+    let amount=checkout::check(&mut t,uid,oid,&state,false).await?;
     let key=checkout::payment_key(oid);
     let payment=if state=="支付宝待付" {
         let r=q("SELECT CONVERT(id USING utf8mb4) AS id FROM epay_orders WHERE uid=? AND request_key=? AND pid=? AND amount=? AND paid_at IS NULL FOR UPDATE")
@@ -427,7 +429,7 @@ async fn settle_in_tx(t: &mut Tx<'_>, pid: &str, n: &Notice, compensation: bool)
         let sale = key.strip_prefix("sale:").filter(|oid| !oid.starts_with("closed:"));
         let mut reserve=false;
         if let Some(oid)=sale {
-            match checkout::check(t,&uid,oid,"支付宝待付").await {
+            match checkout::check(t,&uid,oid,"支付宝待付",false).await {
                 Ok(total) if total==amount => reserve=true,
                 // A verified payment must still reach the wallet after cancellation,
                 // expiry or a stock change. Never fulfil a stale order.
@@ -701,7 +703,14 @@ mod tests {
         let p = decode(url.split_once('?').unwrap().1.as_bytes()).unwrap();
         assert_eq!(p["money"], "10.01");
         assert_eq!(p["sign"], sign(&p, &c.key));
-        assert_eq!(p["notify_url"], "https://idc.example.invalid/api/v1/epay/notify");
+        for site in ["https://first.example","https://second.example:8443"] {
+            let url=submit_for_site(&c,ORDER,1001,SUBJECT,"alipay",site).unwrap();
+            let params=decode(url.split_once('?').unwrap().1.as_bytes()).unwrap();
+            for action in ["notify","return"] {
+                assert_eq!(params[&format!("{action}_url")],format!("{site}/api/v1/epay/{action}"));
+            }
+            assert_eq!(params["sign"],sign(&params,&c.key));
+        }
         assert!(verify(&c, &p).is_none());
     }
 

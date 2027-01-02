@@ -1,4 +1,5 @@
 <script setup>
+import TrialNotice from "./TrialNotice.vue"
 import { computed, reactive, ref, watch, nextTick } from 'vue'
 import { useCloud } from './cloud'
 import { money, time } from './model'
@@ -18,6 +19,7 @@ import { continueAfterLogin } from './purchaseIntent'
 import SystemPicker from './SystemPicker.vue'
 import NumberField from './NumberField.vue'
 import Quantity from './Quantity.vue'
+import ReturnRules from './ReturnRules.vue'
 
 const c = useCloud()
 const plans = computed(() => c.db.catalog.rcs.plans)
@@ -35,8 +37,19 @@ const browsing = ref('')
 const plan = computed(() => plans.value.find(o => o.id === (form.offerId || browsing.value)))
 const sameList=(a,b)=>a && b && ['category','family','region','group','charge'].every(k=>a[k]===b[k])
 const unavailable = computed(()=>!existing && (!form.offerId || soldOut(plan.value)))
-const heading = computed(()=> existing ? '续费云服务器' : (editing ? '编辑配置 · ' : '新购') + (plan.value?.category||'商品'))
-const periods=computed(()=>config.value?.periods||plan.value?.periods||[])
+const heading = computed(()=> existing ? '续费'+(existing.productCategory||'云服务器') : (editing ? '编辑配置 · ' : '新购') + (plan.value?.category||'商品'))
+const trial=ref(false)
+const trying=computed(()=>!!(trial.value&&plan.value?.rainTrial?.enabled&&!existing))
+const after=computed(()=>!trying.value&&!existing&&plan.value?.afterSale?.enabled?plan.value.afterSale:null)
+const accepted=ref(false)
+
+watch(()=>plan.value?.id,()=>trial.value=false)
+watch(trial,on=>{if(on){form.quantity=1;form.period='monthly';form.dataDisks=[];form.trafficPackGB=undefined;ipCount.value='1';coupon.value=null}})
+const periods=computed(()=>{
+  const rows=config.value?.periods||plan.value?.periods||[]
+  if(trying.value||existing?.rainTrial)return rows.filter(p=>p.code==='monthly')
+  return existing?.renewPeriod?rows.filter(p=>p.code===existing.renewPeriod):rows
+})
 const period = computed(() => periods.value.find(p => p.code === form.period))
 const restricted = computed(()=>isRain(plan.value))
 const renewPending = computed(() => existing && c.pending.find(o => o.resource === existing.id))
@@ -56,7 +69,7 @@ function changeMedia(value) {
 const ipLimit=computed(()=>config.value?.ipLimit || plan.value?.ipLimit || 1)
 const ipCount=ref('1')
 const dedicated=computed(()=>!!form.options.ip && form.options.ip!=='nat')
-const canBuy=computed(()=>restricted.value?isLive(plan.value):!!existing || c.db.visitor || c.db.purchaseEnabled)
+const canBuy=computed(()=>restricted.value?isLive(plan.value):!!existing || plan.value?.manualFulfilment || c.db.visitor || c.db.purchaseEnabled)
 function changeIp(id){
   if(form.options.ip===id)return
   form.options.ip=id
@@ -71,8 +84,10 @@ const groupOptions = computed(() => [
     o.values.length===1 && visibleOptions.value.some(k=>k.key==='add_disk_size' && hasDiskSlider(k)))),
 ])
 const dataRates = computed(()=>config.value?.dataDiskRates || [])
-const trafficOptions=computed(()=>!existing && restricted.value && ['rcs','rbm'].includes(plan.value?.family)
+const packTiers=computed(()=>!existing && !trying.value && restricted.value && ['rcs','rbm'].includes(plan.value?.family)
   && plan.value.charge==='package_traffic' && hw.value.traffic>0 ? hw.value.packs||[] : [])
+// After-sale orders open with the package quota only. Packs follow once the machine is kept.
+const trafficOptions=computed(()=>after.value?[]:packTiers.value)
 const pack=computed(()=>trafficOptions.value.find(p=>p.gb===form.trafficPackGB))
 const packCost=computed(()=>(pack.value?.fen||0)*form.quantity)
 const extras=p=>diskCost(p)+packCost.value
@@ -160,7 +175,7 @@ async function choose(o, initial) {
     form.dataDisks=[]
     form.trafficPackGB=undefined
     config.value=data
-    form.period=data.periods.some(p=>p.code===preferred)?preferred:data.periods[0].code
+    form.period=existing?.renewPeriod || (data.periods.some(p=>p.code===preferred)?preferred:data.periods[0].code)
     form.options=existing ? { ...existing.options } : Object.fromEntries((data.options || []).map(opt =>
       [opt.key, String(initial?.options?.[opt.key] ?? opt.default ?? opt.values?.[0]?.id ?? opt.min ?? '')]))
     // A deliberate model change silently carries over compatible options.
@@ -224,7 +239,7 @@ if (!existing && soldOut(first)) {
   }else browse(first)
 } else choose(first,source)
 const request = computed(() => ({
-  ...form, dataDisks:form.dataDisks.length?form.dataDisks:undefined, version:plan.value?.version,
+  ...form, customerTrial:trying.value||undefined,dataDisks:form.dataDisks.length?form.dataDisks:undefined, version:plan.value?.version,
   name:form.name.trim()||nameDefault,instanceId:existing?.id || undefined,
   ipCount:dedicated.value?Number(ipCount.value):undefined,
 }))
@@ -236,13 +251,32 @@ const problem=computed(()=>{
   return ''
 })
 const pricing=computed(()=>{
-  if(problem.value!==''||existing||!restricted.value)return null
+  if(problem.value!==''||existing||trying.value||after.value||!restricted.value)return null
   const {offerId,version,options,ipCount}=request.value
   return {offerId,version,options,ipCount}
 })
 const {prices,lists,payRateBps,details,termRow,current,total,failed,error:priceError}=useSalesPrice(pricing,periods,computed(()=>form.period),computed(()=>form.quantity),retry,c)
-const direct=computed(()=>existing || !restricted.value)
+const direct=computed(()=>trying.value || after.value || existing || !restricted.value)
 const err=computed(()=>problem.value||actionError.value||priceError.value)
+// Every term of an after-sale product is priced in one display-only read, so the
+// row never blanks while the signed quote for the chosen term is on its way.
+const termPrices=ref({})
+const termKey=computed(()=>problem.value===''&&after.value?JSON.stringify({offerId:form.offerId,version:plan.value.version,options:form.options}):'')
+watch([termKey,retry],([key],_,cleanup)=>{
+  if(!key)return
+  let stale=false
+  const timer=setTimeout(async()=>{
+    try{const row=await api('/public/terms',JSON.parse(key));if(!stale)termPrices.value={key,terms:row.terms}}
+    catch{ /* The signed quote still prices the chosen term. */ }
+  },180)
+  cleanup(()=>{stale=true;clearTimeout(timer)})
+},{immediate:true})
+const freshTerms=computed(()=>termKey.value&&termPrices.value.key===termKey.value?termPrices.value.terms:{})
+// Amounts already quoted for this exact configuration survive a term switch.
+const quoted=ref({})
+const quotedKey=computed(()=>JSON.stringify([form.offerId,form.options,ipCount.value,form.quantity,trying.value]))
+watch(quotedKey,()=>quoted.value={})
+const policy=ref(null)
 const amount=computed(()=>direct.value?renewal.value?.amount:total.value==null?null:total.value+extras(period.value))
 const coupon=ref(null),checking=ref(false)
 const rate=computed(()=>direct.value?renewal.value?.payRateBps:payRateBps.value)
@@ -251,22 +285,33 @@ watch([amount,original],()=>{coupon.value=null},{flush:'sync'})
 // Keep a coherent display-only snapshot while recalculating. Never attach a
 // previous price to new options or use this preview to authorize checkout.
 const preview=computed(previous=>{
-  if(amount.value==null && !err.value && !configError.value && (selecting.value || problem.value==='')
+  if(amount.value==null && !(direct.value&&(quoted.value[form.period]??freshTerms.value[form.period])!=null) && !err.value && !configError.value && (selecting.value || problem.value==='')
     && previous?.amount!=null && sameList(previous.bill.plan,plan.value))return previous
   const bill={
     plan:plan.value,config:config.value,period:period.value,
     form:{quantity:form.quantity,options:{...form.options},dataDisks:form.dataDisks.map(d=>({...d}))},
     unit:direct.value?renewal.value?.unitRecurring:current.value,setup:renewal.value?.unitSetup,
-    charges:details.value[form.period],count:dedicated.value?Number(ipCount.value):0,
+    charges:direct.value?renewal.value?.charges:details.value[form.period],count:dedicated.value?Number(ipCount.value):0,
     media:disk.value,volumes:dataRates.value,pack:pack.value,
   }
   const terms={}
   for(const p of periods.value){
-    if(prices.value[p.code]!=null)terms[p.code]=prices.value[p.code]*form.quantity+extras(p)
+    const known=direct.value?quoted.value[p.code]??freshTerms.value[p.code]:prices.value[p.code]==null?null:prices.value[p.code]*form.quantity+extras(p)
+    if(known!=null)terms[p.code]=known
   }
-  return {bill,amount:amount.value,terms}
+  if(!direct.value)return {bill,amount:amount.value,terms}
+  // Keep the last figures until the new ones arrive. Ordering stays locked meanwhile.
+  const steady={...(previous?.bill.plan.id===plan.value?.id?previous?.terms:{}),...terms}
+  const expected=terms[form.period]
+  if(amount.value==null&&expected!=null&&bill.unit==null){bill.unit=expected;bill.charges=null}
+  return {bill,amount:amount.value??expected??null,terms:steady}
 })
-const ready=computed(()=>problem.value==='' && !err.value && !placing.value && !checking.value && !c.busy &&
+// The terms stay on screen while a new quote loads. Agreement is only reset when
+// their wording changes, not on every recalculation.
+watch(()=>renewal.value?.afterSale,value=>{if(value)policy.value=value})
+watch(()=>plan.value?.id,()=>{policy.value=null})
+watch(()=>policy.value?.version,()=>accepted.value=false)
+const ready=computed(()=>(!after.value||accepted.value)&&problem.value==='' && !err.value && !placing.value && !checking.value && !c.busy &&
   (direct.value?!!renewal.value:current.value!=null))
 watch([()=>JSON.stringify(request.value),problem,retry],([body],_,cleanup)=>{
   actionError.value=''
@@ -274,7 +319,7 @@ watch([()=>JSON.stringify(request.value),problem,retry],([body],_,cleanup)=>{
   if(!direct.value || problem.value!=='')return
   let stale=false
   const timer=setTimeout(async()=>{
-    try{const row=await c.quote(JSON.parse(body));if(!stale)renewal.value=row}
+    try{const row=await c.quote(JSON.parse(body));if(!stale){renewal.value=row;quoted.value={...quoted.value,[row.period]:row.amount}}}
     catch(e){if(!stale)actionError.value=e.message}
   },250)
   cleanup(()=>{stale=true;clearTimeout(timer)})
@@ -285,7 +330,7 @@ async function place(cart) {
   const serial=pending, body=JSON.stringify(request.value), snapshot=JSON.parse(body)
   placing.value=true
   try{
-    if(!cart && c.db.visitor && restricted.value){continueAfterLogin(c,[snapshot]);return}
+    if(!cart && c.db.visitor && (restricted.value || plan.value?.manualFulfilment)){continueAfterLogin(c,[snapshot]);return}
     const result=direct.value?renewal.value:await c.quote(snapshot)
     if(serial!==pending || JSON.stringify(request.value)!==body || (!cart && applied!==coupon.value))return
     if(result.expiresAt<=Date.now() || !result.quoteId || result.quantity!==form.quantity ||
@@ -294,7 +339,7 @@ async function place(cart) {
       actionError.value='价格已更新，请刷新后核对'
       return
     }
-    const id=await c.send(cart?'保存购物车':'下单',{quoteId:result.quoteId,cartId:editing?.cartId,couponCode:cart?undefined:coupon.value?.code},'')
+    const id=await c.send(cart?'保存购物车':'下单',{quoteId:result.quoteId,afterAck:accepted.value?result.afterSale?.version:undefined,cartId:editing?.cartId,couponCode:cart?undefined:coupon.value?.code},'')
     if(id)c.go(cart?'cart':'order/'+id)
   }catch(e){if(serial===pending)actionError.value=e.message}
   finally{placing.value=false}
@@ -306,7 +351,7 @@ async function place(cart) {
     <button class="link" @click="c.go(editing ? 'cart' : 'catalog')">返回</button>
   </div>
   <main v-else class="shop configuring">
-    <ShopHead :title="heading" :back="editing ? 'cart' : existing ? 'rcs/' + existing.id : 'rcs'" :step="1" />
+    <ShopHead :title="heading" :back="editing ? 'cart' : existing ? existing.type + '/' + existing.id : 'rcs'" :step="1" />
     <div class="shopColumns">
       <div class="shopBody">
         <template v-if="!existing">
@@ -390,6 +435,12 @@ async function place(cart) {
                 </div>
                 <p>{{pack?'每台加购 '+pack.gb+' GB，随主机一次付清。再次点击可取消。':'每台可选一包，一次性计费。也可在开通后加购。'}}</p>
               </template>
+              <template v-else-if="packTiers.length">
+                <div class="boosts fixed" role="list" aria-label="流量包价格">
+                  <div v-for="p in packTiers" :key="p.gb" role="listitem"><span>{{p.gb}} GB</span><b>¥{{money(p.fen)}} / 包</b><small>{{perGB(p)}}</small></div>
+                </div>
+                <p>确认收货后，可在实例页加购。</p>
+              </template>
             </div>
           </div>
         </article>
@@ -410,23 +461,32 @@ async function place(cart) {
             <div class="resourceTitle"><label for="resourceLabel">资源名称</label><PriceHint label="个人备注">仅自己可见，开通后可在实例详情中修改。批量购买会自动添加编号。</PriceHint></div>
             <div class="buyName"><t-input id="resourceLabel" v-model="form.name" :maxlength="64" clearable :placeholder="nameDefault" /></div>
           </div>
-          <div class="buyRow duration">
+          <t-checkbox v-if="plan.rainTrial?.enabled && !existing && !editing" v-model="trial">短期体验 · ¥{{money(plan.rainTrial.price)}}</t-checkbox>
+          <p v-if="plan.requireKyc&&!existing" class="inlineInfo">购买此商品需完成实名认证。<a class="link" href="#/account/identity">前往实名</a></p>
+          <TrialNotice :base="plan.spec" :rule="trying?plan.rainTrial:existing?.rainTrial"/>
+          <div v-if="!trying" class="buyRow duration">
             <label>{{ existing ? '续费时长' : '购买时长' }}</label>
             <div ref="termRow" class="termRow" :inert="!!selecting">
               <button v-for="p in periods" :key="p.code" :aria-pressed="form.period===p.code" @click="form.period=p.code">
                 <span>{{p.label}}<svg v-if="form.period===p.code" viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8 3.2 3.2L13 4.7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
                 <small v-if="failed[p.code]">暂不可用</small>
-                <b v-else-if="!direct">{{preview.terms[p.code]==null?'…':'¥'+money(preview.terms[p.code])}}</b>
-                <b v-else-if="direct && p.code===form.period && renewal">¥{{money(renewal.amount)}}</b>
+                <b v-else-if="preview.terms[p.code]!=null">¥{{money(preview.terms[p.code])}}</b>
                 <b v-else-if="direct && p.price && !existing">¥{{money(p.price*form.quantity)}} 起</b>
+                <b v-else-if="!direct || after || p.code===form.period">…</b>
+                <small v-else>选择后显示</small>
               </button>
             </div>
           </div>
-          <div class="buyRow" v-if="!existing"><label>购买数量</label>
+          <div class="buyRow" v-if="!after && !existing && !trying"><label>购买数量</label>
             <div class="inlineInfo"><Quantity :value="form.quantity" :stock="plan.stock" @change="v => form.quantity = v" /></div>
           </div>
-          <div v-if="amount!=null && rate<10000" class="agentPrice">代理进货价 {{rate/100}}% · 原价 ¥{{money(original)}}</div>
-          <CouponPicker v-if="!c.db.visitor && !c.sandbox && canBuy && !editing && !renewPending"
+          <section class="afterTerms" v-if="after && policy">
+            <p v-if="plan.purchaseNote">{{plan.purchaseNote}}</p>
+            <h3>退订与售后</h3>
+            <ReturnRules :policy="policy" :paid="preview.amount??undefined" folded/>
+          </section>
+          <div v-if="amount!=null && rate<10000" class="agentPrice">会员价 {{rate/100}}% · 原价 ¥{{money(original)}}</div>
+          <CouponPicker v-if="!after && !trying && !existing?.rainTrial && !c.db.visitor && !c.sandbox && canBuy && !editing && !renewPending"
             v-model="coupon" :subtotal-fen="amount" :list-subtotal-fen="original" :disabled="placing || c.busy" @checking="checking=$event"/>
           <div class="numbering" v-if="!existing && form.quantity>1">名称后自动添加编号，分别为 -1 至 -{{form.quantity}}</div>
         </article>
@@ -446,13 +506,14 @@ async function place(cart) {
           <p v-if="configError" role="alert">{{configError}} <button class="link" @click="choose(failedSelection.offer,failedSelection.initial)">重试</button></p>
           <p v-else-if="err" role="alert">{{err}} <button class="link" @click="retry++">刷新价格</button></p>
           <p v-else-if="!canBuy" class="quiet">可保存配置，暂不支持直接购买</p>
+          <t-checkbox v-if="after && policy && canBuy && !renewPending" v-model="accepted" class="agreeTerms">我已阅读并同意售后规则</t-checkbox>
           <div class="buyActions" :class="{recalculating:amount==null && preview.amount!=null && !err && !configError}">
             <t-button v-if="renewPending" @click="c.go('order/' + renewPending.id)">查看待支付续费订单</t-button>
             <template v-else>
-              <t-button v-if="!existing && !editing" :variant="!canBuy?'base':'outline'" theme="primary"  :disabled="!ready" @click="place(true)">
+              <t-button v-if="!after && !existing && !editing && !trying" :variant="!canBuy?'base':'outline'" theme="primary"  :disabled="!ready" @click="place(true)">
                 <template #icon><Glyph n="CartAdd" /></template>加入购物车
               </t-button>
-              <t-button v-if="canBuy || editing" :loading="placing" :disabled="!ready" @click="place(!!editing)">{{ editing ? '保存配置' : existing ? '提交续费订单' : restricted || c.db.purchaseEnabled ? '立即购买' : '确认配置' }}</t-button>
+              <t-button v-if="canBuy || editing" :loading="placing" :disabled="!ready" @click="place(!!editing)">{{ editing ? '保存配置' : trying?'提交短期体验订单':existing?.rainTrial?'提交续期订单':existing ? '提交续费订单' : restricted || plan.manualFulfilment || c.db.purchaseEnabled ? '立即购买' : '确认配置' }}</t-button>
             </template>
           </div>
         </div>
@@ -462,6 +523,10 @@ async function place(cart) {
   </main>
 </template>
 <style scoped>
+.afterTerms{display:grid;gap:6px;margin-top:14px;padding:12px 14px;border-radius:10px;background:var(--soft);font-size:13px;line-height:1.65;color:var(--sub)}
+.afterTerms h3{margin:0;font-size:13px;font-weight:600;color:var(--ink)}
+.afterTerms p{margin:0}
+.agreeTerms{flex:none;margin:0 0 10px;font-size:13px}
 .agentPrice{margin-top:10px;font-size:13px;color:var(--choice-accent);font-weight:600}
 .inlineInfo > input { width:110px; color:inherit; background:transparent; border:1px solid var(--stroke); border-radius:6px; padding:6px }
 .planGrid button, .shopSummary dd { overflow-wrap:anywhere; white-space:normal }
@@ -528,13 +593,14 @@ async function place(cart) {
  .ipCount small{max-width:145px}
 }
  .trafficOptions{display:grid;gap:12px;max-width:680px;font-variant-numeric:tabular-nums}
-.baseTraffic,.boosts,.boosts button,.boosts button span{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.baseTraffic,.boosts,.boosts button,.boosts>* span{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
 .baseTraffic{font-weight:600;min-height:26px}
 .baseTraffic svg,.boosts svg{color:var(--rail);font-size:16px}
 .baseTraffic span,.trafficOptions p{font-size:12px;color:var(--sub);font-weight:400}
 .boosts{gap:9px}
-.boosts button{border:1px solid var(--stroke);border-radius:40px;padding:8px 17px 8px 14px;display:grid;grid-template-columns:auto auto;gap:2px 10px;background:var(--surface);box-shadow:var(--control-depth);font-size:13px}
-.boosts button span{grid-row:span 2;gap:4px;font-weight:600;border-right:1px solid var(--edge);padding-right:10px}
+.boosts>*{border:1px solid var(--stroke);border-radius:12px;padding:8px 15px 8px 13px;display:grid;grid-template-columns:auto auto;gap:2px 10px;background:var(--surface);box-shadow:var(--control-depth);font-size:13px}
+.boosts.fixed>*{background:var(--soft);border-color:transparent;box-shadow:none}
+.boosts>* span{grid-row:span 2;gap:4px;font-weight:600;border-right:1px solid var(--edge);padding-right:10px}
 .boosts b,.boosts small{font-size:12px;text-align:left;line-height:1.35}
 .boosts small{color:var(--sub)}
 .boosts button:hover,.boosts [aria-pressed=true]{border-color:var(--rail)}
@@ -567,7 +633,11 @@ async function place(cart) {
 @media(max-width:540px){
   .boosts{display:grid;grid-template-columns:1fr;gap:8px}
   .boosts button{min-height:44px;padding:8px 12px;grid-template-columns:1fr 1fr auto;gap:7px}
-  .boosts button span{grid-row:auto;padding-right:4px;flex-wrap:nowrap}
+  .boosts.fixed>*{background:var(--soft);border-color:transparent;box-shadow:none}
+  .boosts>* span{grid-row:auto;padding-right:4px;flex-wrap:nowrap}
+  .boosts.fixed>*{grid-template-columns:1fr auto minmax(78px,auto);align-items:center;gap:8px;padding:10px 14px}
+  .boosts.fixed span{border-right:0}
+  .boosts.fixed b{font-size:13px}
   .boosts small{text-align:right}
 }
 @media(min-width:901px) and (max-height:835px){

@@ -15,7 +15,8 @@ const props = defineProps({
 const selected = defineModel({ type:Array, default:()=>[] })
 const catalog = computed(()=>props.section==='catalog')
 const query = ref(props.initial || '')
-const source = ref(''), type = ref(''), group = ref(''), filter = ref('')
+const source = ref(''), type = ref(''), group = ref(''), filter = ref(''), trial = ref(''), stocked = ref('')
+const hasTrial=computed(()=>catalog.value&&props.rows.some(r=>typeof r.trial==='boolean'))
 const classes = computed(()=>options(unique(props.rows.map(r=>r.category))))
 const groups = computed(()=>options(unique(props.rows.map(r=>r.group))))
 const state = r => catalog.value ? (props.imported.has(r.pid) ? '已对接' : '未对接') : offerState(r)
@@ -30,10 +31,10 @@ function display(r){
   return values
 }
 const page = ref(1), size = ref(10), sort = ref(-1), descending = ref(false)
-const filtered = computed(()=>!!(query.value || source.value || type.value || group.value || filter.value || sort.value>=0))
+const filtered = computed(()=>!!(query.value || source.value || type.value || group.value || filter.value || trial.value || stocked.value || sort.value>=0))
 const collator = new Intl.Collator('zh-CN', {numeric:true})
 function reset(){
-  query.value = source.value = type.value = group.value = filter.value = ''
+  query.value = source.value = type.value = group.value = filter.value = trial.value = stocked.value = ''
   sort.value = -1
   descending.value = false
 }
@@ -47,6 +48,8 @@ const results = computed(()=>{
     if(source.value && (r.supplier||'primary')!==source.value) return false
     if(type.value && r.category!==type.value || group.value && r.group!==group.value) return false
     if(filter.value && state(r)!==filter.value) return false
+    if(trial.value && !!r.trial!==(trial.value==='支持试用')) return false
+    if(stocked.value && (r.stock!==0)!==(stocked.value==='有货')) return false
     if(!catalog.value && props.initial && query.value===props.initial) return r.pid===props.initial
     return !keyword || [...Object.values(r), ...display(r).flat()].some(v=>
       ['string','number'].includes(typeof v) && localizedMatch(String(v),keyword))
@@ -76,15 +79,18 @@ function exportCsv() {
 const visible = computed(() => results.value.slice((page.value - 1) * size.value, page.value * size.value))
 const rowKey = row => catalog.value ? row.pid : row.id
 const available = computed(() => visible.value.map(rowKey))
+const matched = computed(()=>results.value.map(rowKey))
+const allPicked = computed(()=>{const s=new Set(selected.value);return !!matched.value.length&&matched.value.every(x=>s.has(x))})
 const count = computed(() => available.value.filter(pid => selected.value.includes(pid)).length)
 function toggle(ids, value) {
-  selected.value = value ? [...new Set([...selected.value, ...ids])] : selected.value.filter(pid => !ids.includes(pid))
+  const set = new Set(ids)
+  selected.value = value ? [...new Set([...selected.value, ...ids])] : selected.value.filter(pid => !set.has(pid))
 }
-watch([query, type, source, filter, group, size, sort, descending], () => page.value = 1)
+watch([query, type, source, filter, group, trial, stocked, size, sort, descending], () => page.value = 1)
 watch(results, rows => page.value = Math.min(page.value, Math.ceil(rows.length / size.value) || 1))
 const icon = r => ({rgs:'Gamepad',ros:'HardDiskStorage',ssl:'Certificate',domain:'Earth',ai:'App',rca:'Layers'})[r.family] || 'Server'
 const emit=defineEmits(['priced'])
-const copyLink = row => copy(location.origin+location.pathname+'#/create/rcs/buy/'+encodeURIComponent(row.id))
+const copyLink = row => copy(location.origin+'/console/#/create/rcs/buy/'+encodeURIComponent(row.id))
 const batch=ref(null), impact=ref(null), warning=ref(null), saving=ref(false), priceError=ref('')
 const fields=[['新购','mode','value'],['续费','renewMode','renewValue']]
 const priceModes=[
@@ -152,6 +158,8 @@ async function priceBatch(dryRun,lossConsent){
         <t-select v-if="classes.length" v-model="type" filterable clearable :options="classes" placeholder="商品分类" aria-label="商品分类"/>
         <t-select v-model="group" filterable clearable :options="groups" placeholder="全部分组" aria-label="商品分组"/>
         <t-select v-model="filter" clearable :options="choices" :placeholder="catalog?'对接状态':'上架状态'" aria-label="分类筛选"/>
+        <t-select v-if="hasTrial" v-model="trial" clearable :options="options(['支持试用','不支持试用'])" placeholder="是否支持试用" aria-label="试用筛选"/>
+        <t-select v-if="catalog" v-model="stocked" clearable :options="options(['有货','缺货'])" placeholder="库存" aria-label="库存筛选"/>
         <div class="product-sort">
           <t-select v-model="sort" :options="[{value:-1,label:'默认排序'},...columns[section].map((label,value)=>({label,value}))]" aria-label="排序字段"/>
           <t-button v-if="sort>=0" theme="default" variant="outline" :aria-label="descending?'降序':'升序'" @click="descending=!descending">{{descending?'↓':'↑'}}</t-button>
@@ -160,12 +168,13 @@ async function priceBatch(dryRun,lossConsent){
       <div class="ops-actions product-batch">
         <t-checkbox v-if="!preview" :checked="!!count && count===available.length" :indeterminate="!!count && count<available.length"
           :disabled="busy || !available.length" @change="toggle(available,$event)">全选本页</t-checkbox>
+        <button v-if="!preview && results.length>available.length" class="link" :disabled="busy" @click="toggle(matched,!allPicked)">{{allPicked?'取消全选':'全选全部 '+results.length+' 项'}}</button>
         <button class="link" v-if="filtered" @click="reset">重置</button>
         <div class="grow"></div>
         <t-button v-if="!catalog && !preview && canPrice" :disabled="busy || !selected.length || selected.length>200" @click="openBatch">批量调价</t-button>
         <slot name="tools"/>
       </div>
-      <p v-if="selected.length>200" class="ops-warn">每次最多处理 200 项，请减少所选商品。</p>
+      <p v-if="!catalog && canPrice && selected.length>200" class="ops-warn">批量调价每次最多 200 项。</p>
     </article>
     <Pager v-model:page="page" v-model:size="size" :total="results.length">
       <div v-if="visible.length" class="product-grid">
@@ -182,6 +191,7 @@ async function priceBatch(dryRun,lossConsent){
           </div>
           <div class="product-spec">
             <b><Glyph :n="icon(r)"/> {{r.category||'云服务器'}}</b>
+            <span v-if="r.trial" class="trialTag">支持试用</span>
             <span v-if="r.group || r.region">{{unique([r.group,r.region]).join(' · ')}}</span>
             <div v-if="r.spec">{{r.spec}}</div>
           </div>
@@ -244,6 +254,8 @@ async function priceBatch(dryRun,lossConsent){
   </div>
 </template>
 <style scoped>
+.product-spec .trialTag{margin-right:8px;padding:1px 7px;border-radius:5px;font-size:12px;color:var(--mint-solid);background:color-mix(in srgb,var(--mint-solid) 11%,var(--surface))}
+:root[theme-mode="dark"] .trialTag{color:var(--mint-link)}
 .directLink.product-meta{margin-top:0}
 .directLink span{background:var(--soft);color:var(--sub);padding:3px 8px;border-radius:6px}
 .batchBody{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;color:var(--ink);overflow-wrap:anywhere}

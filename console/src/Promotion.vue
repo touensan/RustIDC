@@ -20,8 +20,8 @@ const tpl=computed(()=>props.platformTemplate || data.value?.template)
 const defaultTips=[
   '客户通过专属链接或邀请码注册后，自动归入您的名下。',
   '可用 s 参数区分推广渠道。',
-  '代理发券时，优惠后的实付金额不得低于进货价。',
-  '本人进货与名下客户消费均计入代理进货量。',
+  '合作伙伴发券时，优惠后的实付金额不得低于采购价。',
+  '本人采购与名下客户消费均计入会员采购量。',
   '订单退款后，相应佣金将从收益中扣回。',
   '已结算收益可转入余额续费、购机，也可申请提现。',
 ]
@@ -39,15 +39,15 @@ const money=n=>Number.isSafeInteger(n)?'¥'+(n/100).toLocaleString('zh-CN',{mini
 const pct=n=>n/100+'%'
 const options=obj=>Object.entries(obj).map(([id,label])=>({id,label}))
 const status={pending:'待审核',settled:'已结算',approved:'已通过',rejected:'已驳回',paid:'已打款',done:'已完成',working:'处理中',cancelled:'已取消',refunded:'已退款'}
-const kinds={all:'全部收益',primary:'一级提成',spread:'代理差价',secondary:'二级提成',register:'邀请奖励',consume:'有效消费奖励',self_volume:'自行进货',clawback:'退款佣金冲正',payout:'提现与转余额'}
-const cards=[['本月收益(元)','monthEarningsFen','ChartLine'],['总收益(元)','totalEarningsFen','Wallet'],['今日进货','todayVolumeFen','Cart'],['本月进货','monthVolumeFen','CartAdd'],['本月新客户','monthNewClients','UserCircle'],['总客户数','totalClients','Share']]
+const kinds={all:'全部收益',primary:'一级提成',spread:'合作伙伴差价',secondary:'二级提成',register:'邀请奖励',consume:'有效消费奖励',self_volume:'自行采购',clawback:'退款佣金冲正',payout:'提现与转余额'}
+const cards=[['本月收益(元)','monthEarningsFen','ChartLine'],['总收益(元)','totalEarningsFen','Wallet'],['今日采购','todayVolumeFen','Cart'],['本月采购','monthVolumeFen','CartAdd'],['本月新客户','monthNewClients','UserCircle'],['总客户数','totalClients','Share']]
 const custom=ref(''), logo=ref(''), modal=ref(''), busy=ref(false), failure=ref(''), loading=ref(false)
 const contact=ref(''), note=ref(''), channel=ref('wallet'), amount=ref(''), method=ref(''), account=ref('')
 const page=ref(1), size=ref(10), result=ref({}), filter=ref('all'), search=ref(''), query=ref('')
 const clients=ref([]), target=ref(''), broadcast=ref(false), title=ref(''), body=ref('')
 const choices=computed(()=>clients.value.filter(c=>c.valid).map(c=>({id:c.uid,label:c.username+' · '+c.uid})))
 const clientName=id=>clients.value.find(c=>c.uid===id)?.username || id
-const couponPath=computed(()=>platform.value?'/admin/promotion/coupons':'/promotion/coupons')
+const couponPath=computed(()=>__STAFF__&&platform.value?'/admin/promotion/coupons':'/promotion/coupons')
 const payout=computed(()=>tab.value===3 && filter.value==='payout')
 const rows=computed(()=>payout.value?result.value.payouts||[]:result.value.items||[])
 const total=computed(()=>Number((payout.value?result.value.payoutTotal:result.value.total) || 0))
@@ -250,7 +250,7 @@ function printCert(){window.print()}
           </div>
           <ul><li v-for="(tip,i) in tips" :key="i">{{tip}}</li></ul>
           <nav class="prShortcuts">
-            <a href="#agent-tiers" @click.prevent="jump('agent-tiers')">代理权益<span aria-hidden="true">↓</span></a>
+            <a href="#agent-tiers" @click.prevent="jump('agent-tiers')">合作伙伴权益<span aria-hidden="true">↓</span></a>
             <a href="#promo-work" @click.prevent="jump('promo-work')">推广工具<span aria-hidden="true">↓</span></a>
           </nav>
         </section>
@@ -271,23 +271,23 @@ function printCert(){window.print()}
             </span>
             <div class="prName">
               <div class="prLine"><h2>{{profile.username}}</h2><span class="prPill"><Glyph n="Certificate"/>{{profile.tierCode==='promoter'?'普通推广员':profile.tierName}}{{active?'':' · 已暂停'}}</span></div>
-              <small>账号 {{profile.accountNo}} · <template v-if="profile.tierCode==='promoter'">推广提成 {{pct(tpl.baseCommissionBps)}}</template><template v-else>进货折率 {{pct(profile.payRateBps)}}</template></small>
+              <small>账号 {{profile.accountNo}} · <template v-if="profile.tierCode==='promoter'">推广提成 {{pct(tpl.baseCommissionBps)}}</template><template v-else>采购折率 {{pct(profile.payRateBps)}}</template></small>
             </div>
-            <button v-if="cert?.certNo" class="prCredential" @click="modal='代理证书'"><Glyph n="Certificate"/> 代理证书</button>
+            <button v-if="cert?.certNo" class="prCredential" @click="modal='合作伙伴证书'"><Glyph n="Certificate"/> 合作伙伴证书</button>
           </div>
           <div class="prVolumes">
-            <div><small>季度进货</small><strong>{{money(quarter.directVolumeFen)}}</strong>
+            <div><small>季度采购</small><strong>{{money(quarter.directVolumeFen)}}</strong>
               <small v-if="quarter.nextDirectTargetFen">升级目标 {{money(quarter.nextDirectTargetFen)}}</small></div>
-            <div><small>季度二级进货</small><strong>{{money(quarter.secondVolumeFen)}}</strong>
+            <div><small>季度二级采购</small><strong>{{money(quarter.secondVolumeFen)}}</strong>
               <small v-if="quarter.nextSecondTargetFen">升级目标 {{money(quarter.nextSecondTargetFen)}}</small></div>
           </div>
-          <div class="prTrack" role="progressbar" aria-label="季度进货进度" :aria-valuenow="quarter.progressPct" :style="{'--progress':quarter.progressPct+'%'}">
-            <span>{{money(quarter.directVolumeFen)}} 进货 · {{quarter.progressPct}}%</span>
-            <span aria-hidden="true">{{money(quarter.directVolumeFen)}} 进货 · {{quarter.progressPct}}%</span>
+          <div class="prTrack" role="progressbar" aria-label="季度采购进度" :aria-valuenow="quarter.progressPct" :style="{'--progress':quarter.progressPct+'%'}">
+            <span>{{money(quarter.directVolumeFen)}} 采购 · {{quarter.progressPct}}%</span>
+            <span aria-hidden="true">{{money(quarter.directVolumeFen)}} 采购 · {{quarter.progressPct}}%</span>
           </div>
-          <small>{{quarter.nextTierName?'下一等级 · '+quarter.nextTierName:'已达到最高代理等级'}}</small>
+          <small>{{quarter.nextTierName?'下一等级 · '+quarter.nextTierName:'已达到最高合作伙伴等级'}}</small>
           <ol v-if="Array.isArray(tpl.rules)&&tpl.rules.length"><li v-for="(rule,i) in tpl.rules" :key="i">{{rule}}</li></ol>
-          <ol v-else><li>每邀请一位客户注册奖励 {{money(tpl.registerRewardFen)}}。</li><li>首次有效消费奖励 {{money(tpl.consumeRewardFen)}}，推广员一级提成 {{pct(tpl.baseCommissionBps)}}。</li><li>代理发券后按客户实付与进货价的差额结算。</li><li>已结算收益支持转余额或申请提现。</li><li>单笔有效消费门槛为 {{money(tpl.validConsumeMinFen)}}。</li></ol>
+          <ol v-else><li>每邀请一位客户注册奖励 {{money(tpl.registerRewardFen)}}。</li><li>首次有效消费奖励 {{money(tpl.consumeRewardFen)}}，推广员一级提成 {{pct(tpl.baseCommissionBps)}}。</li><li>合作伙伴发券后按客户实付与采购价的差额结算。</li><li>已结算收益支持转余额或申请提现。</li><li>单笔有效消费门槛为 {{money(tpl.validConsumeMinFen)}}。</li></ol>
           <t-button :disabled="!active" @click="promote"><Glyph n="Share"/>　开始推广 · 复制专属链接</t-button>
         </section>
         <section class="prCard prStats">
@@ -317,7 +317,7 @@ function printCert(){window.print()}
     </template>
     <template v-else-if="tab===1">
       <div class="prLine"><h2>优惠券</h2><t-button :disabled="!platform&&!agent" @click="newCoupon()">{{platform?'新建平台优惠券':'新建下级优惠券'}}</t-button></div>
-      <p>最低折扣底线 {{pct(tpl.minPayBps)}}。{{platform?'平台券同样受模板底线限制。':'仅生效代理可发券，发券不可低于您的进货折率或系统模板底线。'}}</p>
+      <p>最低折扣底线 {{pct(tpl.minPayBps)}}。{{platform?'平台券同样受模板底线限制。':'仅生效合作伙伴可发券，发券不可低于您的采购折率或系统模板底线。'}}</p>
       <div class="prScroll"><table><thead><tr><th v-if="platform">发行方</th><th>优惠码 / 名称</th><th>规则</th><th>已用 / 上限</th><th>对象</th><th>过期时间</th><th>状态</th><th>操作</th></tr></thead>
         <tbody><tr v-for="r in rows" :key="r.id"><td v-if="platform">{{r.scope==='admin'?'平台':r.issuerUid}}</td><td>{{r.code}}<br>{{r.title}}</td><td>满 {{money(r.minOrderFen)}} {{r.kind==='percent'?'付 '+pct(r.valueNum):'减 '+money(r.valueNum)}}</td><td>{{r.usedCount}} / {{r.maxUses}}</td><td>{{clientName(r.targetUid)||'公开领用'}}</td><td>{{time(r.expiresAt)}}</td><td>{{!r.active?'已停用':r.expiresAt<=Date.now()?'已过期':r.usedCount>=r.maxUses?'已用完':'已启用'}}</td>
         <td><button @click="copy(r.code)">复制码</button> <button :disabled="busy" @click="submit(couponPath+'/'+r.id+'/toggle',{active:!r.active},'状态已更新')">{{r.active?'停用':'启用'}}</button></td></tr></tbody></table></div>
@@ -333,7 +333,7 @@ function printCert(){window.print()}
       <div class="prLine" v-if="tab===5"><t-input v-model="search" placeholder="搜索客户名称、账号或来源" @enter="query=search.trim()"/><t-button @click="query=search.trim()">搜索</t-button></div>
       <Pager v-model:page="page" v-model:size="size" :total="total" :disabled="loading" @turn="load">
         <div class="prScroll"><table>
-          <thead><tr><th v-for="h in (tab===3?['时间','类型','说明 / 来源订单','计入进货量','收益金额','状态']:tab===4?['时间','客户','订单号','消费金额','进货量','来源渠道','产生收益','状态']:['客户名称 / 账号','注册时间','来源渠道','有效状态','累计消费','快捷操作'])" :key="h">{{h}}</th></tr></thead>
+          <thead><tr><th v-for="h in (tab===3?['时间','类型','说明 / 来源订单','计入采购量','收益金额','状态']:tab===4?['时间','客户','订单号','消费金额','采购量','来源渠道','产生收益','状态']:['客户名称 / 账号','注册时间','来源渠道','有效状态','累计消费','快捷操作'])" :key="h">{{h}}</th></tr></thead>
           <tbody><tr v-for="r in rows" :key="r.id||r.uid">
             <template v-if="tab===3"><td>{{time(r.created)}}</td><td>{{payout?(r.channel==='wallet'?'转余额':'提现'):kinds[r.kind]||r.kind}}</td><td>{{r.orderId||r.detail||r.note||r.id}}</td><td>{{money(r.volumeFen)}}</td><td :class="{prReversal:r.kind==='clawback'}">{{payout?'−':''}}{{money(r.amountFen)}}</td><td>{{r.channel==='wallet'&&r.status==='paid'?'已转入':status[r.status]||r.status}}</td></template>
             <template v-else-if="tab===4"><td>{{time(r.created)}}</td><td>{{clientName(r.clientUid)}}</td><td>{{r.orderId}}</td><td>{{money(r.paidFen)}}</td><td>{{money(r.volumeFen)}}</td><td>{{r.s||'—'}}</td><td>{{money(r.earningsFen??r.commissionFen)}}</td><td>{{status[r.status]||r.status}}</td></template>
@@ -345,26 +345,26 @@ function printCert(){window.print()}
     <p v-if="tab&&!failure&&!rows.length">{{loading?'加载中…':'暂无记录'}}</p>
   </section>
   <template v-if="data&&!platform">
-    <h2 id="agent-tiers">各级代理权益</h2>
+    <h2 id="agent-tiers">各级合作伙伴权益</h2>
     <div v-for="r in data.applications.slice(0,3)" :key="r.id" class="prNotice" :data-state="r.status">{{time(r.created)}}　{{tier(r.targetTier)}} · {{status[r.status]}} {{r.rejectReason}}</div>
     <div class="prTiers"><section v-for="(t,i) in tiers" :key="t.code" class="prCard" :data-level="t.code" :class="{prCurrent:t.code===profile.tierCode}">
       <div class="prLine">
         <h2 class="prTitle"><span class="prMedal"><Glyph n="Certificate"/></span>{{t.name}}</h2>
-        <span class="prBadge">{{t.code===profile.tierCode?'当前等级':['一档代理','二档代理','最高代理'][i]}}</span>
+        <span class="prBadge">{{t.code===profile.tierCode?'当前等级':['一档合作伙伴','二档合作伙伴','最高合作伙伴'][i]}}</span>
       </div>
-      <div class="prRate"><strong>{{pct(t.payRateBps)}}</strong><small>代理进货折率</small></div>
-      <ul class="prPerks"><li>二级提成 {{pct(t.secondaryBps)}}</li><li>支持对接与代理进货</li><li>下级优惠券与自定义面板 Logo</li></ul>
+      <div class="prRate"><strong>{{pct(t.payRateBps)}}</strong><small>会员采购折率</small></div>
+      <ul class="prPerks"><li>二级提成 {{pct(t.secondaryBps)}}</li><li>支持对接与会员采购</li><li>下级优惠券与自定义面板 Logo</li></ul>
       <div class="prThreshold" role="group" aria-label="申请条件">
-        <div><small>季度进货</small><b>{{money(t.directTargetFen)}}</b></div>
-        <div><small>季度二级进货</small><b>{{money(t.secondTargetFen)}}</b></div>
+        <div><small>季度采购</small><b>{{money(t.directTargetFen)}}</b></div>
+        <div><small>季度二级采购</small><b>{{money(t.secondTargetFen)}}</b></div>
       </div>
       <t-button :disabled="!active||quarter.nextTierCode!==t.code||data.applications.some(a=>a.status==='pending')" @click="modal='申请'+t.name">{{action(t,i)}}</t-button>
     </section></div>
   </template>
   <t-dialog v-if="modal" visible placement="center" width="min(560px,94vw)" :header="modal" :footer="false" :close-on-overlay-click="false" @close="!busy&&(modal='')">
     <div class="byPromo prDialog">
-      <template v-if="modal==='代理证书'">
-        <article class="prCert"><Glyph n="Certificate"/><h1>{{ defaultSiteName }} 电子代理证书</h1><p>兹证明</p><h2>{{cert.holderName}}</h2><p>代理等级为 {{cert.tierName}}</p><span class="prPill">{{cert.active?'验证有效':'已失效'}}</span><p>证书编号　{{cert.certNo}}</p><small>签发时间　{{time(cert.issuedAt)}}</small></article>
+      <template v-if="modal==='合作伙伴证书'">
+        <article class="prCert"><Glyph n="Certificate"/><h1>{{ defaultSiteName }} 电子合作伙伴证书</h1><p>兹证明</p><h2>{{cert.holderName}}</h2><p>合作伙伴等级为 {{cert.tierName}}</p><span class="prPill">{{cert.active?'验证有效':'已失效'}}</span><p>证书编号　{{cert.certNo}}</p><small>签发时间　{{time(cert.issuedAt)}}</small></article>
         <div class="prLine"><t-button @click="verify">复制公开验证链接</t-button><t-button variant="outline" @click="printCert">打印证书</t-button></div>
       </template>
       <template v-else-if="modal==='结算收益'">
@@ -381,7 +381,7 @@ function printCert(){window.print()}
         <label>最低消费（元）<t-input v-model="coupon.min"/></label><label>可用次数<t-input v-model="coupon.uses"/></label><label>有效期（天）<t-input v-model="coupon.days"/></label></div>
         <ChoiceMenu v-if="!platform" v-model="coupon.targetUid" label="发放对象" search="查找客户" :choices="[{id:'',label:'公开领用（名下客户）'},...choices]" v-slot="{item}">{{item.label}}</ChoiceMenu>
         <t-input v-else v-model="coupon.targetUid" placeholder="指定客户 UID，留空公开领用"/>
-        <div class="prNotice" v-if="preview.valid">原价 {{money(preview.base)}} · 客户实付 {{money(preview.buyer)}} · {{platform?'最低售价':'代理进货价'}} {{money(preview.cost)}}</div>
+        <div class="prNotice" v-if="preview.valid">原价 {{money(preview.base)}} · 客户实付 {{money(preview.buyer)}} · {{platform?'最低售价':'会员价'}} {{money(preview.cost)}}</div>
         <p v-else>请调整折扣或满减门槛，实付比例需达到 {{pct(floor)}} 且低于 100%。</p>
         <t-button :loading="busy" :disabled="!preview.valid" @click="issue">确认创建</t-button>
       </template>

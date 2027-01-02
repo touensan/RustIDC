@@ -6,11 +6,11 @@ const page=ref(1),size=ref(10)
 import { ref,computed } from 'vue'
 
 import { api,uuid } from './api'
-import { perGB } from './productInfo'
+import { packRule, perGB } from './productInfo'
 import { money,time } from './model'
 const props=defineProps({instance:Object,offer:Object})
 const c=useCloud()
-const manual=computed(()=>!busy.value && !message.value && !data.value?.enabled && !pending.value &&
+const manual=computed(()=>!busy.value && !message.value && !data.value?.enabled && !data.value?.note && !props.instance.afterSale && !pending.value &&
   c.db.desk?.plugins.support.enabled && props.instance.expires>Date.now() &&
   ['已激活','运行中','已关机'].includes(props.instance.status))
 const tiers=computed(()=>data.value?.packs||props.offer.hardware?.packs||[])
@@ -53,17 +53,19 @@ async function submit(){
       <p v-if="error && !manual" role="alert">{{error}}</p>
       <t-button v-if="!data && !manual" :loading="busy" variant="outline" @click="load">刷新记录</t-button>
       <template v-if="data">
-        <p v-if="data.remaining!=null">剩余流量 {{(data.remaining/1073741824).toFixed(2)}} GB</p>
-        <div v-if="!manual" class="trafficBands">
-          <button v-for="p in data.packs" :key="p.gb" :aria-pressed="pack===p" :disabled="busy||!data.enabled||pending||!!message" @click="select(p)">{{p.gb}} GB <small>{{perGB(p)}}</small><b>¥{{money(p.fen)}}/包</b></button>
+        <div v-if="data.remaining!=null" class="left"><span>剩余流量</span><strong>{{(data.remaining/1073741824).toFixed(2)}} GB</strong></div>
+        <p v-if="data.note" class="note" role="status">{{data.note}}</p>
+        <div v-if="!manual && data.packs.length" class="trafficBands">
+          <button v-for="p in data.packs" :key="p.gb" type="button" :aria-pressed="pack===p" :disabled="busy||!data.enabled||pending||!!message" @click="select(p)"><strong>{{p.gb}} GB</strong><small>{{perGB(p)}}</small><b>¥{{money(p.fen)}}</b></button>
         </div>
-        <p v-if="!manual && !pending && (!data.enabled || !data.packs.length)" class="quiet">当前实例暂未开放流量加购。</p>
+        <p v-if="!manual && !data.note && !pending && (!data.enabled || !data.packs.length)" class="quiet">当前实例暂未开放流量加购。</p>
         <p v-else-if="pending">有一笔加购待核对，请勿重复提交。</p>
         <form v-else-if="pack && !message" @submit.prevent="submit">
           <p>为此实例加购 {{pack.gb}} GB，确认后从钱包扣除 ¥{{money(pack.fen)}}。</p>
           <t-input type="password" autocomplete="off" v-model="password" placeholder="输入登录密码确认"/>
           <t-button block :disabled="!password" :loading="busy" type="submit">确认支付 ¥{{money(pack.fen)}}</t-button>
         </form>
+        <p class="quiet">{{packRule}}</p>
         <h3>最近加购记录</h3>
         <Pager v-if="data.history.length" v-model:page="page" v-model:size="size" :total="data.history.length" :disabled="busy">
           <p v-for="r in data.history.slice((page-1)*size,page*size)" :key="r.id">{{r.gb}} GB · ¥{{money(r.amount)}} · {{states[r.state]}}<br><small>{{time(r.created)}}　{{r.id}}</small></p>
@@ -76,7 +78,17 @@ async function submit(){
 <style scoped>
 .trafficBody :deep(.pageRows){display:grid;gap:14px}
 .trafficBody{display:grid;gap:14px;overflow-wrap:anywhere}
-.trafficBands,form{display:grid;gap:10px}
-.trafficBands button{display:flex;flex-wrap:wrap;gap:5px;align-items:center;justify-content:space-between;border:1px solid var(--edge);padding:12px;border-radius:32px;color:var(--ink);box-shadow:var(--panel-shadow)}
-.trafficBands button[aria-pressed=true]{background:var(--soft);border-color:var(--ink)}
+form{display:grid;gap:10px}
+.left{display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding:14px 16px;border-radius:14px;background:var(--tile)}
+.left span{color:var(--mute)}
+.left strong{font-size:20px;font-variant-numeric:tabular-nums}
+.note{padding:11px 14px;border-radius:12px;background:var(--mint-wash);color:var(--mint-link);font-weight:550}
+.trafficBands{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:10px}
+.trafficBands button{display:grid;gap:3px;justify-items:start;text-align:left;padding:13px 15px;border:1px solid var(--stroke);border-radius:14px;background:var(--surface);color:var(--ink)}
+.trafficBands button:enabled:hover{border-color:var(--mint-focus)}
+.trafficBands button[aria-pressed=true]{border-color:var(--mint-line);box-shadow:0 0 0 1px var(--mint-line)}
+.trafficBands button:disabled{opacity:1;cursor:default;background:var(--tile);border-color:transparent}
+.trafficBands strong{font-size:15px}
+.trafficBands small{color:var(--mute);font-size:12px}
+.trafficBands b{margin-top:5px;font-size:16px;color:var(--mint-link)}
 </style>

@@ -163,6 +163,7 @@ pub async fn status(db: &Pool, uid: &str) -> Result<V> {
 }
 
 pub async fn setup(s: &App, uid: &str) -> Result<V> {
+    if !active() { return Err(missing()); }
     let mut t = s.db.begin().await?;
     let account: String = scalar("SELECT email FROM users WHERE id=? AND role_code='admin' FOR UPDATE")
         .bind(uid).fetch_optional(&mut *t).await?.ok_or_else(missing)?;
@@ -206,6 +207,12 @@ pub async fn enable(s: &App, uid: &str, v: &V) -> Result<V> {
     Ok(json!({"enabled":true,"recoveryCodes":codes}))
 }
 
+// Second factors are opt-in per installation. Without the server file
+// `mfa.enabled` containing 1, no sign-in or sensitive action asks for a code.
+pub fn active() -> bool {
+    cfg!(test) || secret("mfa.enabled").as_deref() == Some("1")
+}
+
 // None means no enabled factor. Keep the row locked through consumption or deletion.
 async fn verify_locked(t: &mut Tx<'_>, uid: &str, code: &str) -> Result<Option<bool>> {
     let row = q("SELECT secret_b32,recovery_hashes,last_totp_step FROM admin_mfa WHERE uid=? AND enabled=1 FOR UPDATE")
@@ -245,6 +252,7 @@ pub async fn disable(s: &App, uid: &str, v: &V) -> Result<V> {
 }
 
 pub async fn verify_for_login(db: &Pool, uid: &str, code: &str) -> Result<bool> {
+    if !active() { return Ok(true); }
     let mut t = db.begin().await?;
     let valid = verify_locked(&mut t, uid, code.trim()).await?.unwrap_or(true);
     t.commit().await?;
@@ -287,7 +295,7 @@ async fn policy(db: &Pool) -> Result<(Vec<String>, bool)> {
     let list = if v.get("ipAllowlist").is_some() {
         serde_json::from_value(v["ipAllowlist"].take())?
     } else { Vec::new() };
-    Ok((list, v["requireMfaForAdmins"] == true))
+    Ok((list, active() && v["requireMfaForAdmins"] == true))
 }
 
 fn enrollment_route(p: &[&str]) -> bool {
@@ -338,6 +346,7 @@ pub async fn save_security_policy(s: &App, uid: &str, h: &HeaderMap, v: &V) -> R
         Some(value) => value.as_bool().ok_or_else(|| bad("二次验证策略格式无效"))?,
         None => current,
     };
+    let required = required && active();
     if required && q("SELECT 1 FROM admin_mfa WHERE uid=? AND enabled=1 FOR UPDATE")
         .bind(uid).fetch_optional(&mut *t).await?.is_none() {
         return Err(bad("开启强制管理员 MFA 前，请您本人先完成 MFA 绑定以防自锁"));

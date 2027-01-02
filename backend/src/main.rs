@@ -19,6 +19,8 @@ use tower_http::services::ServeDir;
 mod auth;
 mod transient;
 mod branding;
+mod workspace;
+mod customer_view;
 mod endpoints;
 mod avatars;
 #[cfg(test)]
@@ -59,6 +61,10 @@ use plugins::{mofang::{provider, remote}, rainyun as rain};
 mod sales;
 mod views;
 mod worker;
+mod gate;
+mod connections;
+mod hosting;
+mod native;
 type Tx<'a> = sqlx::Transaction<'a, sqlx::MySql>;
 type App = Arc<Server>;
 struct Server {
@@ -156,7 +162,10 @@ impl std::error::Error for Fault {}
 fn fail(status: u16, code: &'static str, msg: &'static str) -> anyhow::Error {
     Fault(status, code, msg).into()
 }
+#[cfg_attr(test, track_caller)]
 fn bad(msg: &'static str) -> anyhow::Error {
+    #[cfg(test)]
+    eprintln!("rejected at {}: {msg}", std::panic::Location::caller());
     fail(422, "INVALID", msg)
 }
 fn missing() -> anyhow::Error {
@@ -234,7 +243,7 @@ async fn save(t: &mut Tx<'_>, key: &str, v: &V) -> Result<()> {
     Ok(())
 }
 const SCHEMA: &str = include_str!("../migrations/001.sql");
-const MIGRATIONS: [&str; 19] = [
+const MIGRATIONS: [&str; 24] = [
     SCHEMA, include_str!("../migrations/002.sql"),
     include_str!("../migrations/003_epay.sql"),
     include_str!("../migrations/004_identity.sql"),
@@ -253,6 +262,11 @@ const MIGRATIONS: [&str; 19] = [
     include_str!("../migrations/017_user_avatars.sql"),
     include_str!("../migrations/018_developer_reveal.sql"),
     include_str!("../migrations/019_identity_preview.sql"),
+    include_str!("../migrations/020_procurement_safety.sql"),
+    include_str!("../migrations/021_supplier_connections.sql"),
+    include_str!("../migrations/022_hosting.sql"),
+    include_str!("../migrations/023_native.sql"),
+    include_str!("../migrations/024_rain_trial.sql"),
 ];
 async fn migrate(db: &Pool) -> Result<()> {
     migrate_schemas(db, &MIGRATIONS).await
@@ -280,6 +294,14 @@ async fn migrate_schemas(db: &Pool, schemas: &[&str]) -> Result<()> {
         if let Some(d) = old {
             anyhow::ensure!(d == hash(schema), "schema checksum changed")
         } else {
+            if version==21 {
+                // Older databases already enforce global uniqueness. Check before
+                // creating the connection-scoped mapping, including drifted schemas.
+                for (table,column) in [("offers","pid"),("jobs","remote_invoice"),("instances","external_id")]{
+                    let sql=format!("SELECT 1 FROM {table} WHERE {column} IS NOT NULL GROUP BY {column} HAVING COUNT(*)>1 LIMIT 1");
+                    anyhow::ensure!(q(&sql).fetch_optional(&mut *c).await?.is_none(),"021 duplicate supplier reference");
+                }
+            }
             for stmt in schema.split(';').map(str::trim).filter(|s| !s.is_empty()) {
                 q(stmt).execute(&mut *c).await?;
             }
@@ -352,10 +374,12 @@ async fn api(
         body,
     )
     .await;
+    let public=!uri.path().starts_with("/api/v1/admin/")&&rain::after::only();
     let mut resp = match res {
         Ok(v) => v,
         Err(e) if e.is::<DetailFault>() => {
             let DetailFault(status, code, msg, details) = e.downcast::<DetailFault>().unwrap();
+            let (code,msg,details)=if public&&customer_view::fault(code,&msg){("UNAVAILABLE","操作暂不可用，请稍后重试".into(),V::Null)}else{(code,msg,details)};
             (
                 StatusCode::from_u16(status).unwrap(),
                 Json(json!({"code":code,"message":msg,"details":details,"requestId":trace})),
@@ -363,7 +387,7 @@ async fn api(
         }
         Err(e) => {
             let (status, code, msg) = if let Some(f) = e.downcast_ref::<Fault>() {
-                (f.0, f.1, f.2)
+                if public&&customer_view::fault(f.1,f.2){(f.0,"UNAVAILABLE","操作暂不可用，请稍后重试")}else{(f.0,f.1,f.2)}
             } else if let Some(sqlx::Error::Database(d)) = e.downcast_ref::<sqlx::Error>() {
                 let n = d.code().unwrap_or_default();
                 eprintln!("database error {n} {trace}");
@@ -403,8 +427,7 @@ async fn dispatch(s: &App, path: &str, query: &str, m: &Method, h: &HeaderMap, b
     let v: V = if write {
         if header_value(h, "x-rustidc") != "1"
             || !header_value(h, "content-type").starts_with("application/json")
-            || h.contains_key("origin") && header_value(h, "origin") != s.origin
-            || header_value(h, "sec-fetch-site") == "cross-site"
+            || !endpoints::same_site(h, &s.origin)
         {
             return Err(fail(403, "ORIGIN", "请求校验失败"));
         }
@@ -481,6 +504,10 @@ async fn dispatch(s: &App, path: &str, query: &str, m: &Method, h: &HeaderMap, b
             return languages::dictionary(s, locale, &v, false).await;
         }
     }
+    if method == "POST" && path == "public/terms" {
+        auth::limit("public-terms")?;
+        return Ok(Json(rain::terms(s, &v).await?).into_response());
+    }
     if method == "POST" && path == "public/quote" && s.mofang {
         auth::limit("public-quote")?;
         let _slot = s
@@ -517,6 +544,10 @@ async fn dispatch(s: &App, path: &str, query: &str, m: &Method, h: &HeaderMap, b
     } else { Vec::new() };
     if !write {
         let out = match p {
+            ["native"] if u["impersonating"] != true => native::list(&s.db,Some(uid)).await?,
+            ["admin","native"] => native::list(&s.db,None).await?,
+            ["hosting"] if u["impersonating"] != true => hosting::list(&s.db,Some(uid)).await?,
+            ["admin","hosting"] => hosting::list(&s.db,None).await?,
             ["identity", "enterprise"] => enterprise_kyc::customer_status(&s.db, uid).await?,
             ["tickets", tid, "attachments"] => ticket_pro::list_attachments(&s.db, uid, admin, tid).await?,
             ["admin","upgrades"] => {
@@ -552,6 +583,7 @@ async fn dispatch(s: &App, path: &str, query: &str, m: &Method, h: &HeaderMap, b
             ["admin","ownedMofang"] => plugins::mofang::owned::snapshot(s).await?,
             ["admin","ownedMofang","catalog"] => plugins::mofang::owned::catalog(s).await?,
             ["admin", "rain"] => rain::summary(s).await?,
+            ["admin","rain","trial"] => gate::trial_policy(s,uid,None).await?,
             ["me"] => u.clone(),
             ["console"] => views::console(s, &u, u["impersonating"] == true).await?,
             ["metrics"] => views::runtime_metrics(s, uid, admin).await?,
@@ -580,14 +612,21 @@ async fn dispatch(s: &App, path: &str, query: &str, m: &Method, h: &HeaderMap, b
             ["refunds"] => refunds::customer_list(&s.db, uid).await?,
             ["orders"] => json!(views::orders(&s.db, Some(uid), None).await?),
             ["instances"] => json!(views::instances(&s.db, Some(uid)).await?),
-            ["instances", rid] => views::public_instance(views::instance(&s.db, uid, rid).await?),
+            ["instances", rid] => {
+                let i=views::instance(&s.db,uid,rid).await?;
+                if rain::after::is(&i){
+                    let _=tokio::time::timeout(std::time::Duration::from_secs(4),rain::after::receipt::refresh(s,rid,Some(uid))).await;
+                    views::public_instance(views::instance(&s.db,uid,rid).await?)
+                }else{views::public_instance(i)}
+            },
             ["operations", rid] => views::ops(&s.db, uid)
                 .await?
                 .into_iter()
                 .find(|x| x["id"] == *rid)
                 .ok_or_else(missing)?,
-            ["identity"] => identity::status(s, uid).await?,
+            ["identity"] => customer_view::identity(identity::status(s, uid).await?),
             ["epay", "orders", oid] => epay::status(&s.db, uid, oid).await?,
+            ["instances",rid,"images"]=>rain::after::maintenance::images(s,uid,rid).await?,
             ["instances",rid,"traffic"]=>traffic::options(s,uid,rid).await?,
             ["wallet"] => views::wallet(&s.db, uid).await?,
             ["ledger"] => json!(views::ledger(&s.db, uid).await?),
@@ -610,6 +649,7 @@ async fn dispatch(s: &App, path: &str, query: &str, m: &Method, h: &HeaderMap, b
             ["exchange"]=>exchange::list(&s.db,uid,false).await?,
             ["admin","exchange"]=>exchange::list(&s.db,uid,true).await?,
             ["admin", "overview"] => views::overview(s, &perms).await?,
+            ["admin","providers","connections"] => connections::list(s).await?,
             ["admin", "catalog"] => setting(&s.db, s.catalog_key).await?,
             _ => return Err(missing()),
         };
@@ -619,6 +659,10 @@ async fn dispatch(s: &App, path: &str, query: &str, m: &Method, h: &HeaderMap, b
         return languages::dictionary(s, locale, &v, true).await;
     }
     let result = match (method, p) {
+        ("POST",["admin","native","rotate"]) => native::rotate(s,uid,&v).await?,
+        ("POST", ["hosting","report"]) if u["impersonating"] != true => hosting::write(&s.db,uid,"","report",&v,key,false).await?,
+        ("POST", ["hosting",host,action]) if u["impersonating"] != true => hosting::write(&s.db,uid,host,action,&v,key,false).await?,
+        ("POST", ["admin","hosting",host,action]) => hosting::write(&s.db,uid,host,action,&v,key,true).await?,
         ("POST", ["me", "avatar"]) => avatars::change(&s.db, uid, Some(&v)).await?,
         ("DELETE", ["me", "avatar"]) => avatars::change(&s.db, uid, None).await?,
         ("POST", ["me", "agreements", "accept"]) => site_ops::customer_accept_agreement(s, uid, h, &v).await?,
@@ -652,8 +696,11 @@ async fn dispatch(s: &App, path: &str, query: &str, m: &Method, h: &HeaderMap, b
         ("POST", ["admin", "notify", "test"]) => notify::admin_test_send(s, uid, &v).await?,
         ("POST", ["admin", "notify", "deliveries"]) => notify::admin_deliveries(&s.db, &v).await?,
         ("POST", ["admin", "notify", "deliveries", did, "retry"]) => notify::admin_retry_delivery(s, uid, did).await?,
+        ("POST", ["orders", oid, "confirm-receipt"]) if v["confirm"]==true => rain::after::receipt::confirm(s,Some(uid),oid).await?,
         ("POST", ["orders", oid, "refund-request"]) => refunds::customer_request(s, uid, oid, &v).await?,
         ("POST", ["admin", "refunds", "query"]) => refunds::admin_query(&s.db, &v).await?,
+        ("POST", ["admin","refunds","rain"]) => refunds::rain_return(s,uid,&v).await?,
+        ("POST", ["admin","refunds","trial-cost"]) => refunds::trial_costs(s,uid,&v).await?,
         ("POST", ["admin", "refunds"]) => refunds::admin_create(s, uid, &v, key).await?,
         ("POST", ["admin", "refunds", rid, "review"]) => refunds::admin_review(s, uid, rid, &v).await?,
         ("POST", ["admin", "orders", "manual-create"]) => finance_ops::manual_create_order(s, uid, &v, key).await?,
@@ -734,8 +781,8 @@ async fn dispatch(s: &App, path: &str, query: &str, m: &Method, h: &HeaderMap, b
         ("POST", ["me","email-code"]) => challenge::send_code(s,uid,h,&v).await?,
         ("PATCH", ["me","email"]) => challenge::change_email(s,uid,h,&v).await?,
         ("POST", ["epay", "orders"]) => epay::create(&s.db, uid, key, &v).await?,
-        ("POST", ["identity", "start"]) => identity::start(s, uid, &v, key).await?,
-        ("POST", ["identity", "query"]) => identity::query(s, uid, &v).await?,
+        ("POST", ["identity", "start"]) => customer_view::identity(identity::start(s, uid, &v, key).await?),
+        ("POST", ["identity", "query"]) => customer_view::identity(identity::query(s, uid, &v).await?),
         ("POST", ["admin","ownedMofang","power"]) => plugins::mofang::owned::control(s,uid,key,&v).await?,
         ("POST", ["admin", "mail", "test"]) => {
             challenge::check(&s.db,h,&v,"test").await?;
@@ -743,6 +790,7 @@ async fn dispatch(s: &App, path: &str, query: &str, m: &Method, h: &HeaderMap, b
             fields.as_object_mut().unwrap().remove("challenge");
             mailer::test(s,uid,&fields,key).await?
         },
+        ("POST", ["admin","credits","legacy"])=> customers::legacy_balance(s,uid,&v).await?,
         ("POST", ["admin","customers","detail"])=> customers::detail(s,&v).await?,
         ("POST", ["instances",rid,"traffic"])=> traffic::charge(s,uid,rid,key,&v).await?,
         ("POST", ["admin", "customers"]) => customers::list(&s.db, &v).await?,
@@ -752,17 +800,25 @@ async fn dispatch(s: &App, path: &str, query: &str, m: &Method, h: &HeaderMap, b
         ("POST", ["instances", rid, "renewal-quotes"]) => {
             market::quote(s, uid, &v, Some(rid)).await?
         }
+        ("POST", ["admin","providers","connections",action]) => connections::manage(s,uid,action,&v).await?,
+        ("POST", ["admin","providers","stop"]) => gate::stop(s,uid,&v).await?,
         ("POST", ["admin", "providers", "profile"]) => rain::update(s, uid, &v).await?,
         ("POST", ["admin", "rain", "test"]) => rain::test().await?,
+        ("POST",["admin","rain","trial"]) => gate::trial_policy(s,uid,Some(&v)).await?,
+        ("POST", ["admin", "rain", "discover"]) => rain::discover::run(s, uid).await?,
+        ("POST", ["admin", "rain", "import"]) => rain::discover::import(s, uid, &v).await?,
+        ("POST", ["admin", "rain", "key"]) => rain::discover::key(s, uid, &v).await?,
         ("POST", ["admin", "rain", "sync"]) => rain::sync(s, uid, false).await?,
         ("POST", ["admin", "offers", "assign"]) => rain::assign(s, uid, &v).await?,
         ("POST", ["admin", "providers", "test"]) => {
             market::catalog(s).await?;
             let mut message = "已连接上游".to_owned();
             if let Some(p) = &s.up {
-                let info = remote::preflight(p, 0).await.map_err(|_| upstream())?;
+                let at=now();
+                let result=remote::preflight(p,0).await;
+                gate::record(s,at,result.as_ref().ok().and_then(|v|v["balance"].as_i64())).await?;
+                let info=result.map_err(|_|upstream())?;
                 let available = num(&info, "balance");
-                commerce_ops::check_and_record_balance_alert(&s.db, "primary", &s.merchant, available).await?;
                 let min = market::offers(s, true)
                     .await?
                     .iter()
@@ -792,11 +848,14 @@ async fn dispatch(s: &App, path: &str, query: &str, m: &Method, h: &HeaderMap, b
             rain::allow(s, "primary").await?;
             market::sync(s, uid).await?
         }
+        ("POST", ["admin", "offers", "import"]) if connections::dynamic(st(&v,"connection")) => connections::import(s,uid,&v).await?,
         ("POST", ["admin", "offers", "import"]) => {
             rain::allow(s, "primary").await?;
             market::import(s, uid, field(&v, "pid", 25)?).await?
         }
         ("POST", ["admin","instances",rid,"manage"]) => manage::change(s,uid,rid,&v,key).await?,
+        ("POST", ["instances",rid,"maintenance"])=>rain::after::maintenance::request(s,uid,rid,&v,key).await?,
+        ("POST", ["instances",rid,"maintenance-result"])=>rain::after::maintenance::result(s,uid,rid,&v).await?,
         ("POST", ["instances", rid, "actions"]) => worker::action(s, uid, rid, &v, key).await?,
         ("POST", ["instances", rid, "access"]) => worker::access(s, uid, rid, &v).await?,
         ("POST", ["admin", "jobs", jid, "review"]) => {
@@ -850,7 +909,8 @@ fn config_root() -> PathBuf {
 fn secret(name: &str) -> Option<String> {
     let var=match name{
         "site.origin"=>"RUSTIDC_ORIGIN","admin.email"=>"RUSTIDC_ADMIN_EMAIL",
-        "admin.password"=>"RUSTIDC_ADMIN_PASSWORD","rainyun.key"=>"RUSTIDC_RAINYUN_KEY",
+        "admin.password"=>"RUSTIDC_ADMIN_PASSWORD","rainyun.key"=>"RUSTIDC_RAINYUN_KEY","rainyun.key.type"=>"RUSTIDC_RAINYUN_KEY_TYPE",
+        "catalog.mode"=>"RUSTIDC_CATALOG_MODE",
         "mofang.origin"=>"RUSTIDC_MOFANG_ORIGIN","mofang.user"=>"RUSTIDC_MOFANG_USER",
         "mofang.key"=>"RUSTIDC_MOFANG_KEY",_=>""
     };
@@ -877,6 +937,13 @@ fn spawn_mail<F: std::future::Future + Send + 'static>(send: F) {
 #[tokio::main(worker_threads = 3)]
 async fn main() -> Result<()> {
     let cmd = env::args().nth(1).unwrap_or("serve".into());
+    #[cfg(feature="rain-rehearsal")]
+    anyhow::ensure!(cmd=="rain-rehearse"&&secret("rainyun.key").as_deref()==Some("fixture")&&rain::after::only()&&!config_root().join("rain.purchase").exists(),"仅允许隔离演练配置");
+    if cmd == "check-origin" {
+        endpoints::init(0)?;
+        println!("site.origin OK");
+        return Ok(());
+    }
     let panel=env::var("RUSTIDC_DB_NAME").ok();
     let options=if let Some(database)=panel.as_deref(){
         anyhow::ensure!(!database.is_empty() && database.bytes().all(|c|c.is_ascii_alphanumeric() || c==b'_'),"invalid database name");
@@ -938,7 +1005,7 @@ async fn main() -> Result<()> {
     });
     let procurement = Procurement::new(
         !mofang
-            && (cfg!(feature = "lab") || secret("procurement").as_deref() == Some("authorized")),
+            && (cfg!(feature = "lab") || (secret("procurement").as_deref() == Some("authorized") && gate::configured(&merchant))),
         limit,
         &scope,
         &secret("purchase_order").unwrap_or_default(),
@@ -963,6 +1030,19 @@ async fn main() -> Result<()> {
         hash_slots: tokio::sync::Semaphore::new(3),
         remote_slots: tokio::sync::Semaphore::new(5),
     });
+    rain::wire::init(&s.db);
+    #[cfg(feature="rain-rehearsal")]
+    if cmd=="rain-rehearse"{
+        use std::io::Read;
+        eprintln!("隔离演练，仅查询目录与报价");
+        let mut data=Vec::new();
+        std::io::stdin().take(2_000_001).read_to_end(&mut data)?;
+        anyhow::ensure!(data.len()<=2_000_000,"目录过大");
+        let v:V=serde_json::from_slice(&data)?;
+        anyhow::ensure!(matches!(st(&v,"action"),"import"|"stock"|"full"),"无效演练");
+        println!("{}",rain::catalog::sync(&s,&v,"system").await?);
+        return Ok(());
+    }
     if cmd == "preflight" {
         let p = s.up.as_ref().context("missing supplier")?;
         let result = remote::preflight(p, 0).await?;
@@ -1020,8 +1100,11 @@ async fn main() -> Result<()> {
     anyhow::ensure!(schema_ready(&s.db).await, "database migrations missing or changed");
     transient::lock("startup")?;
     developer::initialize(&s.db, std::path::Path::new(&web)).await?;
+    workspace::validate(&web)?;
     let app = Router::new()
         .route("/site-logo",get(branding::logo))
+        .route("/workspace/",get(workspace::handle))
+        .route("/workspace/{*file}",get(workspace::handle))
         .route("/zh-tw/",get(||async{axum::response::Redirect::permanent("/hk/")}))
         .route("/zh-tw",get(||async{axum::response::Redirect::permanent("/hk/")}))
         .route("/api/v1/epay/pay/{token}", get(epay::pay))
@@ -1033,9 +1116,13 @@ async fn main() -> Result<()> {
         .route("/api/v1/{*path}", axum::routing::any(api))
         .fallback_service(ServeDir::new(web))
         .layer(DefaultBodyLimit::max(64 * 1024))
+        .route("/node/v1",axum::routing::post(native::poll).layer(DefaultBodyLimit::max(16*1024*1024)))
+        .route("/node/v1/enroll",axum::routing::post(native::enroll).layer(DefaultBodyLimit::max(4096)))
+        .route("/api/v1/native/files",axum::routing::post(api).layer(DefaultBodyLimit::max(16*1024*1024)))
         .route("/api/v1/me/avatar", avatar_routes())
         .route("/api/v1/tickets/{tid}/attachments", attachment_routes())
         .route("/api/v1/admin/branding",axum::routing::any(api).layer(DefaultBodyLimit::max(500_000)))
+        .route("/api/v1/admin/rain/trial",axum::routing::any(api).layer(DefaultBodyLimit::max(2_000_000)))
         .route("/api/v1/admin/transfer-plugin",axum::routing::any(api).layer(DefaultBodyLimit::max(810_000)))
         .route("/api/v1/epay/orders/{id}/proof",axum::routing::post(api).layer(DefaultBodyLimit::max(810_000)))
         .layer(axum::middleware::from_fn(branding::render))

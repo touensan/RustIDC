@@ -1,4 +1,5 @@
 <script setup>
+import RainReturns from "./RainReturns.vue"
 import {computed,ref,watch,onMounted} from 'vue'
 import {api,uuid} from '../api'
 import {money,time,units} from './model'
@@ -106,12 +107,14 @@ async function submit(){
   <p v-if="preview">体验模式不展示真实退款或开放审批。</p>
   <p v-else-if="!canRead" role="status">{{notice}}</p>
   <template v-else>
-    <div class="rdKpi">
+    <div v-if="tab<2" class="rdKpi">
       <div>待审核退款<strong>{{summary.pendingCount??'—'}}</strong></div>
       <div>累计已退款金额<strong class="rdRed">{{money(summary.approvedTotalFen)}}</strong></div>
       <div>筛选结果数<strong>{{result.total??'—'}}</strong></div>
     </div>
-    <SectionTabs v-model="tab" :items="['待审核退款','全部退款记录']"/>
+    <SectionTabs v-model="tab" :items="['待审核退款','全部退款记录','雨云工单','试用成本']"/>
+    <RainReturns v-if="tab>=2" :key="tab" :costs="tab===3" :write="canCredit"/>
+    <template v-else>
     <form class="rdFilter" @submit.prevent="search">
       <t-input v-model="q" clearable :maxlength="190" placeholder="退款单号 / 订单号 / 客户 / 原因"/>
       <ChoiceMenu v-if="tab" v-model="status" label="退款状态" :choices="statuses" @update:model-value="search" v-slot="{item}">{{item.label}}</ChoiceMenu>
@@ -140,6 +143,7 @@ async function submit(){
       </div>
       <p v-else-if="!error" class="rdEmpty">{{loading?'正在读取…':'暂无符合条件的退款'}}</p>
     </Pager>
+    </template>
   </template>
 </article>
 <t-dialog v-if="mode && !preview" visible :header="title" :footer="false" placement="center" width="min(540px,94vw)" :close-on-overlay-click="false" @close="close">

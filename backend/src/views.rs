@@ -62,8 +62,14 @@ pub(super) fn order_data(r: &MySqlRow, admin: bool, owner: bool) -> Result<V> {
         o["cost"] = json!(r.get::<i64, _>("cost"));
     }
     let items = parse(r.get("items"))?;
+    if vals(&items)?.iter().any(checkout::balance_only){o["balanceOnly"]=json!(true)}
     o["manual"] = json!(!vals(&items)?.is_empty() && vals(&items)?.iter().all(checkout::supported));
     o["type"] = json!("rcs");
+    if native::is(&items[0]){
+        o["native"]=json!(true);
+        o["balanceOnly"]=json!(true);
+        o["refundAllowed"]=items[0]["_native"]["refund"].clone();
+    }
     o["resourceIds"] = json!(r
         .get::<Option<String>, _>("delivered")
         .unwrap_or_default()
@@ -99,7 +105,9 @@ pub async fn instance(db: &Pool, uid: &str, rid: &str) -> Result<V> {
             .ok_or_else(missing)?,
     )
 }
-pub fn public_instance(mut v: V) -> V {
+pub fn public_instance(v:V)->V{instance_view(v,false)}
+fn instance_view(mut v: V,staff:bool) -> V {
+    if connections::dynamic(st(&v,"merchant")){v["renewPeriod"]=v["period"].clone()}
     v["lifecycleVersion"] = json!(num(&v, "_version"));
     if let Some(alias) = v.as_object_mut().and_then(|o| o.remove("_alias")) {
         if alias.is_string() {
@@ -119,6 +127,7 @@ pub fn public_instance(mut v: V) -> V {
         });
     }
     market::customer_copy(&mut v);
+    if !staff&&rain::after::only(){customer_view::instance(&mut v);return v}
     v.as_object_mut().unwrap().retain(|k, _| {
         !k.starts_with('_') && !matches!(k.as_str(), "merchant" | "externalId" | "pid" | "cost")
     });
@@ -150,7 +159,7 @@ pub(super) fn instance_data(r: &MySqlRow, admin: bool, owner: bool) -> Result<V>
     if !owner {
         body.as_object_mut().unwrap().remove("_alias");
     }
-    let mut o = public_instance(body);
+    let mut o = instance_view(body,admin);
     if admin {
         o["userId"] = json!(r.get::<String, _>("uid"));
     }
@@ -199,20 +208,21 @@ pub async fn console(s: &App, u: &V, read_only: bool) -> Result<V> {
             .sum::<i64>()
             == 1;
         order["payAllowed"] = json!(
-            order["manual"] == true
+            (order["manual"] == true || order["native"] == true)
                 && matches!(st(order, "status"), "待支付" | "支付宝待付")
                 && num(order, "expires") > now()
                 || order["manual"] != true
                     && st(order, "status") == "待支付"
                     && num(order, "expires") > now()
                     && s.procurement.allows(uid, st(order, "id"))
-                    && (single || s.procurement == Procurement::Public)
+                    && (single || cfg!(feature="lab") && s.procurement == Procurement::Public)
+                    && gate::visible(s,uid,order)
         );
     }
     Ok(
         json!({"avatar":avatar,"desk":desk::snapshot(db,Some(uid)).await?,"user":u["name"],"account":uid,"accountNo":number.as_ref().map_or(0,|r|r.get::<i64,_>(0)),"username":number.as_ref().and_then(|r|r.get::<Option<String>,_>(1)),"phone":number.as_ref().map(|r|r.get::<String,_>(2)).unwrap_or_default(),"recharges":recharges,"serverTime":now(),"email":u["email"],"admin":u["admin"],"role":if u["admin"]==true{"管理员"}else{"个人用户"},
  "rechargeChannels":recharge::channels(db).await?,"alipay":epay::enabled(),"points":points,"balance":w["balance"],"frozen":w["frozen"],"funding":funding.as_str().unwrap_or_default(),"version":1,"next":0,
- "offers":offers,"resources":resources,"operations":operations,"orders":orders,"cart":cart,"flows":flows,"logs":[],"tickets":[],"notices":[],"reminders":{},"identity":null,"company":"","purchaseEnabled":s.procurement==Procurement::Public}),
+ "offers":offers,"resources":resources,"operations":operations,"orders":orders,"cart":cart,"flows":flows,"logs":[],"tickets":[],"notices":[],"reminders":{},"identity":null,"company":"","purchaseEnabled":cfg!(feature="lab") && s.procurement==Procurement::Public}),
     )
 }
 pub(super) fn job_data(r: &MySqlRow) -> Result<V> {
@@ -238,6 +248,29 @@ pub(super) fn job_data(r: &MySqlRow) -> Result<V> {
     );
     let paid = receipt["paid"] == true;
 
+    let line=parse(r.get("payload"))?;
+    if connections::dynamic(st(&line,"_merchant")){
+        job["connection"]=line["_merchant"].clone();
+        job["externalId"]=receipt["invoiceId"].clone();
+        job["fulfilment"]=line["_fulfilment"].clone();
+    }
+    job["requiresSecondReview"]=json!(!worker::pure_manual(st(&job,"status"),st(&job,"step"),&line,&receipt,
+        r.get::<i64,_>("reserved")!=0,job["externalId"].as_str(),r.get("generation"),r.get("attempts")));
+    job["rainyun"]=json!(line["_merchant"]==rain::MERCHANT);
+    job["paymentReference"]=json!({"invoice":receipt["invoiceId"],"expense":receipt["expenseId"],"host":receipt["externalId"]});
+    if receipt["rainIntent"].is_object() || receipt["autoRenewAlert"]==true {
+        if receipt["rainIntent"].is_object(){
+            job["rainReleaseAt"]=json!(receipt["rainIntent"]["at"].as_i64().unwrap_or(num(&receipt,"created")).saturating_add(72*3600000));
+            if receipt["create4xx"]==true&&line["_trialGrant"].is_string(){job["rainReleaseAt"]=V::Null;job["requiresSecondReview"]=json!(false);job["verifyAndStop"]=json!(true)}
+            job["rainReceipt"]=json!(!receipt["rainReceipt"].is_null() || !receipt["renewedTo"].is_null()
+                || !receipt["verifiedDue"].is_null() || (line["instanceId"].is_null() && !receipt["externalId"].is_null()));
+        }
+        job["autoRenewAlert"]=json!(receipt["autoRenewAlert"]==true);
+        job["deliveryAlert"]=json!(receipt["deliveryAlert"]==true);
+        job["rainCandidates"]=receipt["rainCandidates"].clone();
+        job["verifiedDue"]=receipt["verifiedDue"].clone();
+    }
+    job["reviewPending"]=receipt["secondReview"].clone();
     job["supplierPaid"] = json!(paid);
     job["overdue"] = json!(open && now() - r.get::<i64, _>("created") > 900_000);
     Ok(job)
@@ -251,15 +284,18 @@ async fn discrepancies(db: &Pool) -> Result<(i64, Vec<String>)> {
          i.order_id IS NULL OR o.total<>i.total OR o.captured<>i.applied OR o.released<>i.cancelled
          OR o.captured+o.released<>o.total OR o.held<>0 OR COUNT(j.id)<>0
          OR o.captured-COALESCE(o.credit_fen
-             * (o.state='已完成'),0)<>-COALESCE((SELECT SUM(l.amount) FROM ledger l WHERE l.order_id=o.id),0),
+             * (o.state='已完成'),0)<>COALESCE((SELECT SUM(f.amount_fen) FROM refund_requests f WHERE f.order_id=o.id AND f.status='completed' AND f.channel='wallet'),0)
+            -COALESCE((SELECT SUM(l.amount) FROM ledger l WHERE l.order_id=o.id),0),
          i.order_id IS NULL OR COUNT(j.id)=0 OR SUM(j.price)<>o.total OR o.total<>i.total
          OR o.captured<>i.applied OR i.cancelled<>SUM(IF(j.state IN ('released','cancelled'),j.price,0))
          OR SUM(IF(j.state='done' AND r.id IS NULL,1,0))>0
          OR o.captured<>SUM(IF(j.state='done',j.price,0))
          OR o.held<>SUM(IF(j.state IN ('working','ready','review','manual'),j.price,0))
          OR o.cost<>SUM(IF(j.state='done',j.cost,0))
+            +COALESCE((SELECT a.spent FROM rain_after a WHERE a.oid=o.id AND (a.stage='converted' OR JSON_EXTRACT(a.policy,'$.converted') IS NOT NULL)),0)
          OR (o.state NOT IN ('已取消','已过期') AND o.released<>i.cancelled)
-         OR o.captured<>-COALESCE((SELECT SUM(l.amount) FROM ledger l WHERE l.order_id=o.id),0)
+         OR o.captured<>COALESCE((SELECT SUM(f.amount_fen) FROM refund_requests f WHERE f.order_id=o.id AND f.status='completed' AND f.channel='wallet'),0)
+            -COALESCE((SELECT SUM(l.amount) FROM ledger l WHERE l.order_id=o.id),0)
          OR o.held<>COALESCE((SELECT SUM(l.delta_frozen) FROM ledger l WHERE l.order_id=o.id),0)) AS SIGNED) AS mismatch
         FROM (SELECT id,kind,IF(kind IN ('升级','降级'),CAST(JSON_UNQUOTE(JSON_EXTRACT(items,'$[0].creditFen')) AS SIGNED),0) credit_fen,total,captured,held,cost,state,released,created FROM orders ORDER BY created DESC,id DESC LIMIT 500) o
         LEFT JOIN invoices i ON i.order_id=o.id
@@ -519,6 +555,7 @@ pub async fn overview(s: &App, perms: &[String]) -> Result<V> {
         "funding":funding.as_str().unwrap_or_default(),"offers":offers,
         "users":[],"ledger":[],"bills":[],"orders":orders,"jobs":recent_jobs,"audit":audits,"instances":[],"credits":[]
     });
+    if suppliers { overview["provider"]["gates"]=gate::status(s).await?; }
     if !suppliers {
         for key in ["procurement", "merchant", "mofang", "ownedMofang", "provider"] {
             overview[key] = V::Null;

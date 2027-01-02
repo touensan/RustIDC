@@ -1,16 +1,21 @@
 // Fail closed unless the local instance, owning customer, active plan and current
 // provider record all agree. Never repeat a purchase after an unclear response.
 use super::*;
-fn enabled(s: &App) -> bool {
-    !cfg!(feature = "lab")
-        && s.procurement == Procurement::Public
-        && secret("rain_traffic").as_deref() == Some("authorized")
+fn enabled() -> bool { rain::after::only() && rain::after::allowed() }
+// Packs are sold once the customer has kept the machine. During the after-sale
+// window they are shown but cannot be bought, so a refund never involves one.
+fn kept(i: &V) -> bool {
+    i["afterSale"]["enabled"] == true && i["afterSale"]["stage"] == "converted" && i["listing"].is_null()
 }
 async fn lookup(s: &App, uid: &str, rid: &str) -> Result<(V, V)> {
     let local = views::instance(&s.db, uid, rid).await?;
     if local["policy"]["traffic"]==false{return Err(bad("流量加购未开放"));}
+    if local["afterSale"]["enabled"]==true && !matches!(st(&local["afterSale"],"stage"),"window"|"converted") {
+        return Err(bad("当前实例不支持加购流量"));
+    }
     let mut data = rain::traffic::inspect(s, &local).await?;
-    data["enabled"] = json!(enabled(s));
+    data["enabled"] = json!(enabled() && kept(&local));
+    if local["afterSale"]["stage"]=="window" { data["note"] = json!("确认收货后即可加购流量包"); }
     Ok((local, data))
 }
 pub async fn options(s: &App, uid: &str, rid: &str) -> Result<V> {
@@ -21,7 +26,7 @@ pub async fn options(s: &App, uid: &str, rid: &str) -> Result<V> {
 }
 pub async fn charge(s: &App, uid: &str, rid: &str, key: &str, v: &V) -> Result<V> {
     site_ops::check_restriction(&s.db,uid,"order").await?;
-    if !enabled(s) {
+    if !enabled() {
         return Err(fail(403, "OFF", "流量加购尚未开放"));
     }
     auth::confirm_owner(s, uid, v).await?;
@@ -38,8 +43,16 @@ pub async fn charge(s: &App, uid: &str, rid: &str, key: &str, v: &V) -> Result<V
         .find(|x| num(x, "gb") == gb)
         .map(|x| num(x, "fen"))
         .ok_or_else(|| bad("流量档位有变化，请重新选择"))?;
-    if fee != num(v, "expected") || fee > s.limit {
-        return Err(bad("加购价格变化或超过采购限额"));
+    if fee != num(v, "expected") {
+        return Err(bad("加购价格有变化，请重新选择"));
+    }
+    if !kept(&local) { return Err(bad("确认收货后即可加购流量包")); }
+    gate::check_stop(s, rain::MERCHANT).await?;
+    if !rain::traffic::affordable(fee).await {
+        let mut t = s.db.begin().await?;
+        rain::funds::email(&mut t,&format!("traffic-{}",now()/3600000),"雨云余额不足，客户无法加购流量",&format!("客户加购 {gb} GB 需要 {:.2} 元。请给雨云充值。",fee as f64/100.)).await?;
+        t.commit().await?;
+        return Err(bad("暂时无法加购，请稍后再试"));
     }
     let request = rain::traffic::TrafficCharge::prepare(&local, gb)?;
     let mut t = s.db.begin().await?;
@@ -47,7 +60,9 @@ pub async fn charge(s: &App, uid: &str, rid: &str, key: &str, v: &V) -> Result<V
     site_ops::restriction_in_tx(&mut t,uid,"order").await?;
     let body=scalar::<_,String>("SELECT body FROM instances WHERE id=? AND uid=? AND external_id=? AND pending IS NULL FOR UPDATE")
         .bind(rid).bind(uid).bind(st(&local,"externalId")).fetch_optional(&mut *t).await?.ok_or_else(conflict)?;
-    if parse(body)? != local {
+    // Telemetry may move while the supplier is read. The binding must not.
+    let held = parse(body)?;
+    if !kept(&held) || ["externalId","pid","expires","merchant","_claim","policy"].iter().any(|k| held[*k] != local[*k]) {
         return Err(conflict());
     }
     if q("SELECT id FROM traffic_orders WHERE instance_id=? AND (state='pending' OR created>?) LIMIT 1 FOR UPDATE")
@@ -76,11 +91,17 @@ pub async fn charge(s: &App, uid: &str, rid: &str, key: &str, v: &V) -> Result<V
     )
     .await?;
     t.commit().await?;
-    if request.submit().await.is_err() {
+    use rain::traffic::Charged;
+    let sent = request.submit().await;
+    let mut t = s.db.begin().await?;
+    if matches!(sent, Charged::Unknown) {
+        rain::funds::email(&mut t,&id,"流量加购待核对",&format!("{rid} 加购 {gb} GB 未收到明确结果。请核对实例流量后，在后台确认到账或解冻。")).await?;
+        t.commit().await?;
         return Ok(json!({"id":id,"state":"pending"}));
     }
-    let mut t = s.db.begin().await?;
-    let result = settle(&mut t, uid, &id, true, "上游确认").await?;
+    let done = matches!(sent, Charged::Done);
+    let result = settle(&mut t, uid, &id, done, if done { "已到账" } else { "未受理，已解冻" }).await?;
+    if done { q("UPDATE instances SET body=JSON_REMOVE(body,'$._trafficAttempt','$._fullSnapshotAt') WHERE id=? AND uid=?").bind(rid).bind(uid).execute(&mut *t).await?; }
     t.commit().await?;
     Ok(result)
 }

@@ -151,7 +151,7 @@ function confirmReview() {
         <label>暂停后回收观察天数（1 至 90）<input type="number" v-model.number="policy.reclaimAfterDays" required min="1" max="90"/></label>
         <label class="line">到期自动暂停<t-switch v-model="policy.autoSuspendEnabled" :disabled="busy||!manage"/></label>
         <label class="line">自动回收终止<t-switch v-model="policy.autoReclaimEnabled" :disabled="busy||!manage" @change="verification.reset(operatorMfaEnabled)"/></label>
-        <p class="danger">开启自动回收后无法撤销回收操作。请验证密码，已启用 MFA 时还需动态码。关闭时超期实例仅转入人工待回收队列！</p>
+        <p class="danger">开启自动回收后无法撤销回收操作。请验证密码。关闭时超期实例仅转入人工待回收队列！</p>
         <OperatorFields v-if="manage&&policy.autoReclaimEnabled" :verification="verification"/>
         <t-button v-if="manage" type="submit" :loading="writing">保存策略</t-button>
       </fieldset>

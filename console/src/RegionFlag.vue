@@ -1,7 +1,16 @@
 <script setup>
 import { computed } from 'vue'
 const props = defineProps({ zone: String, region: String })
-const code = computed(() => props.zone?.split('-')[0] || (/中国|北京|上海|内测|广东|香港|广州|深圳|华东|华南/.test(props.region) ? 'cn' : ''))
+const code = computed(() => {
+  const region=props.region||''
+  if(/日本|东京/.test(region))return 'jp'
+  if(/韩国|首尔/.test(region))return 'kr'
+  if(/美国|洛杉矶/.test(region))return 'us'
+  if(/德国|法兰克福/.test(region))return 'de'
+  if(/中国|北京|上海|浙江|江苏|湖北|重庆|广东|香港|广州|深圳|华东|华南/.test(region))return 'cn'
+  const prefix=props.zone?.split('-')[0]
+  return ['cn','us','de','jp','kr'].includes(prefix)?prefix:''
+})
 </script>
 <template>
   <svg v-if="code" class="countryFlag" aria-hidden="true" viewBox="0 0 30 20">

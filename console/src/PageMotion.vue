@@ -21,12 +21,12 @@ const moduleOf = path => {
   const [base,sub] = path.split('/')
   if (['account','finance'].includes(base)) return 'account'
   if (['tickets','messages','help'].includes(base)) return 'support'
-  return base === 'admin' ? 'admin/'+sub : base
+  return __STAFF__ && base === 'admin' ? 'admin/'+sub : base
 }
 let sameModule = false, offset = 0
 const level = path => {
   const [base, sub] = path.split('/')
-  if (base === 'home' || !base || path === 'admin/overview') return 0
+  if (base === 'home' || !base || __STAFF__ && path === 'admin/overview') return 0
   if (base === 'order') return 4
   if (base === 'cart') return 3
   return base === 'create' || base === 'register' || (base !== 'admin' && sub) ? 2 : 1

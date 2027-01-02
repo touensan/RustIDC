@@ -3,7 +3,7 @@ use crate::*;
 const DAY: i64 = 86_400_000;
 
 pub fn visible(o: &V, direct: bool) -> bool {
-    o["active"] == true
+    rain::after::visible(o) && o["active"] == true
         && o["stale"] == false
         && o["unavailable"] != true
         && match o.get("visibility") {
@@ -134,7 +134,7 @@ pub async fn admin_batch_price(s: &App, admin_uid: &str, v: &V) -> Result<V> {
     let mut preview = vec![];
     for oid in ids {
         let mut o = market::fetch(s, oid).await?;
-        if o["id"] != oid || (o["merchant"] != s.merchant && o["merchant"] != rain::MERCHANT) {
+        if o["id"] != oid || (o["merchant"] != s.merchant && o["merchant"] != rain::MERCHANT && !connections::dynamic(st(&o,"merchant"))) {
             return Err(missing());
         }
         let cost = num(&o, "cost");
@@ -283,7 +283,7 @@ fn capped_delta(delta: i64, net: i64) -> i64 {
 }
 
 fn upgradeable(i: &V, at: i64) -> bool {
-    live(i) && num(i,"expires") > at
+    !rain::after::is(i) && live(i) && num(i,"expires") > at
         && (i["suspendReason"].is_null() || i["suspendReason"] == "")
         && ["_lifecycle","state","status"].iter().all(|key| !matches!(st(i,key),
             "suspended" | "reclaim_review" | "terminated" | "cancelled" | "expired"
@@ -366,14 +366,14 @@ async fn upgrade(t: &mut Tx<'_>, s: &App, uid: &str, rid: &str, v: &V) -> Result
         )?;
         if o["id"] != oid
             || o["merchant"] != i["merchant"]
-            || (o["merchant"] != s.merchant && o["merchant"] != rain::MERCHANT)
+            || (o["merchant"] != s.merchant && o["merchant"] != rain::MERCHANT && !connections::dynamic(st(&o,"merchant")))
         {
             return Err(conflict());
         }
         offers.push(o);
     }
     let (old, new) = (&offers[0], &offers[1]);
-    if !visible(new, true) || new["family"] != old["family"] || new["stock"] == 0 {
+    if rain::after::is(new)||!visible(new, true) || new["family"] != old["family"] || new["stock"] == 0 {
         return Err(conflict());
     }
     order_gate(t, uid, new, 1).await?;
@@ -626,7 +626,7 @@ pub async fn check_and_record_balance_alert(
     let low = balance_fen < threshold;
     let at = now();
     if low {
-        let msg = format!("供应商余额 {balance_fen} 分，低于预警阈值 {threshold} 分");
+        let msg = if balance_fen==i64::MIN {"供应商余额不可查，已暂停新采购".to_owned()} else {format!("扣除在途后余额 {balance_fen} 分，低于预警阈值 {threshold} 分")};
         let open:Option<String>=scalar("SELECT id FROM supplier_alerts WHERE supplier_key=? AND merchant=? AND status='open' LIMIT 1 FOR UPDATE")
             .bind(supplier_key).bind(merchant).fetch_optional(&mut *t).await?;
         if let Some(aid) = open {
@@ -687,6 +687,9 @@ mod tests {
         let mut i = json!({"expires":101});
         assert!(upgradeable(&i,100));
         assert!(!upgradeable(&i,101));
+        for stage in ["window","converted"]{
+            assert!(!upgradeable(&json!({"expires":101,"afterSale":{"enabled":true,"stage":stage}}),100));
+        }
         for (key,value) in [("_lifecycle","suspended"),("_lifecycle","reclaim_review"),
             ("state","terminated"),("state","suspended"),("status","已暂停"),
             ("suspendReason","violation"),("suspendReason","arrears")] {

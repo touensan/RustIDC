@@ -50,6 +50,10 @@ pub async fn admin_get_site(db: &Pool) -> Result<V> {
 pub async fn public_site(db: &Pool) -> Result<V> {
     let mut site = admin_get_site(db).await?;
     site.as_object_mut().unwrap().remove("upstreamBalanceAlertFen");
+    if rain::after::only(){
+        let rules=setting(db,rain::after::TIERS).await?;
+        site["identityNote"]=json!(rules["identityNote"].as_str().unwrap_or("本站未强制实名认证"));
+    }
     site["agreements"] = agreements(db, false, true).await?;
     Ok(site)
 }

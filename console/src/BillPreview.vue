@@ -62,7 +62,7 @@ const items=computed(()=>{
       <button v-if="items.length" type="button" class="expandCost" :aria-expanded="detailed" @click="detailed=!detailed">{{detailed?'收起':'展开计算'}}<Glyph n="ChevronDown"/></button>
     </header>
     <div class="billItem">
-      <strong><RegionFlag v-if="plan.region && plan.zone" :zone="plan.zone" :region="plan.region"/>{{title(plan)}}</strong>
+      <strong><RegionFlag v-if="plan.region" :zone="plan.zone" :region="plan.region"/>{{title(plan)}}</strong>
       <span>{{subtitle}}</span>
       <span v-if="machineLabel(plan)">{{machineLabel(plan)}}</span>
       <span v-if="image"><SystemMark :name="image"/>{{image}}</span>

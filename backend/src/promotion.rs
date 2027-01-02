@@ -360,20 +360,33 @@ fn certificate(r: &MySqlRow, tpl: &V) -> Result<V> {
         "holderName":r.get::<String,_>("display_name"),"tierName":tier(tpl,&code)?["name"]}),
     )
 }
+fn customer_template(mut tpl:V)->V{
+    if rain::after::only(){
+        tpl["name"]=json!("推广规则");
+        if let Some(rows)=tpl["tiers"].as_array_mut(){
+            for row in rows{
+                if st(row,"name").contains("代理"){
+                    row["name"]=json!(format!("合作伙伴 {}",st(row,"memberLevel")));
+                }
+            }
+        }
+    }
+    tpl
+}
 pub async fn verify_certificate(db: &Pool, cert_no: &str) -> Result<V> {
     let row = q(&format!("{PROFILE} WHERE p.cert_no=?"))
         .bind(cert_no.into_checked(40)?)
         .fetch_optional(db)
         .await?
         .ok_or_else(missing)?;
-    certificate(&row, &template(db).await?)
+    certificate(&row, &customer_template(template(db).await?))
 }
 
 pub async fn overview(s: &App, uid: &str, email: &str, read_only: bool) -> Result<V> {
     let avatar = avatars::for_user(&s.db, uid, email, read_only).await?;
     let mut t = s.db.begin().await?;
     if !read_only { ensure_profile_in_tx(&mut t, uid).await?; }
-    let tpl = template_tx(&mut t).await?;
+    let tpl = customer_template(template_tx(&mut t).await?);
     let Some(r) = q(&format!("{PROFILE} WHERE p.uid=?"))
         .bind(uid).fetch_optional(&mut *t).await? else {
         if !read_only { return Err(missing()); }
@@ -450,7 +463,7 @@ pub async fn overview(s: &App, uid: &str, email: &str, read_only: bool) -> Resul
 }
 
 pub async fn leaderboard(db: &Pool) -> Result<V> {
-    let tpl = template(db).await?;
+    let tpl = customer_template(template(db).await?);
     if tpl["leaderboardEnabled"] != true {
         return Ok(json!({"enabled":false,"items":[]}));
     }
@@ -959,7 +972,7 @@ async fn set_agent(
         }
     );
     audit(t, actor, "更新代理资格", target, &detail).await?;
-    messages::push_system_in_tx(t, target, "agency", "代理资格已更新", &detail, target).await
+    messages::push_system_in_tx(t, target, "agency", "合作伙伴资格已更新", &detail, target).await
 }
 
 pub async fn admin_set_agent(s: &App, uid: &str, target_uid: &str, v: &V) -> Result<V> {
@@ -998,7 +1011,7 @@ pub async fn admin_review_app(s: &App, uid: &str, app_id: &str, v: &V) -> Result
                 },
                 300,
             )?;
-            messages::push_system_in_tx(&mut t, &owner, "agency", "代理申请未通过", reason, app_id)
+            messages::push_system_in_tx(&mut t, &owner, "agency", "合作伙伴申请未通过", reason, app_id)
                 .await?;
             ("rejected", reason)
         }

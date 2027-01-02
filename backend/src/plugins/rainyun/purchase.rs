@@ -24,6 +24,10 @@ pub(super) fn parameters(o: &V, a: &V, months: i64) -> Result<V> {
             args["disk_type"]=opts["disk_type"].clone();
             args["add_disk_size"]=json!(st(opts,"add_disk_size").parse::<i64>()?);
         }
+        "rgs" if o["_trialSpec"]["config"].is_object() => {
+            args["config"]=o["_trialSpec"]["config"].clone();
+            args["pay_mode"]=json!("month");
+        }
         "rgs" => {
             let mut cfg = json!({});
             for opt in list(&o["options"]).iter().filter(|v| v["kind"] == "range") {
@@ -117,9 +121,14 @@ impl SupplyPlugin for Rainyun {
         if k=="rgs" {
             let info=setting(&s.db,"rain.facts").await?;
             create["subtype"]=info[st(o,"pid")]["platform"].clone();
-            query["config"]=json!(query["config"].to_string());
+            query=game::quotable(query);
         }
         a["_fulfilment"]=json!({"family":k,"create":create});
+        if v["customerTrial"]==true {
+            if v.get("trafficPackGB").is_some() || !list(&v["dataDisks"]).is_empty(){return Err(bad("试用不含附加服务"))}
+            let _slot=s.remote_slots.acquire().await?;
+            return trial::quote(o,a,None).await
+        }
         let fee=if list(&v["dataDisks"]).is_empty() && v.get("dataDisks").is_none_or(V::is_array) {
             0
         } else { disks(a,&v["dataDisks"],&rates,months)? };
@@ -145,7 +154,11 @@ impl SupplyPlugin for Rainyun {
         if !(1..=1_000_000_000).contains(&cost) || !(1..=1_000_000_000).contains(&standard) {
             return Err(unavailable());
         }
-        let unit=if o["mode"]=="retail" {
+        let unit=if o["_shelf"]==true{
+            let price=catalog::retail(o,standard,months)?;
+            a["charges"]=if price==standard{split(&public,base.as_ref(),standard)}else{json!({"package":price})};
+            price
+        }else if o["mode"]=="retail" {
             a["charges"]=split(&public,base.as_ref(),standard);
             standard
         } else { market::rate(o,cost,false)? };
@@ -154,8 +167,76 @@ impl SupplyPlugin for Rainyun {
         {
             return Err(fail(409,"PRICE_CHANGED","此配置的售价需要商家复核"));
         }
+        if o["afterSale"]["enabled"]==true{
+            if fee!=0 || once!=0 || !matches!(months,1|3|6|12) || unit<=0{return Err(bad("售后期只支持基础配置，订单金额须高于扣费"))}
+            let mut cfg=o.clone();
+            cfg["rainTrial"]=o["afterSale"].clone();
+            cfg["rainTrial"]["price"]=json!(unit);
+            cfg["_trialCap"]=json!(1000000000);
+            a["afterSale"]=o["afterSale"].clone();
+            a["_months"]=json!(months);
+            let table=setting(&s.db,after::TIERS).await?;
+            if !after::matches(o,&table){return Err(bad("售后规则已变更，请联系商家"))}
+            let bps=num(&table,"reserveBps").clamp(0,10000);
+            a["_renewReserve"]=json!(cost+(cost*bps+9999)/10000);
+
+            a["_reserveBps"]=json!(bps);
+            a["_nominalBytes"]=json!(num(&setting(&s.db,"rain.facts").await?[st(o,"pid")],"traffic").saturating_mul(1073741824));
+            a["_fulfilment"]["create"]["duration"]=json!(1);
+            let result=trial::quote(&cfg,a,None).await?;
+            a["_afterCost"]=json!(result.cost);
+            a["_trialCap"]=json!(result.cost+num(&table,"toleranceFen"));
+            let deduction=after::disclose(&mut a["afterSale"],result.cost,unit)?;
+            if o["_shelf"]==true&&(deduction<result.cost||unit<result.cost+cost){return Err(bad("此配置价格需复核，请更换套餐"))}
+            if deduction>=unit{return Err(bad("折旧费已达到实付金额，无法提供售后退款，请联系商家"))}
+            a["rainTrial"]=V::Null;
+            return Ok(result)
+        }
         Ok(UnitPrice { cost:cost+fee, setup:once, recurring:unit+fee })
     }
+}
+
+// Display-only totals for every term of one configuration. Public tariffs only,
+// so these reads never spend the merchant key's allowance. Checkout re-quotes.
+static TARIFFS:std::sync::Mutex<BTreeMap<String,(i64,i64)>>=std::sync::Mutex::new(BTreeMap::new());
+static READS:tokio::sync::Semaphore=tokio::sync::Semaphore::const_new(6);
+const TARIFF_MS:i64=600000;
+async fn tariff(kind:&str,query:V)->Option<i64>{
+    let key=format!("{kind}{query}");
+    let hit=||TARIFFS.lock().unwrap_or_else(|e|e.into_inner()).get(&key).filter(|(_,until)|*until>now()).map(|(fen,_)|*fen);
+    if let Some(fen)=hit(){return Some(fen)}
+    let _slot=READS.acquire().await.ok()?;
+    if let Some(fen)=hit(){return Some(fen)}
+    let fen=cents(&fetch(&format!("{kind}/price"),&query,None).await.ok()?["price"]);
+    if !(1..=1_000_000_000).contains(&fen){return None}
+    let mut rows=TARIFFS.lock().unwrap_or_else(|e|e.into_inner());
+    if rows.len()>=4000{rows.clear()}
+    rows.insert(key,(fen,now()+TARIFF_MS));
+    Some(fen)
+}
+pub async fn terms(s:&App,v:&V)->Result<V>{
+    let mut o=market::fetch(s,field(v,"offerId",40)?).await?;
+    if o["merchant"]!=MERCHANT||!trial::machine(st(&o,"family"))||!after::is(&o)||o["active"]!=true||o["stale"]!=false
+        ||!commerce_ops::visible(&o,true){return Err(missing())}
+    if v["version"]!=o["version"]{return Err(fail(409,"STALE","套餐库存或配置已更新，请刷新后重新选择"))}
+    let (options,_)=options(s,&o).await?;
+    validate(&options,&v["options"])?;
+    o["options"]=options;
+    let a=json!({"options":v["options"],"ipCount":1});
+    let mut jobs=tokio::task::JoinSet::new();
+    for p in list(&periods(&o)){
+        let (code,months)=(st(p,"code").to_owned(),num(p,"months"));
+        let mut query=game::quotable(parameters(&o,&a,months)?);
+        query["scene"]=json!("create");query["ignore_agent"]=json!(true);
+        let kind=trial::kind(st(&o,"pid"))?;
+        jobs.spawn(async move{(code,months,tariff(kind,query).await)});
+    }
+    let mut out=json!({});
+    while let Some(job)=jobs.join_next().await{
+        let (code,months,fen)=job?;
+        if let Some(price)=fen.and_then(|n|catalog::retail(&o,n,months).ok()){out[code]=json!(price)}
+    }
+    Ok(json!({"terms":out,"version":o["version"]}))
 }
 
 #[cfg(test)]
@@ -184,6 +265,8 @@ mod tests {
         let game=parameters(&g,&a,6).unwrap();
         assert_eq!(game["config"]["data_disk"],15);
         assert_eq!(game["pay_mode"],"month");
+        let tier=json!({"family":"rgs","remote":1,"_trialSpec":{"config":{"cpu":4}}});
+        assert_eq!(parameters(&tier,&json!({"options":{"ip":"ipv4"}}),3).unwrap(),json!({"plan_id":1,"duration":3,"with_eip_num":1,"config":{"cpu":4},"pay_mode":"month"}));
         let bare=parameters(&json!({"family":"rbm","remote":5}),&json!({"options":{"ip":"ipv4"}}),1).unwrap();
         assert_eq!(bare,json!({"plan_id":5,"duration":1,"with_eip_num":1}));
     }

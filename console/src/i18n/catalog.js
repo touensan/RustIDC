@@ -24,11 +24,11 @@ function collect(data, pool) {
 let active, timer
 export function registerProducts(path,data) {
   let records
-  if(['/console','/public/offers','/admin/overview'].includes(path)) records=data.offers
-  else if(['/admin/catalog','/admin/rain'].includes(path)) records=data.items
+  if(['/console','/public/offers'].includes(path)||__STAFF__&&path==='/admin/overview') records=data.offers
+  else if(__STAFF__&&['/admin/catalog','/admin/rain'].includes(path)) records=data.items
   else if(path.startsWith('/public/selection/') || path==='/offers') records=data
   if(!records) return
-  const pool = path.startsWith('/admin/')?pools.admin:pools.public
+  const pool = __STAFF__&&path.startsWith('/admin/')?pools.admin:pools.public
   const before = pool.size
   collect(records,pool)
   if(pool.size>before) schedule()
@@ -63,7 +63,7 @@ async function fill(state) {
   let again=false
   try {
     for(const [scope,pool] of Object.entries(pools)) {
-      if(scope==='admin' && !location.hash.startsWith('#/admin')) continue
+      if(scope==='admin' && !__STAFF__) continue
       const missing=[...pool].filter(t=>catalogText(t)==null && (state.attempts.get(t)||0)<3)
       if(!missing.length) continue
       const batch=missing.slice(0,64)
@@ -93,7 +93,7 @@ async function fill(state) {
   finally {
     state.pending=false
     if(state===active && Object.entries(pools).some(([scope,pool])=>
-      (scope==='public'||location.hash.startsWith('#/admin')) &&
+      (scope==='public'||__STAFF__) &&
       [...pool].some(k=>catalogText(k)==null&&(state.attempts.get(k)||0)<3))) schedule(again?60:3000)
   }
 }

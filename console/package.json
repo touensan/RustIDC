@@ -3,7 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "vite build",
+    "build": "vite build && vite build --mode management",
+    "build:customer": "vite build",
+    "build:management": "vite build --mode management",
+    "build:demo": "node demo/check.mjs && vite build --mode demo && vite build --mode demo-management",
     "dev": "vite"
   },
   "dependencies": {

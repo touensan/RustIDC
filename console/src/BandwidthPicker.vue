@@ -8,13 +8,17 @@ const modes = computed(() => ['package','package_traffic'].flatMap(key=>{
   const plans = props.items.filter(o=>o.charge===key)
   if (!plans.length) return []
   const metered = key==='package_traffic'
-  const note = metered ? (plans.some(o=>o.hardware?.packs?.length)?'每月含流量，用完可加购':'每月含流量，用完限速') : '固定带宽，不限月流量'
-  return [{ key, note, metered, name:metered?'流量叠加':'不限流量' }]
+  const packs = plans.some(o=>o.hardware?.packs?.length)
+  const sizes = plans.map(o=>o.hardware?.traffic).filter(n=>n>0)
+  const low = Math.min(...sizes), high = Math.max(...sizes)
+  const quota = sizes.length ? '每台每月 '+(low===high?low:low+'–'+high)+' GB' : '每台每月含流量'
+  const note = metered ? quota+(packs?'，用完可加购':'，用完限速') : '固定带宽，不限月流量'
+  return [{ key, note, metered, name:!metered?'不限流量':packs?'流量叠加':'按月流量' }]
 }))
 </script>
 <template>
   <div class="buyRow billingRow">
-    <div class="billingLabel">计费方式<PriceHint label="流量计费">带宽和每月流量以所选套餐为准。<template v-if="modes.some(m=>m.metered)">套餐流量用完后限速。流量包按整包收费，单价请看套餐的「配置与价格」。</template></PriceHint></div>
+    <div class="billingLabel">计费方式<PriceHint label="流量计费">每款套餐的带宽和月流量不同，以套餐卡片标注为准。<template v-if="modes.some(m=>m.metered)">流量按单台计算，多台之间不合并，用完后限速。</template></PriceHint></div>
     <div class="chargePicks" role="group" aria-label="流量计费方式">
       <component :is="modes.length>1?'button':'div'" v-for="mode in modes" :key="mode.key"
         class="modeChoice" :aria-pressed="modes.length>1 ? selected===mode.key : undefined"

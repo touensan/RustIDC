@@ -11,3 +11,12 @@ export const languages = [
   ['vi','vi','vn','Tiếng Việt','Chọn ngôn ngữ'],
 ].map(([key,tag,flag,label,title]) => ({key,tag,flag,label,title,path:key==='zh'?'/console/':'/'+key+'/'}))
 export const fromPath = path => languages.find(l=>l.path===path.replace(/index\.html$/,'')) || languages[0]
+
+export function localizedEntry(entry){
+  if(!entry)return ''
+  const key=fromPath(location.pathname).key
+  if(key==='zh')return entry
+  const url=new URL(entry,location.origin)
+  url.searchParams.set('lang',key)
+  return url.pathname+url.search+url.hash
+}

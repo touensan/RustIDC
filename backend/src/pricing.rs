@@ -70,7 +70,10 @@ fn agent_rate_respects_template_and_platform_floors() {
     }
 }
 
-pub(crate) fn supplier(o: &V) -> &'static str {
+pub(crate) fn supplier(o: &V) -> &str {
+    for k in ["_merchant","merchant","supplier"] {
+        if connections::dynamic(st(o,k)){return st(o,k)}
+    }
     if o["_merchant"] == rain::MERCHANT || o["merchant"] == rain::MERCHANT || o["supplier"] == rain::MERCHANT {
         rain::MERCHANT
     } else {
@@ -169,8 +172,8 @@ fn reference(o: &V, entries: &V) -> Option<i64> {
     } else { 0 };
     [entry, num(o,"retailFen"), num(&o["periods"][0],"price")].into_iter().find(|p| *p > 0)
 }
-fn merchant<'a>(primary: &'a str, key: &str) -> &'a str {
-    if key == rain::MERCHANT { rain::MERCHANT } else { primary }
+fn merchant<'a>(primary: &'a str, key: &'a str) -> &'a str {
+    if key == rain::MERCHANT || connections::dynamic(key) { key } else { primary }
 }
 
 async fn config_tx(t: &mut Tx<'_>, key: &str) -> Result<V> {
@@ -194,7 +197,7 @@ pub(crate) async fn evaluate_supplier_loss(t: &mut Tx<'_>, s: &App, supplier_key
     let mut risks = Risks::default();
     for body in scalar::<_,String>("SELECT body FROM offers ORDER BY id LOCK IN SHARE MODE").fetch_all(&mut **t).await? {
         let o = parse(body)?;
-        if (supplier(&o) == rain::MERCHANT) == (supplier_key == rain::MERCHANT) {
+        if supplier(&o) == supplier_key {
             rates.inspect(&o, reference(&o,&entries), &mut risks)?;
         }
     }
@@ -236,7 +239,7 @@ pub async fn evaluate_template_loss(t: &mut Tx<'_>, s: &App, proposed_min_pay_bp
         warnings.push("最低代理支付比例低于系统默认的 75%".to_owned());
     }
     let profiles = config_tx(t,"supplier.profiles").await?;
-    for key in ["primary",rain::MERCHANT] {
+    for key in ["primary",rain::MERCHANT].into_iter().chain(profiles.as_object().into_iter().flat_map(|m|m.keys()).map(String::as_str).filter(|k|connections::dynamic(k))) {
         let rate = profile_rate(&profiles[key])?;
         let eval = evaluate_supplier_loss(t,s,key,rate,Some(proposed_min_pay_bps)).await?;
         upstream = upstream.max(rate);
@@ -294,6 +297,7 @@ pub async fn verify_runtime_loss_consent(db: &Pool, key: &str, oid: Option<&str>
 }
 
 pub(crate) async fn guard_job(t: &mut Tx<'_>, line: &V, cost: i64, price: i64) -> Result<()> {
+    if rain::trial::is(line){return rain::trial::guard(line,cost,price)}
     if price < cost && !verify_in_tx(t,supplier(line),Some(st(line,"offerId")),Some(st(line,"_merchant")),cost,price).await? {
         return Err(fail(409,"LOSS_NOT_AUTHORIZED", if st(line,"couponCode").is_empty() {
             "实付低于商品成本且未获站长亏损授权"
@@ -343,7 +347,7 @@ pub(crate) async fn supplier_consent(db: &Pool, key: &str) -> Result<V> {
 pub async fn admin_check(s: &App, v: &V) -> Result<V> {
     let key = ["supplierKey","supplier","key"].into_iter().map(|k| st(v,k))
         .find(|key| !key.is_empty()).unwrap_or("primary");
-    if !matches!(key,"primary"|"rainyun") { return Err(bad("供应商无效")); }
+    if !connections::dynamic(key) && !matches!(key,"primary"|"rainyun") { return Err(bad("供应商无效")); }
     match st(v,"kind") {
         "supplier" => {
             let rate = match v.get("upstreamMinRateBps") {
@@ -361,7 +365,7 @@ pub async fn admin_check(s: &App, v: &V) -> Result<V> {
                     st(v,"renewMode"),num(v,"renewValue"),num(v,"costFen"),v["retailFen"].as_i64()).await;
             }
             let mut o = market::fetch(s,oid).await?;
-            if o["merchant"] != s.merchant && o["merchant"] != rain::MERCHANT { return Err(missing()); }
+            if o["merchant"] != s.merchant && o["merchant"] != rain::MERCHANT && !connections::dynamic(st(&o,"merchant")) { return Err(missing()); }
             for k in ["name","mode","value","renewMode","renewValue"] {
                 if let Some(value) = v.get(k) { o[k] = value.clone(); }
             }

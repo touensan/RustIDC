@@ -5,6 +5,7 @@ import { api } from './api'
 import { time } from './model'
 
 const props = defineProps({ readOnly: Boolean, sandbox: Boolean })
+const identityNote=ref('')
 const record = ref(null), enterprise = ref(null), step = ref('loading')
 const busy = ref(false), error = ref(''), selected = ref('')
 const name = ref(''), card = ref(''), consent = ref(false)
@@ -55,6 +56,7 @@ function navigate(next) {
   step.value = next
 }
 function showPersonal(data) {
+  if(data.method||data.methods)data={...data,provider:data.method,providers:data.methods||record.value?.providers}
   const previous = record.value
   if (data.status === 'pending' && data.id && previous?.id === data.id && previous.status === 'pending'
       && (!data.provider || data.provider === previous.provider))
@@ -123,7 +125,7 @@ async function run(action = 'load') {
       if (!channel.value?.consent || !consent.value) return
       polls = 0
       const request = api('/identity/start', {
-        provider:selected.value, realName:name.value.trim(), idCard:card.value.trim(), consent:true
+        reverify:status.value==="passed",provider:selected.value, realName:name.value.trim(), idCard:card.value.trim(), consent:true
       })
       clearFields()
       showPersonal(await request)
@@ -146,6 +148,7 @@ function resume() {
   else if (step.value === 'enterprise' && enterprise.value?.status === 'pending') run()
 }
 onMounted(() => {
+  if(!props.sandbox)api('/site').then(site=>{identityNote.value=site.identityNote||''}).catch(()=>{})
   document.addEventListener('visibilitychange', resume)
   window.addEventListener('pageshow', resume)
   run()
@@ -161,13 +164,14 @@ onUnmounted(() => {
 
 <template>
   <article class="panel identityFlow" :aria-busy="busy">
-    <p v-if="error" role="alert">{{ error }}</p>
+    <p v-if="identityNote" class="quiet">{{identityNote}}</p><p v-if="error" role="alert">{{ error }}</p>
     <template v-if="step==='loading'">
       <p v-if="busy">正在读取认证状态…</p>
       <t-button v-else variant="outline" @click="run()">重新加载</t-button>
     </template>
     <template v-else-if="step==='choose'">
       <h2>选择认证类型</h2>
+      <t-button v-if="record.reverify && !sandbox && !readOnly" variant="outline" @click="navigate('personal')">重新实名以领取限领商品</t-button>
       <p>个人认证通过后，仍可升级为企业认证。</p>
       <div class="identityChoices">
         <button aria-label="个人认证" :disabled="readOnly || !providers.length" @click="navigate('personal')">
@@ -185,6 +189,7 @@ onUnmounted(() => {
         <div><dt>居民身份证号码</dt><dd translate="no">{{ record.maskedIdCard || '历史记录无预览' }}</dd></div>
         <div><dt>认证时间</dt><dd>{{ record.verifiedAt ? time(record.verifiedAt) : '暂无记录' }}</dd></div>
       </dl>
+      <t-button v-if="record.reverify && !sandbox && !readOnly" variant="outline" @click="navigate('personal')">重新实名以领取限领商品</t-button>
       <t-button v-if="!sandbox && !readOnly" variant="outline" @click="navigate('enterprise')">升级为企业认证</t-button>
     </template>
     <section v-else-if="step==='waiting'" class="waiting">

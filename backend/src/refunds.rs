@@ -26,6 +26,7 @@ fn amount(value: Option<&V>, limit: i64) -> Result<i64> {
 }
 
 fn check_kind(kind: &str, items: &V, linked: bool) -> Result<()> {
+    if native::is(&items[0]) && items[0]["_native"]["refund"]!=true{return Err(bad("该主机下单时不允许退款"))}
     if linked || kind == "二手交易" || items.as_array().is_some_and(|lines| lines.iter().any(|line|
         line.get("exchange_fee_fen").is_some() || line.get("seller_net_fen").is_some()
         || line["summary"] == "二手实例 · 剩余租期")) {
@@ -58,6 +59,8 @@ async fn refundable_info(t: &mut Tx<'_>, oid: &str, reviewing: Option<&str>) -> 
     let linked = q("SELECT 1 FROM exchange_items WHERE order_id=? LIMIT 1")
         .bind(oid).fetch_optional(&mut **t).await?.is_some();
     check_kind(row.get("kind"), &parse(row.get("items"))?, linked)?;
+    if q("SELECT 1 FROM jobs WHERE order_id=? AND state IN ('review','working','manual','ready','frozen','failed') LIMIT 1 FOR UPDATE")
+        .bind(oid).fetch_optional(&mut **t).await?.is_some(){ return Err(conflict()); }
     let paid: i64 = row.get("captured");
     let eligible = row.get::<i64,_>("held") == 0 && matches!(row.get::<&str,_>("state"),
         "已支付" | "部分交付" | "已完成" | "已交付" | "paid" | "completed" | "partial" |
@@ -152,7 +155,12 @@ async fn create(s: &App, actor: &str, oid: &str, v: &V, key: Option<&str>, immed
     if admin && v.get("amountFen").is_none() {
         return Err(bad("请填写退款金额"));
     }
-    let n = amount(v.get("amountFen"), order.remaining)?;
+    let after=if admin{None}else{rain::after::refund(&mut t,actor,oid).await?};
+    let (n,channel,immediate)=if let Some((fee,dest))=&after{
+        if v["acceptFee"]!=*fee || order.paid!=order.remaining{return Err(bad("请核对售后扣费与订单状态"))}
+        (amount(Some(&json!(order.paid-fee)),order.remaining)?,dest.as_str(),dest=="wallet")
+    }else{(amount(v.get("amountFen"),order.remaining)?,channel,immediate)};
+    if admin{rain::after::merchant_refund(&mut t,oid,n==order.paid&&immediate&&operation=="none").await?}
     let rid = id("R");
     let at = now();
     q("INSERT INTO refund_requests(id,order_id,invoice_id,uid,amount_fen,max_refundable_fen,
@@ -163,7 +171,7 @@ async fn create(s: &App, actor: &str, oid: &str, v: &V, key: Option<&str>, immed
         .execute(&mut *t).await?;
     audit(&mut t, actor, "申请退款", &rid, &format!("{} {channel} {n} 分 {reason}", order.id)).await?;
     let result = if immediate {
-        review(&mut t, actor, &rid, v, true, order).await?
+        let safe=json!({}); review(&mut t, actor, &rid, if admin{v}else{&safe}, true, order).await?
     } else {
         json!({"id":rid,"orderId":order.id,"invoiceId":order.id,"uid":order.uid,"amountFen":n,
             "maxRefundableFen":order.remaining,"channel":channel,"instanceAction":operation,
@@ -173,6 +181,7 @@ async fn create(s: &App, actor: &str, oid: &str, v: &V, key: Option<&str>, immed
         finance_ops::save_intent(&mut t, actor, &scoped, &result).await?;
     }
     t.commit().await?;
+    if after.is_some(){let _=rain::after::process(s,oid).await;}
     Ok(result)
 }
 
@@ -189,6 +198,8 @@ pub async fn customer_list(db: &Pool, uid: &str) -> Result<V> {
 }
 
 pub async fn admin_query(db: &Pool, v: &V) -> Result<V> {
+    if v["trialCosts"]==true{return cost_report(db,v).await}
+    if v["rain"]==true{return rain_report(db,v).await}
     let page = num(v, "page").clamp(1, i64::MAX / 100);
     let size = v["size"].as_i64().unwrap_or(20).clamp(1, 100);
     let status = optional(v, "status", "", 24)?;
@@ -325,6 +336,11 @@ async fn instances(t: &mut Tx<'_>, actor: &str, order: &Order, rid: &str, operat
         if !body.is_object() {
             return Err(conflict());
         }
+        if body["merchant"]=="native"{
+            native::action(t,actor,&json!({"id":iid,"op":if operation=="terminate"{"delete"}else{"suspend"},"reason":"退款处理","confirm":iid}),true).await?;
+            changed+=1;
+            continue;
+        }
         if body["refundAction"] == "terminate" {
             continue;
         }
@@ -405,4 +421,77 @@ mod tests {
         assert_eq!(withdrawable(net + 90), (20, 0));
         assert_eq!(withdrawable(net - 5), (0, 75));
     }
+}
+
+// Upstream credits do not mutate a customer's ledger or service.
+pub async fn rain_return(s:&App,actor:&str,v:&V)->Result<V>{
+    auth::confirm_sensitive(s,actor,v).await?;
+    let oid=field(v,"orderId",40)?;
+    let ticket=field(v,"ticket",80)?;
+    let state=field(v,"status",16)?;
+    let note=optional(v,"note","",300)?;
+    let mut t=s.db.begin().await?;
+    let cost:i64=scalar("SELECT cost FROM orders WHERE id=? FOR UPDATE").bind(oid).fetch_optional(&mut *t).await?.ok_or_else(missing)?;
+    let jobs=q("SELECT payload,cost FROM jobs WHERE order_id=? AND state='done' FOR UPDATE").bind(oid).fetch_all(&mut *t).await?;
+    let mut max=0i64;
+    for job in jobs {
+        if parse(job.get("payload"))?["_merchant"]==rain::MERCHANT {max=max.checked_add(job.get("cost")).ok_or_else(conflict)?}
+    }
+    if let Some(spent)=scalar::<_,i64>("SELECT spent FROM rain_after WHERE oid=? AND (stage='converted' OR JSON_EXTRACT(policy,'$.converted') IS NOT NULL) FOR UPDATE").bind(oid).fetch_optional(&mut *t).await?{max=max.checked_add(spent).ok_or_else(conflict)?}
+    if max<=0 || max>cost {return Err(bad("请填写已交付的雨云订单号"))}
+    let n=return_amount(state,&v["amountFen"],max)?;
+    let row=q("SELECT ticket,state FROM rain_returns WHERE oid=? FOR UPDATE").bind(oid).fetch_optional(&mut *t).await?;
+    if let Some(row)=row {
+        if row.get::<String,_>(0)!=ticket || row.get::<String,_>(1)!="submitted" {return Err(conflict())}
+        q("UPDATE rain_returns SET state=?,amount=?,note=?,updated=? WHERE oid=?").bind(state).bind(n).bind(note).bind(now()).bind(oid).execute(&mut *t).await?;
+    }else{
+        q("INSERT INTO rain_returns VALUES(?,?,?,?,?,?)").bind(oid).bind(ticket).bind(state).bind(n).bind(note).bind(now()).execute(&mut *t).await?;
+    }
+    audit(&mut t,actor,"雨云工单登记",oid,&format!("{state} {n} 分")).await?;
+    t.commit().await?;
+    Ok(json!({"id":oid}))
+}
+fn return_amount(state:&str,v:&V,max:i64)->Result<i64>{
+    match state {
+        "refunded"=>amount(Some(v),max),
+        "submitted"|"rejected" if v==0=>Ok(0),
+        _=>Err(bad("请核对工单状态与上游实退金额"))
+    }
+}
+pub(crate) async fn rain_report(db:&Pool,v:&V)->Result<V>{
+    let term=optional(v,"q","",80)?;
+    let size=num(v,"size").clamp(1,100);
+    let offset=(num(v,"page").clamp(1,10000000)-1)*size;
+    let filter="FROM rain_returns r LEFT JOIN (SELECT order_id,SUM(amount_fen) n FROM refund_requests WHERE status IN ('approved','completed') GROUP BY order_id) c ON r.oid=c.order_id WHERE ?='' OR LOCATE(?,CONCAT_WS(' ',r.oid,r.ticket))>0";
+    let mut t=db.begin().await?;
+    let stats=q(&format!("SELECT COUNT(*),CAST(COALESCE(SUM(amount),0) AS SIGNED),CAST(COALESCE(SUM(c.n),0) AS SIGNED) {filter}")).bind(term).bind(term).fetch_one(&mut *t).await?;
+    let rows=q(&format!("SELECT oid,ticket,state,amount,note,CAST(COALESCE(c.n,0) AS SIGNED) customer {filter} ORDER BY updated DESC,oid LIMIT ? OFFSET ?")).bind(term).bind(term).bind(size).bind(offset).fetch_all(&mut *t).await?;
+    let items=views::many(rows,"oid ticket state note","amount customer")?;
+    Ok(json!({"items":items,"total":stats.get::<i64,_>(0),"upstream":stats.get::<i64,_>(1),"customer":stats.get::<i64,_>(2)}))
+}
+#[test]
+fn rain_return_bounds(){
+    for x in [json!(-1),json!(0),json!(501),json!(0.9),V::Null] {assert!(return_amount("refunded",&x,500).is_err())}
+    assert!(return_amount("refunded",&json!(500),500).is_ok());
+    assert!(return_amount("rejected",&json!(1),500).is_err());
+}
+pub async fn trial_costs(s:&App,actor:&str,v:&V)->Result<V>{
+    auth::confirm_sensitive(s,actor,v).await?;
+    let oid=field(v,"orderId",40)?;
+    let note=field(v,"note",300)?;
+    let mut t=s.db.begin().await?;
+    if q("UPDATE rain_claims SET settlement='reviewed',review_note=? WHERE oid=? AND settlement IN ('estimated','exception') AND cost=?")
+        .bind(note).bind(oid).bind(v["cost"].as_i64().ok_or_else(conflict)?).execute(&mut *t).await?.rows_affected()!=1{return Err(conflict())}
+    audit(&mut t,actor,"人工核销试用成本",oid,"已核对报价成本").await?;
+    t.commit().await?;
+    Ok(json!({"id":oid}))
+}
+async fn cost_report(db:&Pool,v:&V)->Result<V>{
+    let page=num(v,"page").clamp(1,10000000);
+    let term=optional(v,"q","",40)?;
+    let filter="FROM rain_claims WHERE settlement<>'' AND LOCATE(?,oid)>0";
+    let rows=q(&format!("SELECT oid,settlement,cost,balance_before beforeFen,balance_after afterFen,review_note note {filter} ORDER BY created DESC,oid LIMIT 10 OFFSET ?")).bind(term).bind((page-1)*10).fetch_all(db).await?;
+    let items=views::many(rows,"oid settlement note","cost beforeFen afterFen")?;
+    let total:i64=scalar(&format!("SELECT COUNT(*) {filter}")).bind(term).fetch_one(db).await?;
+    Ok(json!({"items":items,"total":total}))
 }
