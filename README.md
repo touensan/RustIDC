@@ -6,7 +6,7 @@
 
 **会用宝塔面板安装 WordPress，就能照着这份图文教程搭好 RustIDC。**
 
-[在线演示](https://touensan.github.io/RustIDC/) · [下载 v0.3.0](https://github.com/touensan/RustIDC/releases/tag/v0.3.0) · [安装教程](#安装教程) · [旧站升级与备份](docs/baota.md#已有站点和开发者)
+[在线演示](https://touensan.github.io/RustIDC/) · [下载 v0.3.1](https://github.com/touensan/RustIDC/releases/tag/v0.3.1) · [安装教程](#安装教程) · [旧站升级与备份](docs/baota.md#已有站点和开发者)
 
 ## 先在线看看
 
@@ -23,7 +23,17 @@
 
 > 演示站没有后端，客户、订单和服务器都是虚构数据。下单、改价、审核等操作只保存在当前浏览器标签页，点顶部的「重置」恢复原样。不会产生扣款，也不会发送邮件。
 
-## v0.3.0 更新
+## v0.3.1 更新
+
+- **卡片和列表随意切换**　后台的订单、用户、商品、工单、退款、推广、交易市场等列表页，以及用户控制台的资源和工单，都加了切换按钮。选择会记在浏览器里，各页通用
+- **手机排版重新整理**　工具栏、统计、按钮和表单重新对齐。列表可以左右滑动，第一列固定不动
+- **充值核款更清楚**　付款方式改成开关卡片，凭证在弹窗里核对
+- **刷新按钮统一**　页内重复的刷新并入页面右上角
+
+从 v0.3.0 升级只替换程序文件，数据库不变。[升级步骤](docs/baota.md#升级到-v031)
+
+<details>
+<summary>v0.3.0 的主要更新</summary>
 
 - **雨云自动开通**　后台填入接口密钥，勾选商品，导入后自动同步库存和价格。客户付款后自动开通，收货期内可以退订。[接入步骤](#接入雨云自动开通)
 - **选购页重做**　同配置可切换 CPU 型号，流量和线路随型号变化。显示实际库存，支持选择 IP 类型、扩容硬盘和加购流量
@@ -31,9 +41,11 @@
 - **多个魔方上游**　可在后台添加多个魔方财务连接，凭据加密保存
 - **网站主机（预览）**　加入静态主机的商品、域名绑定和节点管理界面。节点安装包还没有公开，暂时不要对外销售
 
-**升级前请备份数据库和站点数据目录。** 数据库会从 019 迁移到 024，只新增表和初始数据，不改动原有记录。首次启动会多生成一个 `connections.key`，请和 `developer.key` 一起备份。[升级步骤](docs/baota.md#升级到-v030)
+从 v0.2.1 或更早版本升级时，数据库会从 019 迁移到 024，只新增表和初始数据，不改动原有记录。首次启动会多生成一个 `connections.key`，请和 `developer.key` 一起备份。[注意事项](docs/baota.md#从-v021-或更早版本升级)
 
-更早的更新见[历史版本](https://github.com/touensan/RustIDC/releases)。
+</details>
+
+**升级前请备份数据库和站点数据目录。** 更早的更新见[历史版本](https://github.com/touensan/RustIDC/releases)。
 
 ## 安装教程
 
@@ -80,7 +92,7 @@
 
 ### 第四步　导入 RustIDC 安装包
 
-下载 **[RustIDC 0.3.0 快捷安装包](https://github.com/touensan/RustIDC/releases/download/v0.3.0/rustidc-0.3.0-rustsite-linux-x86_64.zip)**，文件名里有 `rustsite`，同样不要解压。
+下载 **[RustIDC 0.3.1 快捷安装包](https://github.com/touensan/RustIDC/releases/download/v0.3.1/rustidc-0.3.1-rustsite-linux-x86_64.zip)**，文件名里有 `rustsite`，同样不要解压。
 
 打开「软件商店 → 已安装 → Rust 站点管理 → 设置」，点 **快捷安装**。
 
@@ -93,7 +105,7 @@
 <details>
 <summary>GitHub 下载慢或连不上</summary>
 
-可以在电脑上从夸克网盘下载[管理器](https://pan.quark.cn/s/d9a378e2fe28)和[文件名含 rustsite 的安装包](https://pan.quark.cn/s/4c81976edb90)。网盘可能仍是旧版，上传前请核对版本和 [v0.3.0 快捷包 SHA-256](https://github.com/touensan/RustIDC/releases/download/v0.3.0/rustidc-0.3.0-rustsite-linux-x86_64.zip.sha256)，不一致就不要用。
+可以在电脑上从夸克网盘下载[管理器](https://pan.quark.cn/s/d9a378e2fe28)和[文件名含 rustsite 的安装包](https://pan.quark.cn/s/4c81976edb90)。网盘可能仍是旧版，上传前请核对版本和 [v0.3.1 快捷包 SHA-256](https://github.com/touensan/RustIDC/releases/download/v0.3.1/rustidc-0.3.1-rustsite-linux-x86_64.zip.sha256)，不一致就不要用。
 
 </details>
 
@@ -172,7 +184,7 @@
 | [![桌面官网](docs/screenshots/home-desktop.png)](docs/screenshots/home-desktop.png) | [![桌面控制台](docs/screenshots/console-desktop.png)](docs/screenshots/console-desktop.png) | [![桌面后台](docs/screenshots/admin-desktop.png)](docs/screenshots/admin-desktop.png) |
 | [![手机官网](docs/screenshots/home-mobile.png)](docs/screenshots/home-mobile.png) | [![手机控制台](docs/screenshots/console-mobile.png)](docs/screenshots/console-mobile.png) | [![手机后台](docs/screenshots/admin-mobile.png)](docs/screenshots/admin-mobile.png) |
 
-后台和控制台的列表都可以在**卡片**和**列表**之间切换，浏览器会记住你的选择。没选过时，手机显示卡片，电脑上多数页面显示列表。这项改动已在源码和[在线演示](https://touensan.github.io/RustIDC/)里，v0.3.0 安装包还不包含，会随下个版本发布。
+后台和控制台的列表都可以在**卡片**和**列表**之间切换，浏览器会记住你的选择。没选过时，手机显示卡片，电脑上多数页面显示列表。
 
 | 卡片 | 列表 |
 | --- | --- |
@@ -216,7 +228,7 @@
 ```sh
 (cd console && npm ci && npm run build)
 (cd backend && cargo test --locked --release -j 2 && cargo build --locked --release -j 2)
-python3 deploy/package.py backend/target/release/rustidc console/dist console/dist-management rustidc-0.3.0-rustsite-linux-x86_64.zip
+python3 deploy/package.py backend/target/release/rustidc console/dist console/dist-management rustidc-0.3.1-rustsite-linux-x86_64.zip
 ```
 
 前端会生成两份产物。`console/dist` 是公开网页，`console/dist-management` 是运营后台，打包后分别放进 `public` 和 `management`。程序启动时会检查 `management`，缺少它无法启动。
